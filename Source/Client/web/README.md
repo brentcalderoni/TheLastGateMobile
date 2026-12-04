@@ -58,13 +58,20 @@ The page uses the same interface as the iPad app, on desktops as well as phones 
 `?acts=0` leaves out the Select / Use / Attack buttons, as the desktop app does):
 
 * The map fills the window. Vitals, buffs, target and the item in hand are top left; the toolbar
-  (Bag, Hero, Map, Fightback, Spell ignore, Settings, Fullscreen) and the chat are top right;
+  (Bag, Hero, Map (shows or hides the map bottom left), Fightback, Spell ignore, Settings, Fullscreen) and the chat are top right;
   Select / Use / Attack on the right; one row of spell buttons and macros along the bottom.
 * **Chat** has tabs: All, Shout, Local, Group, one per person you whisper with (click a name
   in chat to open one) and Online. A dot marks unread lines. Typing while playing goes straight
   into the chat box; **Enter** sends (to the open tab: `/shout`, `/gtell`, `/tell name` are added
   for you), **↑ / ↓** bring back what you sent, **Tab** changes tab, **Esc** leaves the box.
-  Drag the chat's bottom-left corner to resize it (double click: back to normal).
+* **Every panel moves and resizes:** drag the nine dots top left to move it, the bottom-left corner
+  to resize it (double click either: back to its own place / size; **Settings → Reset panel layout**
+  for all). Panels that pop up (Bag, Hero, Settings, the shop, notices, waypoints, the look and item
+  cards) open where you last put them; any number can be open at once, and each closes only with
+  its ✕ (or when the game closes its window, e.g. walking away from a shop). Placements are kept in
+  the browser. The spell bar lays its buttons out to its size: thin and tall stacks them in a column,
+  and when it is big enough every spell page shows at once. **Settings → Movable game area** gives the
+  playfield itself the same dots and corner. Phone-sized windows keep the fixed layout.
 * Looking at something, clicking a shopkeeper, notices and waypoints open panels: an item card
   with what you can do with it, the shop, the depot, notes and waypoints. Bag and Hero
   (Stats, Combat, Quests) open the same way.

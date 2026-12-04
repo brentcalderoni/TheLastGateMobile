@@ -14,7 +14,7 @@
  *     click looks; Shift, Ctrl and Alt work as there (the page reports them
  *     to the game, web_set_mods);
  *   - typing goes into the chat box, Enter sends, Up / Down bring back what
- *     you sent; Tab changes the chat tab; Esc closes the newest popup;
+ *     you sent; Tab changes the chat tab; Esc closes a menu (panels close with their ✕);
  *   - Ctrl or Alt + 1-5 / Q-T / A-G / Z-B use the spell buttons, F1-F11 as on
  *     the desktop;
  *   - bag, gear, shop: click to use (or put down what you hold), Shift-click to
@@ -128,8 +128,8 @@
 	var cfg = {
 		ui: load('ui', desktopish && innerWidth >= 1200 ? 1.1 : innerWidth < 700 ? 0.85 : 1),	// interface size
 		chatFont: load('chatFont', 1.45),	// rem
-		chatW: load('chatW', 0), chatH: load('chatH', 0),	// px, 0 = default
-		minimap: load('minimap', desktopish),
+		minimap: load('minimap', desktopish),	// the Map button
+		gameFrame: load('gameFrame', false),	// the map (the game's own picture) can be moved and resized too
 		dock: load('dock', true),	// wide windows: backpack and gear docked top left, vitals beside them (the iPad held sideways)
 		packFolded: load('packFolded', false), gearFolded: load('gearFolded', false),
 		volume: load('volume', 100),
@@ -490,27 +490,37 @@
 
 	/* ================================================================ panels */
 
-	var sheet = null;	// 'bag', 'hero', 'map', 'settings', 'guide', 'shop', 'note', 'wps'
+	// the panels open, in the order they opened: 'bag', 'hero', 'settings', 'guide', 'shop', 'note', 'wps'.
+	// Any number can be open; one closes only with its ✕ (or when the game closes its window)
+	var opened = [];
 	var heroTab = 0, spellPage = 0, assign = null, editMacro = -1, gameSwitch = false;
-	var mapSize = 160, dockSize = load('dockSize', 96);
+	var dockSize = load('dockSize', 96);
 	var wide = false;	// the docked layout is on (layout())
+	var narrow = false;	// a phone-sized window: the fixed layout, panels can't be moved (layout())
 
+	function isOpen(name) { return opened.indexOf(name) >= 0; }
+	// open a panel, or bring it to the front if it is open already
 	function openSheet(name) {
 		if (wide && name === 'bag') {	// the bag is always out: unfold it
 			if (cfg.packFolded || cfg.gearFolded) { cfg.packFolded = cfg.gearFolded = false; store('packFolded', false); store('gearFolded', false); }
-			if (sheet === 'bag') sheet = null;
 			renderAll(); return;
 		}
-		var old = sheet;
-		sheet = (sheet === name) ? null : name;
-		if (!gameSwitch && old !== sheet && st) {
+		if (!isOpen(name)) opened.push(name);
+		if (name === 'guide') loadGuide(guideTopic().cmd);
+		if (name === 'hero') { q(A.PENTS); if (heroTab === 1) q(A.META); if (heroTab === 2) q(A.QUESTS); }
+		renderAll();
+		var s = sheetEl(name);
+		if (s) raise(s);
+	}
+	function closeSheet(name) {
+		if (!isOpen(name)) return;
+		opened = opened.filter(function (n) { return n !== name; });
+		if (!gameSwitch && st) {
 			// the panel of a game window went away: close the game's window too
-			if (old === 'shop' && st.shp) q(A.SHOPCLOSE);
-			if (old === 'note' && st.note) q(A.NOTE, 0);
-			if (old === 'wps' && st.wps) q(A.WPSCLOSE);
+			if (name === 'shop' && st.shp) q(A.SHOPCLOSE);
+			if (name === 'note' && st.note) q(A.NOTE, 0);
+			if (name === 'wps' && st.wps) q(A.WPSCLOSE);
 		}
-		if (sheet === 'guide') loadGuide(guideTopic().cmd);
-		if (sheet === 'hero') { q(A.PENTS); if (heroTab === 1) q(A.META); if (heroTab === 2) q(A.QUESTS); }
 		renderAll();
 	}
 
@@ -618,12 +628,12 @@
 		root = el('<div id="mui" class="hidden"></div>');
 		if (NO_ACTS) root.classList.add('no-acts');
 		root.innerHTML =
-			'<div class="dock"><div class="pack"></div><div class="gearbox"></div></div>' +
+			'<div class="dock"><div class="pack"><div class="in"></div></div><div class="gearbox"><div class="in"></div></div></div>' +
 			'<div class="hud"><div class="vitals"></div><div class="chips"></div></div>' +
 			'<div class="topbar">' +
 			'<button data-p="bag" title="Bag"><b>🎒</b>Bag</button>' +
 			'<button data-p="hero" title="Character: attributes, skills, combat stats, quests"><b>📜</b>Hero</button>' +
-			'<button data-p="map" title="Map"><b>🗺️</b>Map</button>' +
+			'<button data-t="map" title="Show or hide the map (bottom left)"><b>🗺️</b>Map</button>' +
 			'<button data-t="fight" title="Fight back when attacked (/fightback)"><b>⚔️</b>Fightback</button>' +
 			'<button data-t="spell" title="Ignore spell attacks (/spellignore)"><b>🔮</b>Spell ign.</button>' +
 			'<button data-p="settings" title="Settings"><b>⚙️</b>Settings</button>' +
@@ -633,20 +643,27 @@
 			'<div class="chat-log" tabindex="-1"></div><div class="chat-who hidden"></div>' +
 			'<form class="chat-say" autocomplete="off"><span class="pfx"></span>' +
 			'<input type="text" maxlength="119" spellcheck="false" enterkeyhint="send" placeholder="">' +
-			'<button class="m-btn pri">Send</button></form>' +
-			'<div class="chat-grip" title="Drag to resize the chat"></div></div>' +
+			'<button class="m-btn pri">Send</button></form></div>' +
 			'<button class="closewin hidden">✕ Close window</button>' +
-			'<div class="minimap hidden" title="Map — click for the big one"><canvas></canvas><i class="me"></i>' +
+			'<div class="minimap hidden"><canvas></canvas><i class="me"></i>' +
 			'<div class="mm-z"><button data-z="1" title="Zoom out">➖</button><button data-z="-1" title="Zoom in">➕</button></div></div>' +
 			'<div class="acts">' +
 			'<button data-k="1"></button><button data-k="2"></button><button data-k="3"></button></div>' +
-			'<div class="spellbar"></div>' +
+			'<div class="spellbar"><div class="sb"></div><div class="pg"></div></div>' +
 			'<div class="toasts"></div>' +
 			'<div class="hint hidden"></div>' +
-			'<section class="sheet hidden"><header><h2></h2><button class="m-btn x" title="Close (Esc)">✕</button></header><div class="body"></div></section>' +
-			'<div class="cards"></div>' +
+			'<div class="sheets"></div>' +
+			'<div class="cards"><div class="card look hidden"><div class="cin"></div></div><div class="card item hidden"><div class="cin"></div></div></div>' +
+			'<div class="gamefr hidden"></div>' +
 			'<div class="banner hidden"></div>';
 		document.body.appendChild(root);
+		// the panels that are always there: drag their dots to move them, their corner to resize them
+		[['.hud', 'hud'], ['.topbar', 'topbar'], ['.chat', 'chat'], ['.minimap', 'minimap'], ['.acts', 'acts'], ['.spellbar', 'spellbar'],
+		 ['.dock .pack', 'pack'], ['.dock .gearbox', 'gear'], ['.card.look', 'card:look'], ['.card.item', 'card:item'], ['.gamefr', 'game']].forEach(function (f) {
+			var e = $(f[0]);
+			e.dataset.fr = f[1];
+			addGrips(e);
+		});
 		applyScale();
 
 		// panel buttons
@@ -657,10 +674,10 @@
 			else if (b.dataset.t === 'fight') sayAloud('/fightback');
 			else if (b.dataset.t === 'spell') sayAloud('/spellignore');
 			else if (b.dataset.t === 'full') fullscreen();
+			else if (b.dataset.t === 'map') { cfg.minimap = !cfg.minimap; store('minimap', cfg.minimap); renderAll(); }
 			else if (b.dataset.t === 'burger') root.classList.toggle('drawer');
 		});
 		$('.closewin').addEventListener('click', function () { q(A.KEY, 27); });
-		$('.sheet .x').addEventListener('click', function () { openSheet(null); });
 
 		buildChat();
 		buildHud();
@@ -671,6 +688,7 @@
 		buildMinimap();
 		buildDock();
 		buildKeys();
+		buildFrames();
 		addEventListener('resize', layoutSoon);
 	}
 
@@ -684,7 +702,7 @@
 			if (b.dataset.c === 'hand') {
 				var r = b.getBoundingClientRect();
 				menu(r.right, r.top + r.height / 2, 'In your hand', [
-					{ icon: '🎒', label: 'Put it in the bag…', act: function () { if (sheet !== 'bag') openSheet('bag'); hint('Click a bag slot to put it there'); } },
+					{ icon: '🎒', label: 'Put it in the bag…', act: function () { openSheet('bag'); hint('Click a bag slot to put it there'); } },
 					{ icon: '⬇️', label: 'Drop it: Shift-click the ground', act: function () {} },
 					{ icon: '🗑️', label: 'Destroy it', danger: true, act: confirmTrash }
 				]);
@@ -721,7 +739,8 @@
 		var tb = $('.topbar');
 		tb.querySelector('[data-t=fight]').classList.toggle('on', st.fight[0] === 1);
 		tb.querySelector('[data-t=spell]').classList.toggle('on', st.fight[1] === 1);
-		$$('.topbar [data-p]').forEach(function (b) { b.classList.toggle('on', b.dataset.p === sheet); });
+		$$('.topbar [data-p]').forEach(function (b) { b.classList.toggle('on', isOpen(b.dataset.p)); });
+		tb.querySelector('[data-t=map]').classList.toggle('on', !!cfg.minimap);
 		$('.closewin').classList.toggle('hidden', !st.dialog);
 
 		var ban = $('.banner');
@@ -800,26 +819,6 @@
 			if (n && !getSelection().toString()) { selectTab('dm:' + n.dataset.who); focusChat(); }
 		});
 
-		// drag the corner to make the chat bigger or smaller (remembered)
-		var grip = $('.chat-grip'), g = null;
-		grip.addEventListener('pointerdown', function (e) {
-			e.preventDefault();
-			grip.setPointerCapture(e.pointerId);
-			var r = box.getBoundingClientRect();
-			g = { x: e.clientX, y: e.clientY, w: r.width, h: r.height };
-		});
-		grip.addEventListener('pointermove', function (e) {
-			if (!g) return;
-			cfg.chatW = Math.round(Math.max(260, Math.min(innerWidth - 40, g.w - (e.clientX - g.x))));
-			cfg.chatH = Math.round(Math.max(120, Math.min(innerHeight - 200, g.h + (e.clientY - g.y))));
-			box.style.width = cfg.chatW + 'px';
-			box.style.height = cfg.chatH + 'px';
-			layoutSoon();
-		});
-		grip.addEventListener('pointerup', function () { if (g) { g = null; store('chatW', cfg.chatW); store('chatH', cfg.chatH); } });
-		grip.addEventListener('dblclick', function () { cfg.chatW = cfg.chatH = 0; store('chatW', 0); store('chatH', 0); box.style.width = box.style.height = ''; layoutSoon(); });
-		if (cfg.chatW) box.style.width = cfg.chatW + 'px';
-		if (cfg.chatH) box.style.height = cfg.chatH + 'px';
 		updatePrefix();
 	}
 
@@ -948,7 +947,7 @@
 			} else if (d.mac != null) {
 				var slot = +d.mac;
 				if (kind === 'tap') runMacro(slot);
-				else { editMacro = slot; if (sheet !== 'settings') openSheet('settings'); else renderAll(); }
+				else { editMacro = slot; openSheet('settings'); }
 			} else if (d.gc != null) {
 				if (kind === 'tap') gcCommand(GC[+d.gc]);
 				else if (GC[+d.gc][2] === 'summon') menu(x, y, 'Companion', [
@@ -998,8 +997,12 @@
 		return '<span>' + esc(sk < 0 ? '–' : name) + '</span>';
 	}
 
-	function renderSpells() {
-		var pages = summonSkill() ? 3 : 2, page = Math.min(spellPage, pages - 1), h = '';
+	// The bar lays its buttons out to its size: wide and low, one row; thin and tall, a column
+	// (Settings: drag its corner). Each page is twelve buttons (ten spells, two macros); as many
+	// pages as fit show at once, all of them when there is room, without the ▲▼ then.
+	var SB = { w: 7, h: 5.4, gap: 0.5, padX: 2.5, padY: 1, pgW: 9, pgH: 6 };	// rem: a button at its smallest, the bar's padding, the ▲▼
+	function pageHTML(page) {
+		var h = '';
 		for (var i = 0; i < 10; i++) {
 			if (page === 2) h += '<button class="gc" data-gc="' + i + '" title="Companion: ' + GC[i][1] + '"><b>' + GC[i][0] + '</b><span>' + GC[i][1] + '</span></button>';
 			else {
@@ -1012,8 +1015,38 @@
 			var slot = page * 2 + r, m = cfg.macros[slot];
 			h += '<button class="mac" data-mac="' + slot + '" title="' + esc(m.name) + ' — right click to edit"><span>' + esc(m.name) + '</span></button>';
 		}
-		h += '<div class="pg"><button data-pg="-1" title="Previous spell page">▲</button><small>' + (page + 1) + '/' + pages + '</small><button data-pg="1" title="Next spell page">▼</button></div>';
-		setHTML($('.spellbar'), h);
+		return h;
+	}
+	function renderSpells() {
+		var pages = summonSkill() ? 3 : 2, bar = $('.spellbar'), rem = 10 * cfg.ui;
+		var g = !narrow && geo.spellbar, sized = !!(g && g.h);
+		var W = bar.clientWidth - SB.padX * rem, H = bar.clientHeight - SB.padY * rem;
+		var vert = sized && bar.clientHeight > bar.clientWidth, cw = SB.w * rem, ch = SB.h * rem, gp = SB.gap * rem;
+		function fit(w, h) { return { c: Math.max(1, Math.floor((w + gp) / (cw + gp))), r: sized ? Math.max(1, Math.floor((h + gp) / (ch + gp))) : 1 }; }
+		// the most pages that fit (less room for the ▲▼ when not all of them do)
+		var n, f;
+		for (n = pages; n >= 1; n--) {
+			f = n === pages ? fit(W, H) : vert ? fit(W, H - SB.pgH * rem) : fit(W - SB.pgW * rem, H);
+			if (f.c * f.r >= n * 12 || n === 1) break;
+		}
+		if (narrow) { n = 1; f = { c: 6, r: 2 }; }
+		// columns: one row when it isn't sized; else what the rows need, rounded to keep a page's buttons together
+		var need = n * 12, c = need;
+		if (narrow) c = 6;
+		else if (sized) {
+			c = Math.min(f.c, Math.ceil(need / f.r));
+			for (var k = c; k <= f.c; k++) if (12 % k === 0 || k % 12 === 0) { c = k; break; }
+		}
+		var page = Math.min(spellPage, pages - 1), list = [];
+		for (var i = 0; i < n; i++) list.push(n === pages ? i : (page + i) % pages);
+		var sb = bar.querySelector('.sb'), cols = 'repeat(' + c + ', minmax(0, 1fr))';
+		if (sb.style.gridTemplateColumns !== cols) sb.style.gridTemplateColumns = cols;
+		bar.classList.toggle('vert', vert);
+		bar.classList.toggle('sized', sized);
+		setHTML(sb, list.map(pageHTML).join(''));
+		var pg = bar.querySelector('.pg');
+		pg.classList.toggle('hidden', n === pages);
+		setHTML(pg, n === pages ? '' : '<button data-pg="-1" title="Previous spell page">▲</button><small>' + (page + 1) + '/' + pages + '</small><button data-pg="1" title="Next spell page">▼</button>');
 	}
 
 	/* ---------------- assigning a spell button ---------------- */
@@ -1084,7 +1117,12 @@
 		var d = null, taps = {};
 
 		function kindOf(k) { return k === 3 && blasting() ? 4 : k; }
-		function call(kind, phase, x, y) { return cjson('ui_drag', ['number', 'number', 'number', 'number'], [kind, x || 0, y || 0, phase]) || {}; }
+		// (the game works in the map's own points: the map may have been moved, Settings > Movable game area)
+		function call(kind, phase, x, y) {
+			var o = cvOff(), r = cjson('ui_drag', ['number', 'number', 'number', 'number'], [kind, (x || 0) - o.x, (y || 0) - o.y, phase]) || {};
+			if (r.ax != null) { r.ax += o.x; r.ay += o.y; }
+			return r;
+		}
 		function stop() {
 			if (d && d.btn) d.btn.classList.remove('dragging');
 			svg.classList.add('hidden');
@@ -1182,7 +1220,8 @@
 
 	/* ---------------- the map: long press menu on touch (called from mobile_ui.c) ---------------- */
 	M.tlgMapMenu = function (x, y, gx, gy, info) {
-		var done = false;
+		var done = false, o = cvOff();
+		x += o.x; y += o.y;	// the map's points -> the page's
 		var lock = function (right, mods) { return function () { done = true; q(A.MAPLOCK, gx, gy, (right << 8) | mods); }; };
 		var items = [], title = '';
 		if (info.ch && !info.ch.self) {
@@ -1214,14 +1253,13 @@
 		if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
 		canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(M.HEAPU8.buffer, p + 8, w * h * 4).slice(), w, h), 0, 0);
 	}
-	var DOCK_SIZES = [48, 64, 96, 128, 160, 224], MAP_SIZES = [64, 96, 128, 160, 224, 320, 448];
+	var DOCK_SIZES = [48, 64, 96, 128, 160, 224, 320, 448];
 	function step(list, v, d) { var i = list.indexOf(v); if (i < 0) i = 2; return list[Math.max(0, Math.min(list.length - 1, i + d))]; }
 	function buildMinimap() {
 		var mm = $('.minimap');
 		mm.addEventListener('click', function (e) {
 			var z = e.target.closest('[data-z]');
-			if (z) { dockSize = step(DOCK_SIZES, dockSize, +z.dataset.z); store('dockSize', dockSize); drawMinimap($('.minimap canvas'), dockSize); return; }
-			openSheet('map');
+			if (z) { dockSize = step(DOCK_SIZES, dockSize, +z.dataset.z); store('dockSize', dockSize); drawMinimap($('.minimap canvas'), dockSize); }
 		});
 	}
 
@@ -1270,21 +1308,21 @@
 			(st.citem ? dockBtn('🗑️', 'trash', { danger: true, title: 'Destroy the item in your hand' }) : '') +
 			dockBtn('↕ Sort', 'sort', { title: 'Sort the backpack' }) + dockBtn('💰 Take', 'take', { title: 'Take gold in hand' }) + '</header>';
 		if (!pf) h += '<div class="dinv">' + st.inv.map(function (it, i) { return tile(it[0], { what: 'inv', i: i, stack: it[1], locked: it[2] }); }).join('') + '</div>';
-		var pack = $('.dock .pack'), sc = pack.querySelector('.dinv'), top = sc ? sc.scrollTop : 0;
+		var pack = $('.dock .pack .in'), sc = pack.querySelector('.dinv'), top = sc ? sc.scrollTop : 0;
 		setHTML(pack, h);
 		sc = pack.querySelector('.dinv');
 		if (sc && sc.scrollTop !== top) sc.scrollTop = top;
 
 		var g = '<header>' + dockBtn('🛡️ Gear' + (gf ? ' ▸' : ''), 'gear', { on: !gf, title: gf ? 'Show the gear' : 'Fold the gear away' }) +
 			'<span class="grow"></span>' + dockBtn('⇄ Swap', 'swap', { title: 'Swap to your other gear set (Insert)' }) +
-			dockBtn('📖 Guide', 'guide', { on: sheet === 'guide', title: 'Gear Guide: what each weapon, armor, belt, ring and tarot card needs and gives' }) + '</header>';
+			dockBtn('📖 Guide', 'guide', { on: isOpen('guide'), title: 'Gear Guide: what each weapon, armor, belt, ring and tarot card needs and gives' }) + '</header>';
 		if (!gf) g += GEAR_ROWS.map(function (row) {
 			return '<div class="grow-row">' + row.map(function (n) {
 				var it = st.worn[n] || [0, 0, 0], lbl = slotLabel(n);
 				return tile(it[0], { what: 'worn', i: n, label: lbl, stack: it[1], blocked: st.citem && it[2], title: lbl });
 			}).join('') + '</div>';
 		}).join('');
-		setHTML($('.dock .gearbox'), g);
+		setHTML($('.dock .gearbox .in'), g);
 	}
 
 
@@ -1520,7 +1558,7 @@
 	/* ================================================================ the panels' contents */
 
 	function buildSheet() {
-		var body = $('.sheet .body');
+		var body = $('.sheets');	// every open panel's body: one listener for them all
 
 		// item slots everywhere: bag, gear, shop wares, depot, backpack beside a shop
 		pressable(body, '[data-slot]', function (kind, d) { slotPress(kind, d.slot, +d.i); });
@@ -1548,6 +1586,8 @@
 		});
 
 		body.addEventListener('click', function (e) {
+			var x = e.target.closest('[data-close]');
+			if (x) { closeSheet(x.dataset.close); return; }
 			var b = e.target.closest('[data-a]');
 			if (!b || b.disabled) return;
 			var a = b.dataset.a, v = b.dataset.v != null ? +b.dataset.v : 0;
@@ -1570,12 +1610,14 @@
 			case 'speed': q(A.BUTTON, v); break;
 			case 'tog': q(A.BUTTON, v); break;
 			case 'mm': cfg.minimap = !cfg.minimap; store('minimap', cfg.minimap); renderAll(); break;
+			case 'gamefr': cfg.gameFrame = !cfg.gameFrame; store('gameFrame', cfg.gameFrame); layout(); renderAll();
+				if (cfg.gameFrame) { raise($('.gamefr')); hint('Drag the map\'s dots (top left) to move it, its bottom left corner to resize it'); } break;
+			case 'resetfr': geo = {}; store('frames', geo); $$('[data-fr]').forEach(function (f) { f.style.margin = ''; applyFrame(f); }); renderAll(); hint('Every panel is back in its place'); break;
 			case 'dock': cfg.dock = !cfg.dock; store('dock', cfg.dock); layout(); renderAll(); break;
 			case 'key': q(A.KEY, v); break;
 			case 'full': fullscreen(); break;
 			case 'classic': if (confirm('Switch to the classic desktop layout? (Reload the page to come back.)')) classic(); break;
 			case 'exit': q(A.BUTTON, 11); hint('Leaving outside a tavern costs health. Click Exit again to leave anyway.'); break;
-			case 'mzoom': mapSize = step(MAP_SIZES, mapSize, v); renderAll(); break;
 			case 'note': q(A.NOTE, v); break;
 			case 'dpage': q(A.DEPOTPAGE, v); break;
 			case 'sell': q(A.SHOP, 0, 0); break;
@@ -1817,12 +1859,6 @@
 		return h;
 	}
 
-	var mapCanvas = null;
-	function mapHTML() {
-		return '<div class="bigmap"><canvas></canvas><i class="me"></i></div><div class="row center">' + btn('➖', 'mzoom', 1, { dis: mapSize >= 448 }) +
-			'<span class="dim">' + mapSize + ' × ' + mapSize + '</span>' + btn('➕', 'mzoom', -1, { dis: mapSize <= 64 }) + '</div>';
-	}
-
 	function shopHTML() {
 		var sh = st.shp;
 		if (!sh) return '';
@@ -1907,9 +1943,12 @@
 			'" data-in="ui"><span class="dim">' + Math.round(cfg.ui * 100) + '%</span></div>';
 		h += '<div class="row slider"><span>Chat text</span><input type="range" min="10" max="22" step="1" value="' + Math.round(cfg.chatFont * 10) +
 			'" data-in="chatfont"><span class="dim">' + Math.round(cfg.chatFont * 100) + '%</span></div>';
-		h += toggleRow('Minimap (bottom left)', 'mm', null, cfg.minimap);
+		h += toggleRow('Map (bottom left)', 'mm', null, cfg.minimap, 'The 🗺️ Map button does the same');
 		h += toggleRow('Backpack and gear always out (wide windows)', 'dock', null, cfg.dock, 'The bag and gear docked top left, vitals beside them, as on an iPad held sideways');
-		h += '<p class="dim small">Drag the chat\'s bottom left corner to resize it (double click: back to normal).</p>';
+		h += toggleRow('Movable game area', 'gamefr', null, cfg.gameFrame, 'Move and resize the game\'s own picture (the playfield) like the panels');
+		h += '<p class="dim small">Every panel: drag the dots top left to move it, the bottom left corner to resize it; double click either to put it back. ' +
+			'Panels that pop up open where you last put them, and close only with their ✕.</p>';
+		h += '<div class="row"><span class="grow"></span>' + btn('↺ Reset panel layout', 'resetfr', null, { title: 'Every panel back to its own place and size' }) + '</div>';
 		h += sec('Display');
 		h += toggleRow('Show names', 'tog', 6, t[3], 'F7') + toggleRow('Health bars', 'tog', 7, t[4], 'F8') + toggleRow('Health in %', 'tog', 3, t[0], 'F4') +
 			toggleRow('Hide walls', 'tog', 5, t[2], 'F6');
@@ -1947,17 +1986,16 @@
 			'<button class="m-btn danger wide" data-a="exit">🚪 Exit game</button>';
 		h += sec('How to play') + '<div class="help">' +
 			'<p><b>Mouse:</b> click the ground to walk, click things to use them, right click to look. <b>Shift</b>-click picks up / uses items, <b>' + CTRL_NAME + '</b>-click attacks (or gives what you hold), <b>Alt</b>-click selects a spell target. Wheel over the map zooms.</p>' +
-			'<p><b>Keyboard:</b> just type to talk — Enter sends, ↑ brings back what you sent, Tab changes the chat tab, Esc closes a window. ' + CTRL_NAME + ' or ' + (MAC ? 'Option' : 'Alt') + ' + 1–5, Q–T, A–G, Z–B use the spell buttons (use ' + (MAC ? 'Option' : 'Alt') + ' for the ones your browser keeps, like ' + CTRL_NAME + '+W). F1–F3 speed, F4–F8 display, F9 screenshot, Insert swaps gear.</p>' +
+			'<p><b>Keyboard:</b> just type to talk — Enter sends, ↑ brings back what you sent, Tab changes the chat tab, Esc closes the game\'s windows (panels close with their ✕). ' + CTRL_NAME + ' or ' + (MAC ? 'Option' : 'Alt') + ' + 1–5, Q–T, A–G, Z–B use the spell buttons (use ' + (MAC ? 'Option' : 'Alt') + ' for the ones your browser keeps, like ' + CTRL_NAME + '+W). F1–F3 speed, F4–F8 display, F9 screenshot, Insert swaps gear.</p>' +
 			'<p><b>Items:</b> click to use (or to put down what you hold), Shift-click to take in hand, right click for the item card. Right click a skill to read it and copy it, then right click a spell button to put it there.</p>' +
 			'<p><b>Touch:</b> tap to walk, hold the map for a menu, drag Select / Use / Attack onto the map, hold a slot to look at it (keep holding to take it), pinch to zoom.</p></div>';
 		return h;
 	}
 
-	function sheetTitle() {
+	function sheetTitle(sheet) {
 		switch (sheet) {
 		case 'bag': return 'Bag';
 		case 'hero': return 'Character';
-		case 'map': return 'Map';
 		case 'settings': return 'Settings';
 		case 'guide': return 'Gear Guide';
 		case 'wps': return 'Waypoints';
@@ -1967,21 +2005,39 @@
 		return '';
 	}
 
-	function renderSheet() {
-		var s = $('.sheet');
-		s.classList.toggle('hidden', !sheet);
-		s.dataset.sheet = sheet || '';
-		if (!sheet) return;
+	// a panel's element (made when it opens: then where it was put last time)
+	function sheetEl(name, make) {
+		var s = $('.sheets [data-sheet="' + name + '"]');
+		if (!s && make) {
+			s = el('<section class="sheet" data-sheet="' + name + '" data-fr="sheet:' + name + '"><header><h2></h2>' +
+				'<button class="m-btn x" data-close="' + name + '" title="Close">✕</button></header><div class="body"></div></section>');
+			addGrips(s);
+			$('.sheets').appendChild(s);
+			raise(s);
+		}
+		return s;
+	}
+
+	function renderSheets() {
+		$$('.sheets .sheet').forEach(function (s) { if (!isOpen(s.dataset.sheet)) s.parentNode.removeChild(s); });
+		opened.forEach(function (name) {
+			var s = sheetEl(name, true), made = !s._made;
+			s._made = 1;
+			renderSheet(name, s);
+			if (made) applyFrame(s);
+		});
+	}
+
+	function renderSheet(sheet, s) {
 		var body = s.querySelector('.body'), ae = document.activeElement;
 		// don't rebuild under a slider being dragged or a name being typed (a slider isn't
 		// always focused while dragged, Safari: so the drag itself counts too)
-		if (sliding || (ae && body.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT'))) return;
-		setHTML(s.querySelector('h2'), esc(sheetTitle()));
-		var h = { bag: bagHTML, hero: heroHTML, map: mapHTML, settings: settingsHTML, guide: guideHTML, shop: shopHTML, note: noteHTML, wps: wpsHTML }[sheet]();
+		if ((sliding && sheet === 'settings') || (ae && body.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT'))) return;
+		setHTML(s.querySelector('h2'), esc(sheetTitle(sheet)));
+		var h = { bag: bagHTML, hero: heroHTML, settings: settingsHTML, guide: guideHTML, shop: shopHTML, note: noteHTML, wps: wpsHTML }[sheet]();
 		var top = sheet + (sheet === 'note' && st.note ? st.note.kind + '.' + st.note.nr + '.' + st.note.page : '') + (sheet === 'hero' ? heroTab : '') + (sheet === 'guide' ? guideTopic().cmd : '');
 		setHTML(body, h);
 		if (body._top !== top) { body._top = top; body.scrollTop = 0; }
-		if (sheet === 'map') drawMinimap(body.querySelector('.bigmap canvas'), mapSize);
 	}
 
 	/* ---------------- the look card and the item card ---------------- */
@@ -1993,22 +2049,21 @@
 			var k = b.dataset.card;
 			if (k === 'xitem') closeItemCard();
 			else if (k === 'xlook') closeLookCard();
-			else if (k === 'tell') { var n = st.lk.name; closeLookCard(); selectTab('dm:' + n); focusChat(); }
-			else if (k === 'act' && itemCard) {
+			else if (k === 'tell') { selectTab('dm:' + st.lk.name); focusChat(); }
+			else if (k === 'act' && itemCard) {	// the card stays: only its ✕ closes it
 				var a = itemCard.acts && itemCard.acts[+b.dataset.v];
-				closeItemCard();
-				if (a) a[1]();
+				if (a) { a[1](); setTimeout(renderCards, 150); }
 			}
 		});
 	}
 
 	function renderCards() {
 		if (!root || !st) return;
-		var h = '';
+		var h = '', lc = $('.card.look'), ic = $('.card.item');
 		if (lookCard) {
 			var lk = st.lk;
-			h += '<div class="card look"><header><div class="portrait">' + img(lk.sprite) + '</div><div class="grow"><b>' + esc(lk.name || 'Someone') + '</b><div class="row">' +
-				(lk.badge ? img(lk.badge, 'badge') : '') + '<small class="dim">' + esc(lk.rank) + '</small></div></div><button class="m-btn x" data-card="xlook" title="Close (Esc)">✕</button></header>' +
+			h += '<header><div class="portrait">' + img(lk.sprite) + '</div><div class="grow"><b>' + esc(lk.name || 'Someone') + '</b><div class="row">' +
+				(lk.badge ? img(lk.badge, 'badge') : '') + '<small class="dim">' + esc(lk.rank) + '</small></div></div><button class="m-btn x" data-card="xlook" title="Close">✕</button></header>' +
 				bar('hp', 'HP', lk.hp) + bar('end', 'End', lk.end) + bar('mana', 'Mana', lk.mana);
 			if (lk.worn.some(function (w) { return w; })) {
 				h += '<div class="gear small">' + SLOTS.map(function (s) {
@@ -2018,18 +2073,23 @@
 			}
 			if (lookCard.lines && lookCard.lines.length) h += '<div class="desc">' + lookCard.lines.map(function (l) { return '<div style="color:' + (COLORS[l.font] || COLORS[1]) + '">' + (esc(l.text) || '&nbsp;') + '</div>'; }).join('') + '</div>';
 			if (lk.name && st.name !== lk.name) h += '<div class="row">' + '<button class="m-btn" data-card="tell">✉︎ Talk to ' + esc(lk.name) + '</button></div>';
-			h += '</div>';
 		}
+		setHTML(lc.firstChild, h);
+		h = '';
 		if (itemCard) {
 			var acts = cardActions(itemCard);
 			itemCard.acts = acts;
-			h += '<div class="card item"><header>' + (itemCard.sprite ? img(itemCard.sprite) : '') + '<b class="grow">' + esc(itemCard.title || 'Item') +
-				'</b><button class="m-btn x" data-card="xitem" title="Close (Esc)">✕</button></header><div class="desc">' +
+			h += '<header>' + (itemCard.sprite ? img(itemCard.sprite) : '') + '<b class="grow">' + esc(itemCard.title || 'Item') +
+				'</b><button class="m-btn x" data-card="xitem" title="Close">✕</button></header><div class="desc">' +
 				itemCard.lines.map(function (l) { return '<div style="color:' + (COLORS[l.font] || COLORS[1]) + '">' + (esc(l.text) || '&nbsp;') + '</div>'; }).join('') + '</div>';
 			if (acts.length) h += '<div class="row wrap">' + acts.map(function (a, i) { return '<button class="m-btn" data-card="act" data-v="' + i + '">' + esc(a[0]) + '</button>'; }).join('') + '</div>';
-			h += '</div>';
 		}
-		setHTML($('.cards'), h);
+		setHTML(ic.firstChild, h);
+		[[lc, lookCard], [ic, itemCard]].forEach(function (c) {
+			var was = !c[0].classList.contains('hidden');
+			c[0].classList.toggle('hidden', !c[1]);
+			if (c[1] && !was) { raise(c[0]); applyFrame(c[0]); }	// opens where it was put last time
+		});
 		layoutSoon();
 	}
 
@@ -2040,24 +2100,27 @@
 	function layout() {
 		layoutTimer = 0;
 		if (!root || root.classList.contains('hidden')) return;
-		var narrow = innerWidth < 760;
+		narrow = innerWidth < 760;
 		root.classList.toggle('narrow', narrow);
 		// room for the docked bag and gear left of the vitals, and the chat right of them
 		var rem = 10 * cfg.ui, wasWide = wide;
 		wide = cfg.dock && !narrow && innerWidth >= 120 * rem && innerHeight >= 58 * rem;
 		root.classList.toggle('wide', wide);
-		if (wide !== wasWide) {
-			if (wide && sheet === 'bag') sheet = null;
-			renderAll();
-		}
-		var sh = $('.sheet'), open = !sh.classList.contains('hidden'), sr = open ? sh.getBoundingClientRect() : null;
+		if (wide !== wasWide) renderAll();
 		var dock = $('.dock');
-		dock.classList.toggle('hidden', !wide || open);
-		// hidden under a panel it measures nothing: its width is fixed (.dock .pack)
-		var dr = !wide ? null : open ? { right: 8 + 49.2 * rem, bottom: 0 } : dock.getBoundingClientRect();
+		dock.classList.toggle('hidden', !wide);
+		$('.minimap').classList.toggle('hidden', !cfg.minimap);
+
+		// every panel where it was put (the window may have changed: they stay inside it)
+		$$('[data-fr]').forEach(applyFrame);
+
+		var dr = wide ? dock.getBoundingClientRect() : null;
 		if (wide) root.style.setProperty('--dock-right', Math.round(dr.right) + 'px');
-		var hud = $('.hud').getBoundingClientRect(), sb = $('.spellbar').getBoundingClientRect(), acts = NO_ACTS ? { left: innerWidth } : $('.acts').getBoundingClientRect();
+		var hud = $('.hud').getBoundingClientRect(), sb = $('.spellbar').getBoundingClientRect(), acts = $('.acts').getBoundingClientRect();
 		var top = Math.round(hud.bottom + 8), bottom = Math.round(innerHeight - sb.top + 8);
+		// (where the panels go by default: below the vitals, above the spell bar)
+		if (hud.top > innerHeight / 2) top = Math.round(8 + 2 * rem);
+		if (sb.top + sb.height / 2 < innerHeight / 2 || sb.width < innerWidth / 2) bottom = 8;
 		root.style.setProperty('--below-hud', top + 'px');
 		root.style.setProperty('--above-bar', bottom + 'px');
 		// the chat sits right of the vitals, below the panel buttons
@@ -2065,20 +2128,184 @@
 		root.style.setProperty('--below-top', Math.round(tb.bottom + 6) + 'px');
 		root.style.setProperty('--right-of-hud', Math.round(hud.right + 10) + 'px');
 
-		var cards = $('.cards');
-		var left = sr && sr.right + 380 < acts.left ? sr.right + 8 : dr && !open ? dr.right + 8 : 8;
-		cards.style.left = left + 'px';
-		cards.style.top = (sr && left === 8 ? sr.top + 40 : top) + 'px';
-		var mm = $('.minimap');
-		// docked: only where it fits below the gear
-		var mmFits = !wide || innerHeight - bottom - 20 * rem > dr.bottom + 8;
-		mm.classList.toggle('hidden', !cfg.minimap || narrow || open || !mmFits);
+		// a panel nobody placed yet opens left (right of the docked bag); the cards beside it
+		var sx = wide ? Math.round(dr.right + rem) : 8, sw = Math.min(56 * rem, innerWidth - 16 - 10 * rem);
+		root.style.setProperty('--sheet-x', sx + 'px');
+		var right = !NO_ACTS && acts.width ? acts.left : innerWidth;
+		root.style.setProperty('--card-x', (sx + sw + 8 + 38 * rem < right ? sx + sw + 8 : sx + 4 * rem) + 'px');
+		root.style.setProperty('--card-y', top + 'px');
+		// several open that nobody placed: each a step lower and to the right, so none hides another
+		var k = 0;
+		$$('.sheets .sheet').concat($$('.cards .card')).forEach(function (f) {
+			if (f.classList.contains('hidden') || (geo[f.dataset.fr] && hasPos(geo[f.dataset.fr]))) return;
+			f.style.margin = narrow ? '' : (k * 2.4 * rem) + 'px 0 0 ' + (k * 2.4 * rem) + 'px';
+			k++;
+		});
 
-		// keep the game's own windows (skill tree, blacksmith) clear of the interface
+		applyGame();
+		if (st) renderSpells();
+
+		// keep the game's own windows (skill tree, blacksmith) clear of the interface (in the map's own points)
 		if (M._mobile_set_inset) {
-			M._mobile_set_inset(Math.round(innerWidth - acts.left + 8), bottom);
-			if (M._mobile_set_inset_left) M._mobile_set_inset_left(open ? Math.round(sr.right + 8) : wide ? Math.round(dr.right + 8) : 0);
+			var cr = M.canvas.getBoundingClientRect(), half = function (v, m) { return Math.max(0, Math.min(Math.round(v), Math.round(m / 2))); };
+			var ri = !NO_ACTS && acts.width && acts.left + acts.width / 2 > innerWidth / 2 ? cr.right - acts.left + 8 : 8;
+			var bi = sb.top + sb.height / 2 > innerHeight / 2 && sb.width > innerWidth / 2 ? cr.bottom - sb.top + 8 : 8;
+			var li = wide && dr.width && dr.left < innerWidth / 3 ? dr.right + 8 - cr.left : 0;
+			$$('.sheets .sheet').forEach(function (s) { var r = s.getBoundingClientRect(); if (r.left - cr.left < 60) li = Math.max(li, r.right + 8 - cr.left); });
+			M._mobile_set_inset(half(ri, cr.width), half(bi, cr.height));
+			if (M._mobile_set_inset_left) M._mobile_set_inset_left(half(li, cr.width));
 		}
+	}
+
+	/* ================================================================ panels you can move and resize
+	 *
+	 * Every panel has a square of nine dots top left (drag: move it) and a corner bottom left (drag:
+	 * resize it; its top right corner stays put). The panels that come and go (Bag, Character, the
+	 * shop, the look and item cards...) open again where they were put. A place is kept from the
+	 * nearer edges of the window, so a panel at the right or the bottom stays there when the window
+	 * changes size. Double click the dots: back to its own place; the corner: its own size.
+	 * Settings > Movable map does the same for the map itself (the game's canvas). A phone-sized
+	 * window keeps its fixed layout. Kept in the browser: tlg.frames, { panel: { l|r, t|b, w, h } }. */
+	var geo = load('frames', {});
+	if (!geo || typeof geo !== 'object') geo = {};
+	(function () {	// the chat's size from before every panel could be resized
+		var w = load('chatW', 0), h = load('chatH', 0);
+		if ((w || h) && !geo.chat) { geo.chat = {}; if (w) geo.chat.w = w; if (h) geo.chat.h = h; store('frames', geo); }
+		if (w || h) { store('chatW', 0); store('chatH', 0); }
+	})();
+
+	function addGrips(f) {
+		f.insertAdjacentHTML('beforeend', '<i class="fr-move" title="Drag to move · double click: back to its place"></i>' +
+			'<i class="fr-size" title="Drag to resize · double click: back to its size"></i>');
+	}
+	function frameOpt(id) {
+		var k = id.split(':')[0];
+		return {
+			wOnly: k === 'hud' || k === 'topbar' || k === 'acts' || k === 'gear',	// its height is its contents'
+			keepH: k === 'sheet' || k === 'game',	// moved, it keeps the height it had (by default the window gives it)
+			minW: { chat: 260, spellbar: 90, hud: 180, acts: 70, minimap: 100, game: 240, topbar: 70 }[k] || 160,
+			minH: { spellbar: 50, minimap: 80, game: 180 }[k] || 100
+		};
+	}
+	function hasPos(g) { return !!g && (g.l != null || g.r != null); }
+	function place(g, w, h) {
+		var x = g.l != null ? g.l : innerWidth - g.r - w, y = g.t != null ? g.t : innerHeight - g.b - h;
+		return { x: Math.round(Math.max(0, Math.min(x, innerWidth - w))), y: Math.round(Math.max(0, Math.min(y, innerHeight - h))) };
+	}
+	function anchored(x, y, w, h) {
+		var a = {};
+		if (x + w / 2 > innerWidth / 2) a.r = Math.round(innerWidth - x - w); else a.l = Math.round(x);
+		if (y + h / 2 > innerHeight / 2) a.b = Math.round(innerHeight - y - h); else a.t = Math.round(y);
+		return a;
+	}
+
+	function applyFrame(f) {
+		var id = f.dataset.fr, g = geo[id], s = f.style;
+		if (id === 'game') { applyGame(); return; }
+		if (narrow || !g) {
+			s.position = s.left = s.top = s.right = s.bottom = s.width = s.height = s.maxWidth = s.maxHeight = '';
+			if (id !== 'spellbar') f.classList.remove('sized');
+			return;
+		}
+		var h = g.h && !(id === 'pack' && cfg.packFolded) ? g.h : 0;
+		s.width = g.w ? g.w + 'px' : ''; s.maxWidth = g.w ? 'none' : '';
+		s.height = h ? h + 'px' : ''; s.maxHeight = h ? 'none' : '';
+		f.classList.toggle('sized', !!h);
+		if (!hasPos(g)) { s.position = s.left = s.top = s.right = s.bottom = ''; return; }
+		var w = f.offsetWidth, ht = f.offsetHeight;
+		if (!w && !ht) return;	// hidden: placed when it shows
+		var p = place(g, w, ht);
+		s.position = 'fixed'; s.left = p.x + 'px'; s.top = p.y + 'px'; s.right = s.bottom = 'auto'; s.margin = '0';
+		if (!h) s.maxHeight = Math.max(120, innerHeight - p.y - 8) + 'px';
+	}
+
+	// the map: the game's canvas, full window unless Settings > Movable map and it was moved or resized
+	var cvSize = '';
+	function applyGame() {
+		var cv = M.canvas, s = cv.style, gf = root && $('.gamefr'), g = geo.game;
+		var on = !!root && live() && cfg.gameFrame && !narrow;
+		if (on && g && g.w && g.h) {
+			var w = Math.min(g.w, innerWidth), h = Math.min(g.h, innerHeight), p = place(g, w, h);
+			s.position = 'fixed'; s.left = p.x + 'px'; s.top = p.y + 'px'; s.width = w + 'px'; s.height = h + 'px';
+		} else s.position = s.left = s.top = s.width = s.height = '';
+		var r = cv.getBoundingClientRect();
+		if (gf) {
+			gf.classList.toggle('hidden', !on);
+			gf.style.left = r.left + 'px'; gf.style.top = r.top + 'px'; gf.style.width = r.width + 'px'; gf.style.height = r.height + 'px';
+		}
+		// SDL sizes its window to the canvas' css size when the browser window changes: tell it
+		var sz = Math.round(r.width) + 'x' + Math.round(r.height);
+		if (sz !== cvSize) { cvSize = sz; window.dispatchEvent(new Event('resize')); }
+	}
+	// a point in the page -> in the map's window (the game's points), and back
+	function cvOff() { var r = M.canvas.getBoundingClientRect(); return { x: r.left, y: r.top }; }
+
+	// the panel clicked comes to the front (menus and notices stay above them all)
+	var zs = [];
+	function raise(f) {
+		if (!f || zs[zs.length - 1] === f) return;
+		zs = zs.filter(function (x) { return x !== f && x.isConnected; });
+		zs.push(f);
+		zs.forEach(function (x, i) { x.style.zIndex = 2 + i; });
+	}
+
+	function buildFrames() {
+		var d = null;
+		root.addEventListener('pointerdown', function (e) {
+			var f = e.target.closest('[data-fr]');
+			if (f) raise(f);
+			var gr = e.target.closest('.fr-move,.fr-size');
+			if (!gr || e.button !== 0 || narrow) return;
+			e.preventDefault(); e.stopPropagation();
+			f = gr.parentNode;
+			gr.setPointerCapture(e.pointerId);
+			d = { id: e.pointerId, f: f, key: f.dataset.fr, move: gr.classList.contains('fr-move'), x: e.clientX, y: e.clientY,
+				r: f.getBoundingClientRect(), o: frameOpt(f.dataset.fr), on: false };
+		}, true);
+		root.addEventListener('pointermove', function (e) {
+			if (!d || e.pointerId !== d.id) return;
+			var dx = e.clientX - d.x, dy = e.clientY - d.y, r = d.r, old = geo[d.key] || {}, g;
+			if (!d.on && Math.abs(dx) + Math.abs(dy) < 4) return;	// a click (or the first of a double click) isn't a move
+			d.on = true;
+			d.f.classList.add('moving');
+			if (d.move) {
+				var x = Math.max(0, Math.min(r.left + dx, innerWidth - r.width)), y = Math.max(0, Math.min(r.top + dy, innerHeight - r.height));
+				g = anchored(x, y, r.width, r.height);
+				g.w = old.w || Math.round(r.width);	// keeps its size where it goes
+				if (old.h || d.o.keepH) g.h = old.h || Math.round(r.height);
+			} else {
+				var w = Math.round(Math.max(d.o.minW, Math.min(r.width - dx, r.right)));
+				var h = d.o.wOnly ? r.height : Math.round(Math.max(d.o.minH, Math.min(r.height + dy, innerHeight - r.top)));
+				g = anchored(r.right - w, r.top, w, h);
+				g.w = w;
+				if (!d.o.wOnly) g.h = h;
+			}
+			geo[d.key] = g;
+			applyFrame(d.f);
+			if (d.key === 'spellbar' && st) renderSpells();
+			layoutSoon();
+		});
+		function end(e) {
+			if (!d || e.pointerId !== d.id) return;
+			d.f.classList.remove('moving');
+			if (d.on) store('frames', geo);
+			d = null;
+			layoutSoon();
+		}
+		root.addEventListener('pointerup', end);
+		root.addEventListener('pointercancel', end);
+		root.addEventListener('dblclick', function (e) {
+			var gr = e.target.closest('.fr-move,.fr-size');
+			if (!gr) return;
+			var f = gr.parentNode, k = f.dataset.fr, g = geo[k];
+			if (!g) return;
+			if (gr.classList.contains('fr-move')) delete geo[k];
+			else { delete g.w; delete g.h; if (!hasPos(g)) delete geo[k]; }
+			store('frames', geo);
+			applyFrame(f);
+			if (k === 'spellbar' && st) renderSpells();
+			layoutSoon();
+		});
 	}
 
 	/* ================================================================ rendering and polling */
@@ -2090,7 +2317,7 @@
 		renderActs();
 		if (pressing) { pendingRender = true; return; }
 		renderDock();
-		renderSheet();
+		renderSheets();
 		if (lookCard || itemCard) renderCards();
 		layoutSoon();
 	}
@@ -2113,7 +2340,6 @@
 		pollLog();
 		var now = Date.now();
 		if (cfg.minimap && now - dockT > 400 && !$('.minimap').classList.contains('hidden')) { dockT = now; drawMinimap($('.minimap canvas'), dockSize); }
-		if (sheet === 'map' && now - dockT > 300) { dockT = now; var c = $('.sheet .bigmap canvas'); if (c) drawMinimap(c, mapSize); }
 	}
 
 	// what the new state opens or closes by itself
@@ -2131,15 +2357,17 @@
 		}
 		lookSeen = seq;
 		// a shop, grave or depot, a notice or the waypoints opened (or the game closed them)
-		var shopOpen = !!st.shp, noteOpen = !!st.note, wpsOpen = !!st.wps, opened = null;
-		if (shopOpen && !shopWas) opened = 'shop';
-		if (wpsOpen && !wpsWas) opened = 'wps';
-		if (noteOpen && !noteWas) opened = 'note';
-		var closed = (sheet === 'shop' && !shopOpen) || (sheet === 'note' && !noteOpen) || (sheet === 'wps' && !wpsOpen);
+		var shopOpen = !!st.shp, noteOpen = !!st.note, wpsOpen = !!st.wps, now = [];
+		if (shopOpen && !shopWas) now.push('shop');
+		if (wpsOpen && !wpsWas) now.push('wps');
+		if (noteOpen && !noteWas) now.push('note');
 		shopWas = shopOpen; noteWas = noteOpen; wpsWas = wpsOpen;
 		gameSwitch = true;
-		if (opened) { if (sheet !== opened) openSheet(opened); endAssign(); vibrate(15); }
-		else if (closed) { sheet = null; openSheet(noteOpen ? 'note' : shopOpen ? 'shop' : wpsOpen ? 'wps' : null); }
+		// the game closed its window: its panel has nothing left to show
+		if (!shopOpen) closeSheet('shop');
+		if (!noteOpen) closeSheet('note');
+		if (!wpsOpen) closeSheet('wps');
+		now.forEach(function (n) { openSheet(n); endAssign(); vibrate(15); });
 		gameSwitch = false;
 	}
 
@@ -2163,11 +2391,8 @@
 	function escape() {
 		if (document.querySelector('.m-backdrop')) { closeMenu(); return; }
 		if (assign) { endAssign(); return; }
-		if (itemCard) { closeItemCard(); return; }
-		if (lookCard) { closeLookCard(); return; }
 		if (root.classList.contains('drawer')) { root.classList.remove('drawer'); return; }
-		if (sheet) { openSheet(null); return; }
-		q(A.KEY, 27);	// the game: stop, close its windows
+		q(A.KEY, 27);	// the game: stop, close its windows (the panels close only with their ✕)
 	}
 
 	function buildKeys() {
@@ -2232,7 +2457,8 @@
 		var wheelAcc = 0;
 		window.addEventListener('wheel', function (e) {
 			if (!live() || e.target !== cv) return;
-			if (M._ui_cursor_ok && !M._ui_cursor_ok(e.clientX, e.clientY)) return;
+			var o = cvOff();
+		if (M._ui_cursor_ok && !M._ui_cursor_ok(e.clientX - o.x, e.clientY - o.y)) return;
 			e.preventDefault(); e.stopPropagation();
 			wheelAcc += e.deltaMode ? e.deltaY * 40 : e.deltaY;
 			while (Math.abs(wheelAcc) >= 100) { M._mobile_cmd(wheelAcc > 0 ? 61 : 60); wheelAcc -= wheelAcc > 0 ? 100 : -100; }
@@ -2285,6 +2511,7 @@
 		} else {
 			closeMenu();
 			endAssign();
+			applyGame();	// the map fills the window again (the login screen, the classic layout)
 		}
 	}
 	M.tlgGameShow = show;

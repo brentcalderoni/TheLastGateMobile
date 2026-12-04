@@ -40,7 +40,7 @@
 /* ---------------- top left: vitals ---------------- */
 .hud { position: absolute; left: var(--pad); top: var(--padt); width: 28rem; display: flex; flex-direction: column; gap: .7rem; }
 .vitals { padding: .8rem 1rem; border-radius: 1.2rem; background: var(--chrome); border: 1px solid var(--edge); }
-.vitals .vt { display: flex; align-items: baseline; gap: .6rem; margin-bottom: .4rem; }
+.vitals .vt { display: flex; align-items: baseline; gap: .6rem; margin-bottom: .4rem; padding-left: 1.4rem; }
 .vitals .vt b { color: var(--accent); font-size: 1.5rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vitals .vt span { margin-left: auto; color: var(--dim); font-size: 1.15rem; white-space: nowrap; }
 #mui .bar { position: relative; height: 2rem; border-radius: .5rem; background: #2a2630; overflow: hidden; margin-top: .4rem; }
@@ -74,7 +74,7 @@
 .chip.target { border-color: #c0605a; cursor: default; }
 
 /* ---------------- top right: panel buttons ---------------- */
-.topbar { position: absolute; right: var(--padr); top: var(--padt); display: flex; gap: .6rem; }
+.topbar { position: absolute; right: var(--padr); top: var(--padt); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .6rem; padding-left: 1.8rem; }
 .topbar button {
 	width: 6.2rem; height: 5.4rem; padding: 0; border-radius: 1rem; background: var(--btn); border: 1px solid var(--line);
 	font-size: 1.05rem; font-weight: 600; color: var(--dim) !important; line-height: 1.1;
@@ -93,7 +93,7 @@
 	border-radius: 1.2rem; background: rgba(10, 9, 14, .7); border: 1px solid var(--edge);
 	--cf: 1.45rem;
 }
-.chat-tabs { display: flex; gap: .5rem; overflow-x: auto; scrollbar-width: none; flex: none; }
+.chat-tabs { display: flex; gap: .5rem; overflow-x: auto; scrollbar-width: none; flex: none; margin-left: 1.4rem; }
 .chat-tabs::-webkit-scrollbar { display: none; }
 .chat-tabs button {
 	flex: none; display: flex; align-items: center; gap: .5rem; padding: .4rem 1.1rem; border-radius: 2rem; font-size: 1.25rem; font-weight: 600;
@@ -123,7 +123,7 @@
 .chat-who .rk { width: 4.4rem; color: var(--dim); font: 1.15rem ui-monospace, monospace; }
 .chat-who .tag { font-size: .95rem; font-weight: 700; color: var(--accent); border: 1px solid var(--accent); border-radius: 1rem; padding: 0 .4rem; }
 .chat-who .m-btn { padding: .4rem .9rem; font-size: 1.4rem; }
-.chat-say { display: flex; gap: .6rem; align-items: center; flex: none; }
+.chat-say { display: flex; gap: .6rem; align-items: center; flex: none; padding-left: .8rem; }
 .chat-say .pfx { font: 600 1.25rem ui-monospace, monospace; white-space: nowrap; }
 .chat-say .pfx:empty { display: none; }
 .chat-say input {
@@ -133,16 +133,34 @@
 }
 .chat-say input:focus { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(200, 180, 110, .18); }
 .chat-say input::placeholder { color: #6e6858; }
-.chat-grip {
-	position: absolute; left: -.2rem; bottom: -.2rem; width: 1.8rem; height: 1.8rem; cursor: nesw-resize; touch-action: none;
-	background: linear-gradient(45deg, var(--line) 0 2px, transparent 2px 5px, var(--line) 5px 7px, transparent 7px);
-	border-bottom-left-radius: 1.2rem; opacity: .7;
+
+/* ---------------- every panel: the dots move it, the corner resizes it (mobile-ui.js: buildFrames) ---------------- */
+#mui [data-fr] { box-sizing: border-box; }
+#mui .fr-move, #mui .fr-size { position: absolute; z-index: 4; touch-action: none; opacity: .5; transition: opacity .12s; }
+#mui .fr-move {
+	left: .3rem; top: .3rem; width: 1.4rem; height: 1.4rem; cursor: move; border-radius: .3rem;
+	/* nine dots: one in the middle of each third */
+	background: radial-gradient(circle, var(--line) 0 .13rem, transparent .16rem) 0 0 / calc(1.4rem / 3) calc(1.4rem / 3);
 }
-.chat-grip:hover { opacity: 1; }
+#mui .fr-size {
+	left: -.2rem; bottom: -.2rem; width: 1.8rem; height: 1.8rem; cursor: nesw-resize;
+	background: linear-gradient(45deg, var(--line) 0 2px, transparent 2px 5px, var(--line) 5px 7px, transparent 7px);
+	border-bottom-left-radius: 1.2rem;
+}
+#mui [data-fr]:hover > .fr-move, #mui [data-fr]:hover > .fr-size { opacity: .85; }
+#mui .fr-move:hover, #mui .fr-size:hover, #mui .moving > .fr-move, #mui .moving > .fr-size { opacity: 1; background-color: rgba(200, 180, 110, .18); }
+#mui .hud > .fr-size, #mui .topbar > .fr-size, #mui .acts > .fr-size, #mui .gearbox > .fr-size { cursor: ew-resize; }	/* their height is their contents' */
+#mui.narrow .fr-move, #mui.narrow .fr-size { display: none; }
+#mui .moving { user-select: none; -webkit-user-select: none; }
+/* the playfield, when Settings > Movable game area is on: a frame over the game's canvas, only its corners take the mouse */
+#mui .gamefr { position: fixed; pointer-events: none; outline: 1px dashed rgba(200, 180, 110, .35); outline-offset: -1px; }
+#mui .gamefr > i { pointer-events: auto; }
+#mui .gamefr > .fr-move { left: .4rem; top: .4rem; width: 1.8rem; height: 1.8rem; background-size: .6rem .6rem; background-color: rgba(10, 9, 14, .6); }
+#mui .gamefr > .fr-size { left: 0; bottom: 0; background-color: rgba(10, 9, 14, .6); }
 
 /* ---------------- notices, hints, close-window ---------------- */
 .toasts {
-	position: absolute; left: 50%; bottom: calc(var(--above-bar, 8rem) + 4.4rem); transform: translateX(-50%);
+	position: absolute; z-index: 35; left: 50%; bottom: calc(var(--above-bar, 8rem) + 4.4rem); transform: translateX(-50%);
 	display: flex; flex-direction: column; align-items: center; gap: .6rem; pointer-events: none !important; width: min(56rem, 90vw);
 }
 .toasts div {
@@ -151,26 +169,26 @@
 }
 @keyframes toast { from { opacity: 0; transform: translateY(-6px); } }
 .hint {
-	position: absolute; left: 50%; bottom: calc(var(--above-bar, 8rem) + .2rem); transform: translateX(-50%); max-width: 80vw;
+	position: absolute; z-index: 35; left: 50%; bottom: calc(var(--above-bar, 8rem) + .2rem); transform: translateX(-50%); max-width: 80vw;
 	padding: .6rem 1.2rem; border-radius: .9rem; background: rgba(61, 51, 31, .94); color: #ffe9a8; font-size: 1.35rem;
 	pointer-events: none !important; text-align: center;
 }
 .closewin {
-	position: absolute; left: 50%; top: var(--padt); transform: translateX(-50%);
+	position: absolute; z-index: 35; left: 50%; top: var(--padt); transform: translateX(-50%);
 	padding: .8rem 1.6rem; border-radius: 2rem; background: var(--btn); border: 1px solid var(--line); font-weight: 600;
 }
 .banner {
-	position: absolute; left: 50%; top: 40%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 1.2rem;
+	position: absolute; z-index: 36; left: 50%; top: 40%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 1.2rem;
 	padding: 2rem 2.6rem; border-radius: 1.4rem; background: rgba(22, 20, 28, .97); border: 1px solid var(--line); font-size: 1.6rem; color: var(--accent);
 }
 
 /* ---------------- docked minimap (bottom left) ---------------- */
 .minimap {
 	position: absolute; left: var(--pad); bottom: var(--above-bar, 8rem); width: 20rem; height: 20rem;
-	border-radius: 1.2rem; overflow: hidden; background: #000; border: 1px solid var(--edge); cursor: pointer;
+	border-radius: 1.2rem; overflow: hidden; background: #000; border: 1px solid var(--edge);
 }
-.minimap canvas, .bigmap canvas { width: 100%; height: 100%; image-rendering: pixelated; display: block; }
-.minimap .me, .bigmap .me {
+.minimap canvas { width: 100%; height: 100%; image-rendering: pixelated; display: block; }
+.minimap .me {
 	position: absolute; left: 50%; top: 50%; width: 1.2rem; height: 1.2rem; margin: -.6rem 0 0 -.6rem; border-radius: 50%;
 	border: 2px solid #fff; box-sizing: border-box; background: radial-gradient(var(--bad) 35%, transparent 40%);
 }
@@ -178,7 +196,8 @@
 .minimap .mm-z button { width: 3rem; height: 2.6rem; font-size: 1.1rem; border-radius: .6rem; background: var(--btn); border: 1px solid var(--line); padding: 0; }
 
 /* ---------------- right edge: drag-to-target action buttons ---------------- */
-.acts { position: absolute; right: var(--padr); bottom: calc(var(--above-bar, 8rem) + .4rem); display: flex; flex-direction: column; gap: 1.2rem; }
+/* a column by default; made wider, the buttons go side by side */
+.acts { position: absolute; right: var(--padr); bottom: calc(var(--above-bar, 8rem) + .4rem); width: 7.6rem; display: flex; flex-wrap: wrap; justify-content: center; gap: 1.2rem; }
 .acts button {
 	width: 7.6rem; height: 7.6rem; border-radius: 50%; padding: 0; touch-action: none; cursor: grab !important;
 	font-size: 1.15rem; line-height: 1.05; font-weight: 700; letter-spacing: .04em;
@@ -203,18 +222,24 @@
 .m-draglbl.none { border-color: #4a4230; color: var(--dim); font-weight: 400; }
 
 /* ---------------- bottom: spell bar ---------------- */
+/* its buttons in a grid laid out to its size (mobile-ui.js: renderSpells): one row by default, a column when
+   it is made thin and tall, every page at once when there is room */
 .spellbar {
-	position: absolute; left: var(--pad); right: var(--padr); bottom: var(--padb); display: flex; gap: .5rem; padding: .5rem;
+	position: absolute; left: var(--pad); right: var(--padr); bottom: var(--padb); display: flex; gap: .5rem; padding: .5rem .5rem .5rem 2rem;
 	border-radius: 1.4rem; background: var(--chrome); border: 1px solid rgba(110, 100, 63, .5);
 }
-.spellbar > button, .m-assign .xb {
+.spellbar.vert { flex-direction: column; }
+.spellbar .sb { flex: 1; min-width: 0; min-height: 0; display: grid; gap: .5rem; grid-auto-rows: 5.4rem; }
+.spellbar.sized .sb { grid-auto-rows: minmax(3.6rem, 1fr); overflow-y: auto; scrollbar-width: none; }
+#mui .spellbar .sb > button { height: auto; }	/* the grid's row height */
+.spellbar .sb > button, .m-assign .xb {
 	position: relative; flex: 1 1 0; min-width: 0; height: 5.4rem; padding: 0 .4rem; border-radius: 1rem;
 	display: flex; align-items: center; justify-content: center; font-size: 1.4rem; line-height: 1.15; text-align: center;
 	background: rgba(48, 30, 30, .93); border: 1px solid #7a5a3a; overflow: hidden;
 }
-.spellbar > button span, .m-assign .xb span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.spellbar > button:hover, .m-assign .xb:hover { border-color: var(--accent); filter: brightness(1.15); }
-.spellbar > button.pressed { transform: scale(.96); }
+.spellbar .sb > button span, .m-assign .xb span { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.spellbar .sb > button:hover, .m-assign .xb:hover { border-color: var(--accent); filter: brightness(1.15); }
+.spellbar .sb > button.pressed { transform: scale(.96); }
 .spellbar small, .m-assign .xb small { position: absolute; top: .2rem; right: .5rem; font-size: 1rem; color: var(--dim); }
 .spellbar .xb img, .m-assign .xb img { max-height: 4.4rem; max-width: 100%; object-fit: contain; }
 .spellbar .xb em, .m-assign .xb em { position: absolute; right: .5rem; bottom: .2rem; font: 700 1.2rem system-ui; text-shadow: 0 1px 2px #000; }
@@ -222,20 +247,21 @@
 .spellbar .mac { background: rgba(30, 42, 30, .93); border-color: #6a8a4a; font-size: 1.3rem; }
 .spellbar .gc { flex-direction: column; background: rgba(30, 36, 48, .93); border-color: #5a7a9a; font-size: 1.2rem; }
 .spellbar .gc b { font-size: 1.6rem; font-weight: normal; }
-.spellbar .pg { flex: none; display: flex; align-items: center; gap: .3rem; }
+.spellbar .pg { flex: none; display: flex; align-items: center; justify-content: center; gap: .3rem; }
 .spellbar .pg button { width: 3rem; height: 5.4rem; border-radius: .9rem; background: var(--btn); border: 1px solid var(--line); padding: 0; font-size: 1.2rem; }
 .spellbar .pg small { position: static; font-size: 1rem; }
 
 /* ---------------- panels (left, below the vitals) ---------------- */
+/* panels: any number open, each where it was put last (mobile-ui.js: buildFrames); unplaced, on the left */
+.sheets, .cards { display: contents; }
 .sheet {
-	position: absolute; left: var(--pad); top: var(--below-hud, 22rem); bottom: var(--above-bar, 8rem);
+	position: absolute; left: var(--sheet-x, var(--pad)); top: var(--below-hud, 22rem); bottom: var(--above-bar, 8rem);
 	width: min(56rem, calc(100vw - 2 * var(--pad) - 10rem)); display: flex; flex-direction: column;
-	border-radius: 1.4rem; background: rgba(16, 14, 20, .97); border: 1px solid var(--line); box-shadow: 0 1rem 3rem rgba(0, 0, 0, .6);
+	border-radius: 1.4rem; background: rgb(16, 14, 20); border: 1px solid var(--line); box-shadow: 0 1rem 3rem rgba(0, 0, 0, .6);
 	animation: sheet .16s ease-out;
 }
-.sheet[data-sheet="map"] { width: min(70rem, calc(100vw - 2 * var(--pad) - 10rem)); }
 @keyframes sheet { from { opacity: 0; transform: translateX(-1.2rem); } }
-.sheet header { display: flex; align-items: center; gap: 1rem; padding: 1rem 1.2rem .6rem; border-bottom: 1px solid rgba(110, 100, 63, .3); }
+.sheet header { display: flex; align-items: center; gap: 1rem; padding: 1rem 1.2rem .6rem 2.4rem; border-bottom: 1px solid rgba(110, 100, 63, .3); }
 .sheet h2 { flex: 1; margin: 0; font: 600 1.9rem Georgia, serif; color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sheet .body { flex: 1; min-height: 0; overflow-y: auto; padding: .8rem 1.2rem 1.4rem; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: #4a4230 transparent; }
 #mui .sec {
@@ -306,9 +332,6 @@
 #mui .tag.orange { color: #ffae5c; }
 #mui .reward { font-size: 1.15rem; font-weight: 500; color: var(--rc); padding: .1rem .7rem; border-radius: 1rem; border: 1px solid color-mix(in srgb, var(--rc) 40%, transparent); background: color-mix(in srgb, var(--rc) 12%, transparent); white-space: nowrap; }
 
-/* map */
-#mui .bigmap { position: relative; width: 100%; aspect-ratio: 1; max-height: calc(100% - 5rem); margin: 0 auto .8rem; border-radius: 1rem; overflow: hidden; background: #000; border: 1px solid var(--line); }
-
 /* shop */
 #mui .shophd .who { width: 5.4rem; height: 5.4rem; border-radius: .9rem; background: #15131a; border: 1px solid #3a3426; display: grid; place-items: center; }
 #mui .shophd .who img { max-width: 90%; max-height: 90%; }
@@ -359,13 +382,18 @@
 #mui .macro .adds .m-btn { font-weight: 400; font-size: 1.25rem; overflow: hidden; text-overflow: ellipsis; }
 
 /* ---------------- the look card and the item card ---------------- */
-.cards { position: absolute; display: flex; flex-direction: column; gap: .8rem; width: min(38rem, calc(100vw - 2rem)); max-height: calc(100vh - var(--below-hud, 22rem) - var(--above-bar, 8rem)); overflow-y: auto; }
-.cards:empty { display: none; }
+/* (in #mui only: the login screen has .card boxes of its own, shell.html) */
+#mui .card {
+	position: absolute; left: var(--card-x, 8px); top: var(--card-y, 22rem); width: min(38rem, calc(100vw - 2rem));
+	max-height: calc(100vh - var(--card-y, 22rem) - var(--above-bar, 8rem)); overflow-y: auto; overscroll-behavior: contain;
+}
 .card {
-	padding: 1rem 1.2rem; border-radius: 1.3rem; background: rgba(24, 22, 30, .97); border: 1px solid rgba(110, 100, 63, .85);
+	padding: 1rem 1.2rem; border-radius: 1.3rem; background: rgb(24, 22, 30); border: 1px solid rgba(110, 100, 63, .85);
 	box-shadow: 0 .6rem 2rem rgba(0, 0, 0, .55); animation: sheet .14s ease-out; display: flex; flex-direction: column; gap: .6rem;
 }
+#mui .card .cin { display: contents; }
 .card header { display: flex; align-items: center; gap: 1rem; }
+#mui .card header { padding-left: 1.2rem; }
 .card header > img { width: 4rem; height: 4rem; object-fit: contain; }
 .card header b { font: 600 1.7rem Georgia, serif; color: var(--accent); }
 .card .m-btn.x { padding: .4rem .9rem; }
@@ -412,13 +440,14 @@
 	left: var(--right-of-hud, 24rem); right: calc(var(--padr) + 7rem); top: var(--padt); width: auto !important; height: 12rem !important; max-height: none; min-width: 0;
 }
 #mui.narrow.drawer .chat { visibility: hidden; }
-#mui.narrow .chat-grip { display: none; }
-#mui.narrow .spellbar { flex-wrap: wrap; }
-#mui.narrow .spellbar > button { flex: 1 0 15%; height: 4.4rem; font-size: 1.15rem; }
+#mui.narrow .spellbar { padding-left: .5rem; }
+#mui.narrow .spellbar .sb { grid-auto-rows: 4.4rem; }
+#mui.narrow .spellbar .sb > button { font-size: 1.15rem; }
+#mui.narrow .acts { width: 6.4rem; }
 #mui.narrow .acts button { width: 6.4rem; height: 6.4rem; }
 #mui.narrow .acts button b { font-size: 2.3rem; }
 #mui.narrow .sheet { left: var(--pad); right: var(--pad); top: var(--padt); width: auto; z-index: 5; }
-#mui.narrow .cards { z-index: 6; }
+#mui.narrow .card { z-index: 6; }
 
 /* ---------------- wide windows: backpack and gear docked top left, vitals beside them ----------------
    (the iPad held sideways; Settings > Backpack and gear always out) */
@@ -428,9 +457,10 @@
 #mui.wide .hud { left: calc(var(--dock-right, 52rem) + 1rem); }
 #mui.wide .topbar [data-p="bag"] { display: none; }
 #mui.wide .closewin { top: var(--below-hud, 22rem); }
-.dock .pack, .dock .gearbox { padding: .8rem; border-radius: 1.2rem; background: var(--chrome); border: 1px solid rgba(110, 100, 63, .55); }
-.dock .pack { width: calc(10 * 4.4rem + 9 * .4rem + 1.6rem); box-sizing: border-box; }
-.dock header { display: flex; align-items: center; gap: .5rem; }
+.dock .pack, .dock .gearbox { position: relative; padding: .8rem; border-radius: 1.2rem; background: var(--chrome); border: 1px solid rgba(110, 100, 63, .55); }
+.dock .pack { width: calc(10 * 4.4rem + 9 * .4rem + 1.6rem + 1rem); box-sizing: border-box; }	/* ten columns and the scrollbar */
+.dock .pack.sized .in { display: flex; flex-direction: column; height: 100%; }
+.dock header { display: flex; align-items: center; gap: .5rem; padding-left: 1.4rem; }
 .dock .pack header .gold { font-size: 1.35rem; margin-right: .2rem; }
 .dock .db {
 	padding: .5rem .9rem; border-radius: .8rem; background: var(--btn); border: 1px solid var(--line);
@@ -440,19 +470,17 @@
 .dock .db.on { background: var(--on); border-color: var(--accent); }
 .dock .db.danger { border-color: var(--bad); }
 .dock .dinv {
-	display: grid; grid-template-columns: repeat(10, 4.4rem); gap: .4rem; margin-top: .6rem;
+	display: grid; grid-template-columns: repeat(auto-fill, 4.4rem); gap: .4rem; margin-top: .6rem;
 	max-height: calc(3 * 4.4rem + 2 * .4rem); overflow-y: auto; overscroll-behavior: contain;
 	scrollbar-width: thin; scrollbar-color: #4a4230 transparent;
 }
+.dock .pack.sized .dinv { flex: 1; min-height: 0; max-height: none; }
 #mui .dock .slot { box-sizing: border-box; min-height: 0; width: 4.4rem; height: 4.4rem; border-radius: .7rem; }
 #mui .dock .slot .lbl { font-size: .9rem; }
 #mui .dock .slot em { font-size: 1.05rem; }
-.dock .gearbox { display: flex; flex-direction: column; gap: .4rem; }
+.dock .gearbox .in { display: flex; flex-direction: column; gap: .4rem; }
 .dock .gearbox header { margin-bottom: .2rem; }
-.dock .grow-row { display: flex; gap: .4rem; }
-/* a panel takes the left column (the dock steps aside); the vitals stay beside it */
-#mui.wide .sheet { top: var(--padt); width: calc(var(--dock-right, 52rem) - var(--pad)); }
-#mui.wide .sheet[data-sheet="map"] { width: calc(var(--dock-right, 52rem) - var(--pad)); }
+.dock .grow-row { display: flex; flex-wrap: wrap; gap: .4rem; }
 
 /* ---------------- gear guide ---------------- */
 #mui .chips2 { display: flex; gap: .5rem; flex-wrap: wrap; margin: .8rem 0 .2rem; }
