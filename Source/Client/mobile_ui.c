@@ -933,10 +933,19 @@ static int map_tile(int x,int y,int *tx,int *ty)
 // The playfield, the tiles map_tile() accepts, as a diamond on the game
 // screen: x/y of the top, right, bottom and left corners (map_tile() solved
 // for x and y). mobile.c blacks out the map beyond it.
+static void tiles_diamond(int a,int b,int c,int d,float *x,float *y);
+
 void mobile_view_diamond(float *x,float *y)
 {
-	int dd=(screen_renderdist-screen_viewsize)/2,w4=(screen_windowed==1) ? 4 : 0,i;
-	int a=dd+3,b=screen_renderdist-dd-view_subedges-3,c=dd+view_subedges+3,d=screen_renderdist-dd-3;
+	int dd=(screen_renderdist-screen_viewsize)/2;
+
+	tiles_diamond(dd+3,screen_renderdist-dd-view_subedges-3,dd+view_subedges+3,screen_renderdist-dd-3,x,y);
+}
+
+// map tiles a..b across, c..d down, as a diamond on the game screen
+static void tiles_diamond(int a,int b,int c,int d,float *x,float *y)
+{
+	int w4=(screen_windowed==1) ? 4 : 0,i;
 	int p=(screen_renderdist-34)/2*32;
 	float mx[4]={32*a,32*(b+1),32*(b+1),32*a},my[4]={32*(d+1),32*(d+1),32*c,32*c};
 

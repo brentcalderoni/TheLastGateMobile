@@ -1046,19 +1046,20 @@ int dd_set_background(int color)
 int dd_copytile(int nr,int x,int y,LPDIRECTDRAWSURFACE sur,int mapcheck)
 {
 	int xs=0,ys=0,xe=0,ye=0,w,h,row,col;
+	int x0=0,y0=0,x1=screen_width,y1=screen_height;
 	unsigned short *from,*to,bg=background;
 
-	if (x<-31 || y<-31 || x>=screen_width || y>=screen_height)	return 0;
+	if (x<x0-31 || y<y0-31 || x>=x1 || y>=y1)	return 0;
 
-	if (x<0) {
-		xs=-x; x=0;
+	if (x<x0) {
+		xs=x0-x; x=x0;
 	}
-	if (y<0) {
-		ys=-y; y=0;
+	if (y<y0) {
+		ys=y0-y; y=y0;
 	}
 
-	if (x+32>=screen_width) xe=x-screen_width+32;
-	if (y+32>=screen_height) ye=y-screen_height+32;
+	if (x+32>=x1) xe=x-x1+32;
+	if (y+32>=y1) ye=y-y1+32;
 
 	w=TILE-xs-xe;
 	h=TILE-ys-ye;
@@ -2434,6 +2435,10 @@ void display_alpha(unsigned char *alpha,int alphacnt,int xf,int yf,int effect)
 
 	do_rgb8_effect(&r1,&g1,&b1,effect);
 
+#ifdef TLG_SDL
+	// a sprite reaching past the surface's edges: those pixels are skipped
+	if ((unsigned)(x+xf)>=(unsigned)MAXX || (unsigned)(y+yf)>=(unsigned)MAXY) continue;
+#endif
 	pos=x+xf+y*MAXX+yf*MAXX;
 	val=dst[pos];
 

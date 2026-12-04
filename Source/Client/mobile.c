@@ -82,6 +82,8 @@ static void window_size(int *w,int *h)
 static int pin_quick=1;
 static float zoom=0;	// css px per game px for the map; 0 = pick a default
 
+static float zoom_min(void);
+
 /* ------------------------------------------------------------ layout */
 
 #define MAXAREA 8
@@ -145,10 +147,11 @@ static void layout(void)
 #else
 	// a browser window as tall as a tablet or more starts with the whole view on
 	// screen, as the iPad does; a phone's smaller one closer in
-	if (zoom<=0) zoom=h>=600 ? clamp(h/720.0f,0.6f,4.0f) : clamp(h/330.0f,0.8f,2.5f);
+	if (zoom<=0) zoom=h>=600 ? clamp(h/720.0f,zoom_min(),4.0f) : clamp(h/330.0f,0.8f,2.5f);
 #endif
 
 	// map: the area around the player, filling the window
+	if (zoom<zoom_min()) zoom=zoom_min();
 	mw=w/zoom; mh=h/zoom;
 	if (mw>screen_width) mw=screen_width;
 	if (mh>screen_height) mh=screen_height;
@@ -440,7 +443,7 @@ static void finger_motion(SDL_TouchFingerEvent *f,int w,int h)
 		if (f->fingerId==touch.id) { touch.x=x; touch.y=y; }
 		else if (f->fingerId==touch.id2) { touch.x2=x; touch.y2=y; }
 		d=fdist(touch.x,touch.y,touch.x2,touch.y2);
-		if (touch.d0>10) zoom=clamp(touch.zoom0*d/touch.d0,0.6f,4.0f);
+		if (touch.d0>10) zoom=clamp(touch.zoom0*d/touch.d0,zoom_min(),4.0f);
 		return;
 	}
 	if (f->fingerId!=touch.id) return;
@@ -547,8 +550,8 @@ EMSCRIPTEN_KEEPALIVE void mobile_cmd(int cmd)
 	if (cmd>=0 && cmd<P_COUNT) { open_panel=(open_panel==cmd) ? -1 : cmd; return; }
 	switch (cmd) {
 		case 50: open_panel=-1; break;				// close
-		case 60: zoom=clamp((zoom>0 ? zoom : 1)*1.25f,0.6f,4.0f); break;
-		case 61: zoom=clamp((zoom>0 ? zoom : 1)/1.25f,0.6f,4.0f); break;
+		case 60: zoom=clamp((zoom>0 ? zoom : 1)*1.25f,zoom_min(),4.0f); break;
+		case 61: zoom=clamp((zoom>0 ? zoom : 1)/1.25f,zoom_min(),4.0f); break;
 		case 62: pin_quick=!pin_quick; break;
 		default:
 			if (cmd>=1000 && cmd<1256 && nkeys<16) key_queue[nkeys++]=cmd-1000;	// key press (VK code)
@@ -656,3 +659,6 @@ int mobile_event(SDL_Event *ev)
 	}
 	return 0;
 }
+
+// how far out the map can be zoomed
+static float zoom_min(void) { return 0.6f; }
