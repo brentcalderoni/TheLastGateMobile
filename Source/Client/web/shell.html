@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#000000">
+<title>The Last Gate</title>
+<style>
+	:root {
+		--bg: #0b0a0f; --panel: #18161e; --field: #0d0c11; --line: #6e643f;
+		--text: #e8dfc0; --dim: #8f8770; --accent: #c8b46e; --good: #7fd17f; --bad: #e07a6a;
+	}
+	html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; }
+	body { font: 15px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--text); }
+	/* SDL keeps the canvas at the page size; the game scales itself to fit */
+	#canvas { display: block; width: 100vw; height: 100vh; height: 100dvh; outline: none; touch-action: none; }
+	#status {
+		position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+		color: var(--accent); font: 16px/1.6 monospace; text-align: center; white-space: pre-line;
+		pointer-events: none;
+	}
+	.hidden { display: none !important; }
+
+	/* ---------------- mobile: login form ---------------- */
+	#login {
+		position: fixed; inset: 0; overflow-y: auto; -webkit-overflow-scrolling: touch; touch-action: pan-y;
+		background: radial-gradient(circle at 50% 0, #1d1a24, var(--bg) 70%);
+		padding: max(12px, env(safe-area-inset-top)) 12px max(16px, env(safe-area-inset-bottom));
+		box-sizing: border-box;
+	}
+	#login .box { max-width: 640px; margin: 0 auto; }
+	#login h1 { font: 600 20px/1.2 Georgia, serif; color: var(--accent); text-align: center; margin: 4px 0 12px; letter-spacing: .5px; }
+	#login h1 small { display: block; font: 12px system-ui, sans-serif; color: var(--dim); margin-top: 2px; }
+	#login .card { background: var(--panel); border: 1px solid #3a3426; border-radius: 12px; padding: 12px; margin-bottom: 10px; }
+	#login .row { display: flex; gap: 10px; align-items: center; }
+	#login .grow { flex: 1; min-width: 0; }
+	#login label.f { display: block; font-size: 12px; color: var(--dim); margin: 8px 0 3px; }
+	/* by class: the build minifies the page and drops type="text" */
+	#login .txt {
+		width: 100%; box-sizing: border-box; font: 16px system-ui, sans-serif; color: var(--text);
+		background: var(--field); border: 1px solid #4a4230; border-radius: 8px; padding: 9px 10px;
+	}
+	#login textarea { resize: none; height: 66px; }
+	#login input:focus, #login textarea:focus { outline: none; border-color: var(--accent); }
+	#login .opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 4px 14px; }
+	#login .opts h3 { margin: 6px 0 2px; font-size: 12px; font-weight: 600; color: var(--dim); text-transform: uppercase; letter-spacing: .6px; }
+	#login .opt { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 15px; }
+	#login .opt input { width: 20px; height: 20px; accent-color: var(--accent); margin: 0; }
+	#login .opt.dis { color: #5c5648; }
+	#login .acct { font-size: 15px; }
+	#login .acct b { color: var(--accent); font-weight: 600; }
+	#login #lg-status {
+		white-space: pre-line; font: 13px/1.45 ui-monospace, monospace; color: var(--text);
+		background: var(--field); border: 1px solid #3a3426; border-radius: 8px; padding: 10px; min-height: 3em;
+	}
+	#login #lg-status.err { color: var(--bad); }
+	#login .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+	#login .btns button, #login .acct button {
+		font: 600 15px system-ui, sans-serif; color: var(--text); background: #2b2720;
+		border: 1px solid var(--line); border-radius: 9px; padding: 11px 14px; flex: 1 1 auto; touch-action: manipulation;
+	}
+	#login .acct button { flex: 0 0 auto; padding: 8px 10px; font-size: 13px; }
+	#login #lg-start { background: #5b4d2a; border-color: var(--accent); flex-basis: 100%; font-size: 17px; }
+	#login button:disabled { opacity: .5; }
+</style>
+<link rel="stylesheet" href="mobile-ui.css">
+</head>
+<body>
+<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<div id="status">Loading The Last Gate…</div>
+
+<div id="login" class="hidden">
+	<div class="box">
+		<h1>The Last Gate<small id="lg-ver"></small></h1>
+
+		<div class="card">
+			<div class="row acct">
+				<div class="grow">Account: <b id="lg-account"></b></div>
+				<button type="button" data-id="17">New account</button>
+			</div>
+			<label class="f" for="lg-name">Character name</label>
+			<input id="lg-name" class="txt" type="text" maxlength="38" autocomplete="username" autocapitalize="words" data-f="0">
+			<label class="f" for="lg-pass">Password</label>
+			<input id="lg-pass" class="txt" type="password" maxlength="14" autocomplete="current-password" data-f="1">
+			<label class="f" for="lg-desc">Description</label>
+			<textarea id="lg-desc" class="txt" maxlength="150" data-f="2"></textarea>
+		</div>
+
+		<div class="card opts">
+			<div>
+				<h3>Game mode</h3>
+				<label class="opt"><input type="radio" name="lg-mode" data-id="80" data-v="0">Normal</label>
+				<label class="opt"><input type="radio" name="lg-mode" data-id="81" data-v="1">Hard mode</label>
+				<label class="opt dis"><input type="radio" name="lg-mode" disabled data-v="2">Roguelike</label>
+			</div>
+			<div>
+				<h3>Season</h3>
+				<label class="opt"><input type="radio" name="lg-season" data-id="86" data-v="0">Legacy</label>
+				<label class="opt"><input type="radio" name="lg-season" data-id="85" data-v="1">Current</label>
+			</div>
+			<div>
+				<h3>Class</h3>
+				<div id="lg-classes">
+					<label class="opt"><input type="radio" name="lg-race" data-id="70" data-v="1">Templar</label>
+					<label class="opt"><input type="radio" name="lg-race" data-id="71" data-v="2">Mercenary</label>
+					<label class="opt"><input type="radio" name="lg-race" data-id="72" data-v="3">Harakim</label>
+				</div>
+				<label class="opt" id="lg-arch"><input type="radio" checked data-id="73"><span></span></label>
+			</div>
+			<div>
+				<h3>Body</h3>
+				<label class="opt"><input type="radio" name="lg-sex" data-id="19" data-v="1">Masculine</label>
+				<label class="opt"><input type="radio" name="lg-sex" data-id="22" data-v="2">Feminine</label>
+			</div>
+			<div>
+				<h3>Settings</h3>
+				<label class="opt"><input type="checkbox" id="lg-sound" data-id="15">Sound effects</label>
+				<label class="opt"><input type="checkbox" id="lg-shadow" data-id="28">Shadows</label>
+				<label class="opt"><input type="checkbox" id="lg-dark" data-id="66">Dark interface</label>
+			</div>
+		</div>
+
+		<div class="card">
+			<div id="lg-status"></div>
+		</div>
+
+		<div class="btns">
+			<button type="button" id="lg-start" data-id="1">Start</button>
+			<button type="button" data-id="20">Load</button>
+			<button type="button" data-id="39">Save</button>
+			<button type="button" data-id="41">Discord</button>
+			<button type="button" data-id="2">Quit</button>
+		</div>
+	</div>
+</div>
+
+<script>
+	var $ = function (id) { return document.getElementById(id); };
+	var statusEl = $('status');
+	var qs = location.search;
+
+	var Module = {
+		canvas: $('canvas'),
+		// the iPad app's interface (mobile-ui.js), with a mouse and keyboard too;
+		// ?classic=1 (or ?desktop=1) shows the original desktop interface instead
+		tlgMobile: !/[?&](classic=1|desktop=1|mobile=0)/.test(qs),
+		setStatus: function (text) {
+			var m = /\((\d+(?:\.\d+)?)\/(\d+)\)/.exec(text || '');
+			if (m) text = 'Downloading game data… ' + Math.round(100 * m[1] / m[2]) + '%';
+			statusEl.textContent = text || '';
+			statusEl.style.display = text ? 'flex' : 'none';
+		},
+		onExit: function () {
+			Module.tlgInGame = 0;
+			if (Module.tlgGameShow) Module.tlgGameShow(0);
+			Module.setStatus('You have left The Last Gate.\nReload the page to play again.');
+		},
+		onAbort: function () {
+			Module.tlgInGame = 0;
+			if (Module.tlgGameShow) Module.tlgGameShow(0);
+			Module.setStatus('The client stopped unexpectedly.\nReload the page to try again.');
+		},
+		onRuntimeInitialized: function () { if (!Module.tlgMobile) Module.canvas.focus(); },
+	};
+	Module.setStatus('Downloading game data…');
+
+	// browsers only start audio after a user gesture
+	function resumeAudio() {
+		try {
+			var ctx = Module.SDL2 && Module.SDL2.audioContext;
+			if (ctx && ctx.state === 'suspended') ctx.resume();
+		} catch (e) {}
+	}
+	['mousedown', 'keydown', 'touchstart'].forEach(function (ev) {
+		window.addEventListener(ev, resumeAudio, true);
+	});
+	// the classic interface types into the game; the new one keeps the keyboard itself (mobile-ui.js)
+	$('canvas').addEventListener('mousedown', function () { if (!Module.tlgMobile) Module.canvas.focus(); });
+	$('canvas').addEventListener('touchstart', function () {
+		if (document.activeElement && document.activeElement.tagName === 'INPUT') document.activeElement.blur();
+	}, { passive: true });
+
+	// Ctrl+W etc. would close the tab mid-game; ask first (Alt works like Ctrl for the spell keys)
+	window.addEventListener('beforeunload', function (e) {
+		if (Module.tlgInGame) { e.preventDefault(); e.returnValue = ''; }
+	});
+
+	/* ---------------- touch layout: login form (see web_login_* in launcher.c) ---------------- */
+	var loginTimer = null;
+
+	function loginClick(id) { if (Module._web_login_click) Module._web_login_click(id); }
+
+	function loginState() {
+		if (!Module.ccall) return;
+		var s;
+		try { s = JSON.parse(Module.ccall('web_login_state', 'string', [], [])); } catch (e) { return; }
+		var setText = function (el, v) { if (document.activeElement !== el && el.value !== v) el.value = v; };
+		$('lg-account').textContent = s.account;
+		setText($('lg-name'), s.name);
+		setText($('lg-pass'), s.pass);
+		setText($('lg-desc'), s.desc);
+		var check = function (name, v) {
+			document.querySelectorAll('input[name=' + name + ']').forEach(function (r) { r.checked = +r.dataset.v === v; });
+		};
+		check('lg-mode', s.gamemode);
+		check('lg-season', s.season);
+		check('lg-race', s.race);
+		check('lg-sex', s.sex);
+		var arch = s.race >= 4;
+		$('lg-classes').classList.toggle('hidden', arch);
+		$('lg-arch').classList.toggle('hidden', !arch);
+		$('lg-arch').querySelector('span').textContent = s.classname;
+		$('lg-sound').checked = !!s.sound;
+		$('lg-shadow').checked = !!s.shadow;
+		$('lg-dark').checked = !!s.dark;
+		$('lg-status').textContent = s.status;
+		$('lg-status').classList.toggle('err', /ERROR|demands exit/.test(s.status));
+		$('lg-start').disabled = !!s.busy;
+		$('lg-start').textContent = s.busy ? 'Connecting…' : 'Start';
+	}
+
+	Module.tlgLoginShow = function (on) {
+		$('login').classList.toggle('hidden', !on);
+		$('lg-ver').textContent = 'Game Setup';
+		clearInterval(loginTimer);
+		if (on) { loginState(); loginTimer = setInterval(loginState, 250); }
+	};
+
+	document.querySelectorAll('#login [data-f]').forEach(function (el) {
+		el.addEventListener('input', function () {
+			if (Module.ccall) Module.ccall('web_login_set', null, ['number', 'string'], [+el.dataset.f, el.value]);
+		});
+	});
+	document.querySelectorAll('#login [data-id]').forEach(function (el) {
+		el.addEventListener('click', function (e) {
+			if (el.tagName === 'INPUT') e.preventDefault();	// the game decides what is checked
+			loginClick(+el.dataset.id);
+			setTimeout(loginState, 60);
+		});
+	});
+	$('lg-pass').addEventListener('keydown', function (e) { if (e.key === 'Enter') loginClick(1); });
+</script>
+<script src="mobile-ui.js"></script>
+{{{ SCRIPT }}}
+</body>
+</html>

@@ -1,0 +1,3483 @@
+#ifdef TLG_SDL
+#include "platform.h"
+#else
+#include <alloc.h>
+#include <windows.h>
+#include <stdarg.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <math.h>
+#pragma hdrstop
+#endif
+#include "dd.h"
+#include "common.h"
+#include "inter.h"
+
+int init_done=0;
+int frame=0;
+extern int mx,my;
+
+extern int ticker;
+
+int pskip=0,pidle=0;
+extern int t_size;
+
+extern int cursor_type;
+#ifndef TLG_SDL
+extern HCURSOR cursor[10];
+#endif
+
+extern int screen_width, screen_height, screen_tilexoff, screen_tileyoff;
+//extern int screen_overlay_sprite;
+extern short screen_windowed;
+extern short screen_renderdist;
+
+// from dd.c
+void copysprite(int nr,int effect,int x,int y,int xoff,int yoff);
+void dd_flip(void);
+void dd_flip_windowed(void);
+void dd_showbar(int xf,int yf,int xs,int ys,unsigned short col);
+void copyspritex(int nr,int xpos,int ypos,int effect);
+void dd_showbox(int xf,int yf,int xs,int ys,unsigned short col);
+void dd_alphaeffect_magic(int nr,int str,int xpos,int ypos,int xoff,int yoff);
+int get_avgcol(int nr);
+
+char *lookup(int nr,unsigned short id);
+
+extern char input[];
+extern int in_len;
+extern int cur_pos;
+extern int view_pos;
+extern int logstart;
+extern int logtimer;
+extern int RED,GREEN,BLUE;
+int tput=0;
+
+extern int do_shadow;
+extern int do_darkmode;
+
+void do_msg(void);
+
+// Going to write up the tutorial right here. Unfortunately it takes up a lot of space.
+
+char tutorial_text[6][3][12][45] = { // overall
+	{ // tutorial 1
+		{ // page 1
+			{ "The diamond-shaped space in the middle of" },
+			{ "your screen is the game world." },
+			{ " " },
+			{ "As you move your mouse in this space, it" },
+			{ "will highlight tiles in the world." },
+			{ " " },
+			{ "Right-clicking a tile will rotate your" },
+			{ "character to face that direction." },
+			{ " " },
+			{ "Left-clicking a tile will tell your" },
+			{ "character to travel to that tile." },
+			{ " " }
+		},
+		{ // page 2
+			{ "In the upper right corner of the screen is" },
+			{ "the dialog window." },
+			{ " " },
+			{ "This displays chat messages, system" },
+			{ "messages, and game world events as text." },
+			{ " " },
+			{ "You can type at any time to make text, and" },
+			{ "can press the Enter/Return key to send it." },
+			{ " " },
+			{ "There are also various chat commands that" },
+			{ "can be sent starting with the # or / key," },
+			{ "such as /help or /shout." }
+		},
+		{ // page 3
+			{ "To get started, try approaching Jamil. He" },
+			{ "can be found in the room NORTH of here (to" },
+			{ "the upper left of your screen)." },
+			{ " " },
+			{ "You can click the X in the upper right of" },
+			{ "this dialog window or press the ESCAPE key" },
+			{ "to continue." },
+			{ " " },
+			{ " " },
+			{ " " },
+			{ " " },
+			{ " " }
+		}
+	},
+	{ // tutorial 2
+		{ // page 1
+			{ "Jamil has given you your first quest!" },
+			{ "The Thieves House is located farther to" },
+			{ "the NORTH, outside of this tavern." },
+			{ " " },
+			{ "To leave this tavern, you can click on the" },
+			{ "same tile as the door to open it and stand" },
+			{ "in its frame, revealing tiles beyond it." },
+			{ " " },
+			{ "You can also click inside the black void" },
+			{ "beyond the door, and your character will" },
+			{ "attempt to navigate to that tile if they" },
+			{ "are able to." }
+		},
+		{ // page 2
+			{ "While out in the game world, the CTRL, ALT," },
+			{ "and SHIFT keys change the way clicking" },
+			{ "interacts with the world." },
+			{ " " },
+			{ "The SHIFT key allows interactions with" },
+			{ "objects and items." },
+			{ " " },
+			{ "The CTRL key allows interactions with NPCS" },
+			{ "and monsters." },
+			{ " " },
+			{ "If you are a spellcaster, the ALT key lets" },
+			{ "you highlight a target for your spells." }
+		},
+		{ // page 3
+			{ "For now, feel free to explore, try out the" },
+			{ "controls, maybe test the /help command?" },
+			{ " " },
+			{ "To assist your character, try casting the" },
+			{ "LIGHT spell on the hotkey list in the lower" },
+			{ "right. These spells can also be used by" },
+			{ "holding the CTRL or ALT key, and pressing" },
+			{ "the number or letter shown next to them." },
+			{ " " },
+			{ "If you happen to stumble into combat, your" },
+			{ "character will fight back automatically." },
+			{ " " }
+		}
+	},
+	{ // tutorial 3
+		{ // page 1
+			{ "You got your first kill! You have been" },
+			{ "awarded a bunch of experience points." },
+			{ " " },
+			{ "In The Last Gate, experience points are" },
+			{ "put towards an assortment of skills and" },
+			{ "passives which effect your character." },
+			{ " " },
+			{ "The skill list in the upper left should now" },
+			{ "be filled with +'s. Clicking on these will" },
+			{ "allocate some experience toward that skill." },
+			{ " " },
+			{ " " }
+		},
+		{ // page 2
+			{ "You can RIGHT-CLICK on skills on this list" },
+			{ "to see what they do. This will be displayed" },
+			{ "in the dialog window on the right." },
+			{ " " },
+			{ "With your experience allocated, it will NOT" },
+			{ "affect your character until it is applied." },
+			{ " " },
+			{ "To apply this experience, always remember" },
+			{ "to LEFT-CLICK on the 'Update' button at the" },
+			{ "bottom of the list." },
+			{ " " },
+			{ " " }
+		},
+		{ // page 3
+			{ "Here are some helpful tips to raising your" },
+			{ "first character:" },
+			{ " " },
+			{ "Raising the weapon skill that matches your" },
+			{ "weapon, such as AXE, SWORD or DAGGER, can" },
+			{ "improve survivability by making enemies" },
+			{ "miss more often when they strike you." },
+			{ " " },
+			{ "Harakim may also benefit from raising" },
+			{ "spells such as BLAST or GHOST COMPANION," },
+			{ "which get stronger as they increase." },
+			{ " " }
+		}
+	},
+	{ // tutorial 4
+		{ // page 1
+			{ "This particular enemy has dropped a key," },
+			{ "which you'll need to get further inside." },
+			{ " " },
+			{ "To loot their grave and grab the key, you" },
+			{ "can hold down your SHIFT key and LEFT-" },
+			{ "CLICK while highlighting their gravestone." },
+			{ " " },
+			{ "This will open a new window, displaying the" },
+			{ "content of their grave such as what they" },
+			{ "were carrying, their gear, and any money" },
+			{ "they may have had." },
+			{ " " }
+		},
+		{ // page 2
+			{ "If you RIGHT-CLICK on any item in this" },
+			{ "grave window, it will display the item's" },
+			{ "name in the dialog window to the right." },
+			{ " " },
+			{ "You can LEFT-CLICK on any item in this" },
+			{ "grave window to take it, adding it to your" },
+			{ "inventory." },
+			{ " " },
+			{ "Money will be taken automatically and" },
+			{ "added to your carried money." },
+			{ " " },
+			{ " " }
+		},
+		{ // page 3
+			{ "Similarly, RIGHT-CLICKING items in your" },
+			{ "inventory will let you look at them, and" },
+			{ "LEFT-CLICKING items in your inventory will" },
+			{ "use them." },
+			{ " " },
+			{ "Some items, such as keys, will be used" },
+			{ "automatically while they are in your" },
+			{ "inventory. Keys let you walk through locked" },
+			{ "doors as if they were open." },
+			{ " " },
+			{ "Consumable items such as potions will be" },
+			{ "reduced or removed when you use them." }
+		}
+	},
+	{ // tutorial 5
+		{ // page 1
+			{ "You killed the boss of the Thieves Guild!" },
+			{ " " },
+			{ "Jamil's amulet aside, he is also carrying" },
+			{ "additional pieces of armor you can wear." },
+			{ " " },
+			{ "If you hold down the SHIFT key and LEFT-" },
+			{ "CLICK on items in your inventory, you will" },
+			{ "pick that item up and hold it under your" },
+			{ "cursor." },
+			{ " " },
+			{ "You can drop the item on your cursor by" },
+			{ "holding SHIFT and LEFT-CLICKING elsewhere." }
+		},
+		{ // page 2
+			{ "Equipping the armor the thief was carrying" },
+			{ "will grant you additional Armor Value," },
+			{ "which reduces damage taken when being hit." },
+			{ " " },
+			{ "You can also try to equip Jamil's amulet if" },
+			{ "you like, but you might not be able to..." },
+			{ " " },
+			{ "As you explore and your character improves," },
+			{ "you will find new weapons and armor that" },
+			{ "can be equipped. Some can give bonuses to" },
+			{ "your skills and attributes as well." },
+			{ " " }
+		},
+		{ // page 3
+			{ "Your final task is to return to Jamil and" },
+			{ "give back his amulet." },
+			{ " " },
+			{ "While holding an item under your cursor," },
+			{ "holding down the CTRL key and LEFT-CLICKING" },
+			{ "on a character will attempt to give the" },
+			{ "held item to that character." },
+			{ " " },
+			{ "Holding CTRL and LEFT-CLICKING without an" },
+			{ "item on your cursor will instead tell your" },
+			{ "character to begin combat with that target." },
+			{ "Be careful with your clicks!" }
+		}
+	},
+	{ // tutorial 6
+		{ // page 1
+			{ "You have completed your first quest!" },
+			{ " " },
+			{ "Jamil has given you a new skill, as well as" },
+			{ "some more experience points to play around" },
+			{ "with. Spend this however you like!" },
+			{ " " },
+			{ "Of course, Jamil is only the first quest." },
+			{ "There are many NPCs dotted around town who" },
+			{ "may ask for your help when you meet them." },
+			{ " " },
+			{ "The Innkeeper may help you find additional" },
+			{ "quests to try out if you approach him." }
+		},
+		{ // page 2
+			{ "If, on the other hand, you feel like this" },
+			{ "is a good stopping point to take a break" },
+			{ "from the game, you can do so by entering" },
+			{ "the vacant room in the lower right." },
+			{ " " },
+			{ "Although it looks dark and uninviting, this" },
+			{ "will allow your character to safely exit" },
+			{ "the game." },
+			{ " " },
+			{ "Clicking on the 'EXIT' button in the lower" },
+			{ "right will quit the game faster, but this" },
+			{ "may punish you if you try to cheat combat." }
+		},
+		{ // page 3
+			{ "The other buttons in the lower right can" },
+			{ "adjust how the game world is displayed," },
+			{ "each behaving as a toggle for the named" },
+			{ "element in the game world." },
+			{ " " },
+			{ "The 'FAST', 'NORMAL', and 'SLOW' buttons" },
+			{ "adjust movement speed, each carrying their" },
+			{ "own strengths and weaknesses." },
+			{ " " },
+			{ "So we reach the end of this tutorial. We" },
+			{ "hope you have fun in this little world of" },
+			{ "ours, and mayest thou pass The Last Gate!" }
+		}
+	},
+};
+
+int tutorial_image[6][3] = { 
+	{ 18010, 18011, 18012 },
+	{ 18013, 18014, 18015 },
+	{ 18016, 18017, 18018 },
+	{ 18019, 18020, 18021 },
+	{ 18022, 18023, 18024 },
+	{ 18025, 18026, 18027 }
+};
+//
+
+char *at_name[5]={
+	"Braveness",
+	"Willpower",
+	"Intuition",
+	"Agility",
+	"Strength"
+};
+
+#define AT_BRV		0
+#define AT_WIL		1
+#define AT_INT		2
+#define AT_AGL		3
+#define AT_STR		4
+
+struct skilltab *skilltab;
+struct metaStat *metaStats;
+
+struct sk_tree sk_tree[2][12]={
+	{     // Character Class Tree
+		{ 6601, "p01", "", "" }, // W
+		{ 6602, "p02", "", "" }, // N
+		{ 6603, "p03", "", "" }, // E
+		{ 6604, "p04", "", "" }, // WS
+		{ 6605, "p05", "", "" }, // WW
+		{ 6606, "p06", "", "" }, // WN
+		{ 6607, "p07", "", "" }, // NW
+		{ 6608, "p08", "", "" }, // NN
+		{ 6609, "p09", "", "" }, // NE
+		{ 6610, "p10", "", "" }, // EN
+		{ 6611, "p11", "", "" }, // EE
+		{ 6612, "p12", "", "" }  // ES
+	},{   // Contract Tree
+		{ 6709, "c01", "", "" }, // W
+		{ 6710, "c02", "", "" }, // N
+		{ 6711, "c03", "", "" }, // E
+		{ 6712, "c04", "", "" }, // WS
+		{ 6713, "c05", "", "" }, // WW
+		{ 6714, "c06", "", "" }, // WN
+		{ 6715, "c07", "", "" }, // NW
+		{ 6716, "c08", "", "" }, // NN
+		{ 6717, "c09", "", "" }, // NE
+		{ 6718, "c10", "", "" }, // EN
+		{ 6719, "c11", "", "" }, // EE
+		{ 6720, "c12", "", "" }  // ES
+	}
+};
+
+#define ST_OFFSET_IC		-12
+#define ST_OFFSET_HL		-31
+
+struct sk_icon sk_icon[12]={
+	{  96, 165 }, // W
+	{ 140,  89 }, // N
+	{ 184, 165 }, // E
+	{  96, 216 }, // WS
+	{  52, 190 }, // WW
+	{  52, 140 }, // WN
+	{  96,  64 }, // NW
+	{ 140,  38 }, // NN
+	{ 184,  64 }, // NE
+	{ 228, 140 }, // EN
+	{ 228, 190 }, // EE
+	{ 184, 216 }  // ES
+};
+
+struct wpslist wpslist[MAXWPS]={
+//    nr, "123456789012345678901234567890",	"\"2345678901234567890123456789\""
+	{  0, "Lynbore, Tavern", 				"\"Humble beginnings.\"" },
+	{  1, "Lynbore, East", 					"\"Ghosts and spiders duel.\"" },
+	{  2, "Aston, South", 					"\"The Weeping Woods.\"" },
+	{  3, "Aston, Crossroads", 				"\"Between ivory and violet.\"" },
+	{  4, "Aston, West", 					"\"The Strange Forest.\"" },
+	{  5, "Aston, East", 					"\"The Autumn Meadow.\"" },
+	{  6, "Forgotten Canyon", 				"\"Old secrets echo.\"" },
+	{ 20, "Lizard Temple, South", 			"\"Where reptiles implore.\"" },
+	{  7, "Lizard Temple, North", 			"\"The Beryl Jungle.\"" },
+	{ 21, "Lizard Settlement, East", 		"\"Betwixt emerald and magma.\"" },
+	{ 22, "The Emerald Cavern, West", 		"\"A feudal audience.\"" },
+	{  8, "Temple of Osiris", 				"\"Gods toy with greed.\"" },
+	{ 23, "The Tower", 						"\"Sky-piercing obelisk.\"" },
+	{  9, "Neiseer, West", 					"\"The Basalt Desert.\"" },
+	{ 10, "Neiseer", 						"\"Twilit stars sing sweetly.\"" },
+	{ 25, "Neiseer, South", 				"\"The Raging Rivers.\"" },
+	{ 24, "Neiseer, East", 					"\"The Violet Bog.\"" },
+	{ 11, "Neiseer, North", 				"\"The Ravaged Prairie.\"" },
+	{ 12, "Mausoleum, Basement", 			"\"An accursed tomb.\"" },
+	{ 13, "Pentagram Quest, Novice", 		"\"Endless adventure begins.\"" },
+	{ 14, "Pentagram Quest, Earth", 		"\"Smells of dirt and soot.\"" },
+	{ 15, "Pentagram Quest, Fire", 			"\"Boiling and burning.\"" },
+	{ 16, "Pentagram Quest, Jungle", 		"\"A verdant expanse.\"" },
+	{ 17, "Pentagram Quest, Ice", 			"\"Frozen still for eternity.\"" },
+	{ 18, "Pentagram Quest, Underwater",	"\"Embrace foul waters.\"" },
+	{ 19, "Pentagram Quest, Onyx", 			"\"Depths known only by fear.\"" },
+	{ 26, "The Burning Plains", 			"\"The archon waits.\"" }
+//    nr, "123456789012345678901234567890",	"123456789012345678901234567890"
+};
+
+int skill_cmp(const void *a,const void *b)
+{
+	const struct skilltab *c,*d;
+	int m1,m2;
+
+	c=a; d=b;
+
+	m1=c->nr; m2=d->nr;
+	
+	if (m1==99 && m2!=99) return  1;
+	if (m2==99 && m1!=99) return -1;
+	
+	if (pl.skill[m1][0]==0 && pl.skill[m2][0]!=0) return  1;
+	if (pl.skill[m2][0]==0 && pl.skill[m1][0]!=0) return -1;
+	
+	if (m1==52 && m2!=52 && !KNOW_IDENTIFY) return  1;
+	if (m2==52 && m1!=52 && !KNOW_IDENTIFY) return -1;
+	
+	if ((m1==53||m1==54) && (m2!=53&&m2!=54) && !IS_LYCANTH) return  1;
+	if ((m2==53||m2==54) && (m1!=53&&m1!=54) && !IS_LYCANTH) return -1;
+	
+	if ((m1==50||m1==51||m1==52||m1==53||m1==54) && 
+		(m2!=50&&m2!=51&&m2!=52&&m2!=53&&m2!=54)) return -1;
+	if ((m2==50||m2==51||m2==52||m2==53||m2==54) && 
+		(m1!=50&&m1!=51&&m1!=52&&m1!=53&&m1!=54)) return  1;
+	
+	// Stealth, Resistance, Immunity -- these are active even if you don't know them. m==8||m==23||m==28||m==29||m==30||m==32
+	if (pl.skill[m1][0]==0 && pl.skill[m2][0]==0 && 
+		(m1==8||m1==23||m1==28||m1==29||m1==30||m1==32||m1==44||m1==50||m1==51||m1==52||m1==53||m1==54) && 
+		(m2!=8&&m2!=23&&m2!=28&&m2!=29&&m2!=30&&m2!=32&&m2!=44&&m2!=50&&m2!=51&&m2!=52&&m2!=53&&m2!=54)) return -1;
+	if (pl.skill[m2][0]==0 && pl.skill[m1][0]==0 && 
+		(m2==8||m2==23||m2==28||m2==29||m2==30||m2==32||m2==44||m2==50||m2==51||m2==52||m2==53||m2==54) && 
+		(m1!=8&&m1!=23&&m1!=28&&m1!=29&&m1!=30&&m1!=32&&m1!=44&&m1!=50&&m1!=51&&m1!=52&&m1!=53&&m1!=54)) return  1;
+	
+	if (m1==44 && !IS_SEYAN_DU) return  1;
+	if (m2==44 && !IS_SEYAN_DU) return -1;
+	
+	if (c->sortkey>d->sortkey) return  1;
+	if (c->sortkey<d->sortkey) return -1;
+
+	return strcmp(c->name,d->name);
+}
+
+// from main.c
+extern int quit;
+
+int idle=0;
+int ttime=0,xtime=0;
+int ctick=0;
+
+int do_exit=0;
+
+int xoff=0,yoff=0;
+
+extern int selected_char;
+
+struct look look={0,{0},0,0,"",0,0,0,0};
+
+// ************* CHARACTER ****************
+
+struct cplayer pl;
+
+static char *rank[25]={
+	"Private",
+	"Private First Class",
+	"Lance Corporal",
+	"Corporal",
+	"Sergeant",
+	"Staff Sergeant",
+	"Master Sergeant",
+	"First Sergeant",
+	"Sergeant Major",
+	"Second Lieutenant",
+	"First Lieutenant",
+	"Captain",
+	"Major",
+	"Lieutenant Colonel",
+	"Colonel",
+	"Brigadier General",
+	"Major General",
+	"Lieutenant General",
+	"General",
+	"Field Marshal",
+	"Knight",
+	"Baron",
+	"Earl",
+	"Marquess",
+	"Warlord"
+};
+static int rank_sprite[25]={
+	   10,    11,    12,    13,    14, 
+	   15,    16,    17,    18,    19, 
+	   20,    21,    22,    23,    24, 
+	   25,    26,    27,    28,    29,
+	   30,     6,     7,     8,     9
+};
+
+int stat_raised[108]={0,0,0,0,0,0,0,0,0,0,0,0,0,};
+int stat_points_used=0;
+
+int points2rank(int v)
+{
+	if (v<      250)	return( 0); // Private
+	if (v<     1750)	return( 1); // Private FIrst Class
+	if (v<     7000)	return( 2); // Lance Corporal
+	if (v<    21000)	return( 3); // Corporal
+	if (v<    52500)	return( 4); // Sergeant
+	if (v<   115500)	return( 5); // Staff Sergeant
+	if (v<   231000)	return( 6); // Master Sergeant
+	if (v<   429000)	return( 7); // First Sergeant
+	if (v<   750750)	return( 8); // Sergeant Major
+	if (v<  1251250)	return( 9); // Second Lieutenant
+	if (v<  2002000)	return(10); // First Lieutenant
+	if (v<  3094000)	return(11); // Captain
+	if (v<  4641000)	return(12); // Major
+	if (v<  6783000)	return(13); // Lieutenant Colonel
+	if (v<  9690000)	return(14); // Colonel
+	if (v< 13566000)	return(15); // Brigadier General
+	if (v< 18653250)	return(16); // Major General
+	if (v< 25236750)	return(17); // Lieutenant General
+	if (v< 33649000)	return(18); // General
+	if (v< 44275000)	return(19); // Field Marshal
+	if (v< 57557500)	return(20); // Knight
+	if (v< 74002500)	return(21); // Baron
+	if (v< 94185000)	return(22); // Earl
+	if (v<118755000)	return(23); // Marquess
+						return(24); // Warlord
+}
+
+int rank2points(int v)
+{
+	if (v==1)	return 250;
+	if (v==2)	return 1750;
+	if (v==3)	return 7000;
+	if (v==4)	return 21000;
+	if (v==5)	return 52500;
+	if (v==6)	return 115500;
+	if (v==7)	return 231000;
+	if (v==8)	return 429000;
+	if (v==9)	return 750750;
+	if (v==10)	return 1251250;
+	if (v==11)	return 2002000;
+	if (v==12)	return 3094000;
+	if (v==13)	return 4641000;
+	if (v==14)	return 6783000;
+	if (v==15)	return 9690000;
+	if (v==16)	return 13566000;
+	if (v==17)	return 18653250;
+	if (v==18)	return 25236750;
+	if (v==19)	return 33649000;
+	if (v==20)	return 44275000;
+	if (v==21)	return 57557500;
+	if (v==22)	return 74002500;
+	if (v==23)	return 94185000;
+	if (v>=24)	return 118755000;
+				return 0;
+}
+
+/* Calculates experience to next level from current experience and the
+   points2rank() function. As no inverse function is supplied we use a
+   binary search to determine the experience for the next level.
+   If the given number of points corresponds to the highest level,
+   return 0. */
+int points_tolevel(int curr_exp)
+{
+        int curr_level, next_level, r, j;  //, p0, p5, p9;
+
+		if (!curr_exp) return 250;	//0 exp
+        curr_level = points2rank(curr_exp);
+        if (curr_level == 24) return 118755000;
+        next_level = curr_level + 1;
+
+		r = rank2points(next_level);
+		j = r-curr_exp;
+		
+		return j;
+}
+
+int attrib_needed(int n,int v)
+{
+	if (v>=pl.attrib[n][2])	return HIGH_VAL;
+
+	return v*v*v*pl.attrib[n][3]/20;
+}
+
+int hp_needed(int v)
+{
+	if (v>=pl.hp[2]) return HIGH_VAL;
+
+	return v*pl.hp[3];
+}
+
+int mana_needed(int v)
+{
+	if (v>=pl.mana[2]) return HIGH_VAL;
+
+	return v*pl.mana[3];
+}
+
+int skill_needed(int n,int v)
+{
+	if (v>=pl.skill[n][2]) return HIGH_VAL;
+
+	return max(v,v*v*v*pl.skill[n][3]/40);
+}
+
+
+
+// ************* MAP **********************
+
+struct cmap *map=NULL;
+
+void eng_init_map(void)
+{
+	int n;
+
+	map=calloc(screen_renderdist*screen_renderdist*sizeof(struct cmap),1);
+
+	for (n=0; n<screen_renderdist*screen_renderdist; n++)	map[n].ba_sprite=SPR_EMPTY;
+}
+
+void eng_init_player(void)
+{
+	memset(&pl,0,sizeof(struct cplayer));
+}
+
+// ************* DISPLAY ******************
+
+unsigned int	show_shop=0,show_wps=0,show_tree=0,dept_page=0;
+
+unsigned int	show_book=0,show_motd=0,show_newp=0,show_tuto=0,tuto_page=0,tuto_max=0;
+
+int				inv_pos=0,skill_pos=0,meta_pos=0,wps_pos=0,hudmode=0,mm_magnify=2;
+
+unsigned int   show_look=0,
+look_nr=0,			// look at char/item nr
+look_type=0,		// 1=char, 2=item
+look_timer=0;		// look_timer
+
+unsigned char   inv_block[20]={0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+
+extern int inv_object;			// object carried with the mouse cursor
+extern int mouse_x,mouse_y;	// current mouse coordinates
+
+#define XS	49
+#define LL	22
+#define XLL (22*10)
+static char logtext[XLL][60];
+static char logfont[XLL];
+#ifdef TLG_TOUCH
+static char logkind[XLL];	// 0 chat, 1 a notice's first line, 2 the rest of it (mobile_log_hook)
+#endif
+
+#define XMS	43
+#define MLL 27
+static char motdtext[MLL][60];
+static char motdfont[MLL];
+
+#define MAXTS            20
+
+// 2020 - Zarrotsu
+#define GUI_HP_COUNT_X	  9
+#define GUI_HP_COUNT_Y	288
+#define GUI_EN_COUNT_X	  9
+#define GUI_EN_COUNT_Y	302
+#define GUI_MP_COUNT_X	  9
+#define GUI_MP_COUNT_Y	316
+
+#define GUI_MONEY_X		267 // 442
+#define GUI_MONEY_Y		114
+
+#define GUI_UPDATE_X	144
+#define GUI_UPDATE_Y	260
+
+#define GUI_UPOINTS_X	189
+#define GUI_UPOINTS_Y	260
+
+extern int gui_equ_x[];
+extern int gui_equ_y[];
+
+#define GUI_BAR_X		845
+#define GUI_BAR_HP		131
+#define GUI_BAR_EN		138
+#define GUI_BAR_MP		145
+
+#define GUI_F_COL1		1084
+#define GUI_F_COL2		1132
+#define GUI_F_COL3		1180
+#define GUI_F_COL4		1228
+#define GUI_F_ROW1		 667
+#define GUI_F_ROW2		 682
+#define GUI_F_ROW3		 697
+
+#define GUI_WV_X		1112
+#define GUI_WV_Y		 261
+
+#define GUI_LOCA_X		   9
+#define GUI_LOCA_Y		 570
+
+#define GUI_XPBAR_X		1109
+#define GUI_XPBAR_Y		 300
+#define GUI_XPBAR_W		 165
+
+#define GUI_LOG_X		977
+
+#define GUI_DPS_X		 265
+#define GUI_DPS_Y		 120
+
+
+//#define GUI_SHOP_X	220
+//#define GUI_SHOP_Y	260
+#ifndef GUI_SHOP_X
+	#define GUI_SHOP_X		((1280/2)-(320/2))
+	#define GUI_SHOP_Y		((736/2)-(320/2)+72)
+#endif
+
+#define GUI_BAR_BLU		0x00B0
+#define GUI_BAR_GRE		0x0B00
+#define GUI_BAR_RED		0xB000
+
+#define GUI_BAR_EXP		0xBB00
+#define GUI_BAR_RES		0x8410
+
+#define CHAR_BAR_HP		0x0B00
+#define CHAR_BAR_RD		0xA000
+#define CHAR_BAR_BL		0x0020
+
+//
+
+int load=0;
+
+int st_learned_skill(int st_val, int v)
+{	// Returns the bitwise value of the parsed value v from the input value st_val
+	return ( (st_val>>((12-v)+4))%2 );
+}
+
+int st_skill_pts_have(int st_val)
+{	// Returns the available skill points
+	return ( st_val%16 );
+}
+
+int st_skill_pts_all(int st_val)
+{	// Returns the available skill points plus spent skill points
+	int n, m = 0;
+	for (n=0;n<12;n++)
+	{
+		m += st_learned_skill(st_val, n+1);
+	}
+	return ( m + st_skill_pts_have(st_val) );
+}
+
+int at_score(int n)
+{
+	return ( (pl.attrib[n][4] << 8) | pl.attrib[n][5] );
+}
+
+int sk_score(int n)
+{
+	return ( (pl.skill[n][4] << 8) | pl.skill[n][5] );
+}
+
+void set_temp_skilltab(void)
+{
+	int n;
+	for (n=0; n<MAXSKILL; n++)
+	{
+		skilltab[n].nr = n;
+		skilltab[n].sortkey = n;
+		skilltab[n].show = 0;
+		sprintf(skilltab[n].name,"", n);
+		sprintf(skilltab[n].desc,"", n);
+		skilltab[n].attrib[0] = 0;
+		skilltab[n].attrib[1] = 1;
+		skilltab[n].attrib[2] = 2;
+	}
+}
+
+void set_temp_metaStats(void)
+{
+	int n;
+	for (n=0; n<MAXMETA; n++)
+	{
+		metaStats[n].show = 1;
+		metaStats[n].flag = 0;
+		metaStats[n].font = 1;
+		sprintf(metaStats[n].name,"", n);
+		sprintf(metaStats[n].desc,"", n);
+		metaStats[n].value = -1;
+		sprintf(metaStats[n].affix,"", n);
+	}
+}
+
+void meta_stat(int flag, int n, int font, char* va, int vb, int vc, char* ve)
+{
+	int m = 8;
+	
+	if (flag)		m += 8*14; // move the text downward by 8 rows
+	
+					  dd_xputtext(9,  m+n*14,font,"%-20.20s", va    ); // Left side
+	if (vc>=0)		  dd_xputtext(140,m+n*14,font,"%4d.%02d", vb, vc); // Numeric - Decimal
+	else if (vb==65535) ;
+	else if (vb>=0)	  dd_xputtext(140,m+n*14,font,"%7d",      vb    ); // Numeric
+	else if (flag==2) dd_xputtext(140,m+n*14,font,"%7d",      vb    ); // Numeric - show even if negative
+					  dd_xputtext(189,m+n*14,font,"%-7.7s",   ve    ); // Affix
+}
+
+void show_meta_stats(int n)
+{
+	// Font Colors:
+	// 0 = Red
+	// 1 = Yellow
+	// 2 = Green
+	// 3 = Blue
+	// 4 = Pink
+	// 5 = Orange
+	// 6 = Lime
+	// 7 = Skyblue
+	// 8 = Violet
+	// 9 = White
+	
+	int m, pos = n;
+	
+	if (n<7)
+	{
+		m = 0;					// Topmost standard stats
+	}
+	else if (hudmode==1)		// Offense Stats
+	{
+		n = n+meta_pos; if (n>=48) return;
+		m = 1 + (n>23?1:0);
+		pos -= 7;
+	}
+	else						// Defense Stats
+	{
+		n = n+41+meta_pos; if (n>=89) return;
+		m = 1 + (n>(23+41)?1:0);
+		pos -= 7;
+	}
+	
+	if (!metaStats[n].show) return;
+	
+	if (metaStats[n].flag)
+		meta_stat(m, pos, metaStats[n].font, metaStats[n].name, metaStats[n].value/100, metaStats[n].value%100, metaStats[n].affix);
+	else
+		meta_stat(m, pos, metaStats[n].font, metaStats[n].name, metaStats[n].value, -1, metaStats[n].affix);
+}
+
+void eng_display_win(int plr_sprite,int init)
+{
+	int y,n,m,v,pr,hh,xx,yy;
+	char *tmp,buf[50];
+	int buffs[MAXBUFFS][2], debuffs[MAXBUFFS][2], bf, df, cn, rs;
+
+	//if (load) dd_xputtext(670,300+MAXTS,1,"%3d%%",load);
+
+	if (init) {
+		reset_block();
+
+		// Draw red rectangles around lower right gui component toggles
+		if (pl.mode==2)			dd_showbox(GUI_F_COL1,GUI_F_ROW1,45,12,(unsigned short)(RED));
+		else if (pl.mode==1)	dd_showbox(GUI_F_COL2,GUI_F_ROW1,45,12,(unsigned short)(RED));
+		else if (pl.mode==0)	dd_showbox(GUI_F_COL3,GUI_F_ROW1,45,12,(unsigned short)(RED));
+		if (pdata.show_proz)	dd_showbox(GUI_F_COL4,GUI_F_ROW1,45,12,(unsigned short)(RED));
+		//
+		if (pdata.show_stats)	dd_showbox(GUI_F_COL1,GUI_F_ROW2,45,12,(unsigned short)(RED));
+		if (pdata.hide)			dd_showbox(GUI_F_COL2,GUI_F_ROW2,45,12,(unsigned short)(RED));
+		if (pdata.show_names)	dd_showbox(GUI_F_COL3,GUI_F_ROW2,45,12,(unsigned short)(RED));
+		if (pdata.show_bars)	dd_showbox(GUI_F_COL4,GUI_F_ROW2,45,12,(unsigned short)(RED));
+		//
+		if (hudmode==0)			dd_showbox(261,182,64,12,(unsigned short)(RED));
+		else if (hudmode==1)	dd_showbox(261,197,64,12,(unsigned short)(RED));
+		else if (hudmode==2)	dd_showbox(261,212,64,12,(unsigned short)(RED));
+		else if (hudmode==3)	dd_showbox(261,182,64,12,(unsigned short)(GREEN));
+
+		// inventory    251  6
+		for (n=0; n<30; n++) {
+			
+			xx = 261+(n%10)*34;
+			yy =   6+(n/10)*34;
+			hh =   0;
+			
+			// Draw inventory items
+			if (pl.item[n+inv_pos]) {
+				if (hightlight==HL_BACKPACK && hightlight_sub==n+(signed)inv_pos) hh = 16;
+				
+				// Draw item sprite
+				copyspritex(pl.item[n+inv_pos],xx,yy,hh);
+				// Draw lock icon for locked items
+				/*
+				if (pl.item_l[n+inv_pos]&1)
+					copyspritex(4000,xx,yy,hh);
+				*/
+				// Draw soulstone icon 
+				if (pl.item_l[n+inv_pos]&2)
+					copyspritex(4496,xx,yy,hh);
+				// Draw talisman icon 
+				if (pl.item_l[n+inv_pos]&4)
+					copyspritex(4497,xx,yy,hh);
+				// Draw corruption icon 
+				if (pl.item_l[n+inv_pos]&8)
+					copyspritex(6881,xx,yy,hh);
+				// Draw catalyst name / corruptor number
+				if ((cn = pl.item_p[n+inv_pos]))
+				{
+					if (pl.item[n+inv_pos] == SPR_CATA)  // Soul Catalyst
+					{
+						copyspritex(6999+cn,xx,yy,hh);			// Draw CA text overlay
+					}
+					else if (pl.item[n+inv_pos] == SPR_CORR)  // Corruptor
+					{
+						copyspritex(7799      ,xx   ,yy,hh);	// Draw CA text overlay - 'x'
+						copyspritex(7800+cn/16,xx+ 5,yy,hh);	// Draw CA text overlay - 10s digit
+						copyspritex(7800+cn%16,xx+10,yy,hh);	// Draw CA text overlay -  1s digit
+					}
+				}
+				
+				// Draw stack count 
+				if (pl.item_s[n+inv_pos]>0&&pl.item_s[n+inv_pos]<=10)
+					copyspritex(4000+pl.item_s[n+inv_pos],xx,yy,hh);
+			}
+			// Draw shortcut key IDs
+			for (m=0; m<20; m++) if (pdata.xbutton[m].skill_nr==100+n+(signed)inv_pos)
+				copyspritex(4011+m,xx,yy,hh);
+		}
+
+		// Prepare spell icons // pl.spell[n] is the SPRITE of the debuff being received.
+		// This can be used to cheat and split buffs and debuffs into two groups.
+		// buffs[MAXBUFFS][2], debuffs[MAXBUFFS][2];
+		bf = 0;
+		df = 0;
+		for (n=0; n<MAXBUFFS; n++)
+		{
+			buffs[n][0] = 0; debuffs[n][0] = 0;
+			buffs[n][1] = 0; debuffs[n][1] = 0;
+		}
+		// Split buffs and debuffs
+		for (n=0; n<MAXBUFFS; n++)
+		{
+			if ((m = pl.spell[n])>0) 
+			{
+				if (m==   89 || m==   91 || m==   97 || m==  119 || m==  149 ||
+					m==  178 || m==  224 || m==  225 || m==  319 || m==  325 ||
+					m==  329 || m==  338 || m==  365 || m==  411 || m==  419 ||
+					m==  471 || m==  487 || m==  489 || m==  498 || m==  617 ||
+					m==  618 || m==  702 || m== 1009 || m== 1015 || m== 3493 ||
+					m== 3494 ||(m>= 6721 && m<= 6745)||(m>= 6761 && m<= 6780)||
+				   (m>=16860 && m<=16863) )
+				{
+					debuffs[df][0] = pl.spell[n];
+					debuffs[df][1] = pl.active[n];
+					df++;
+				}
+				else
+				{
+					buffs[bf][0] = pl.spell[n];
+					buffs[bf][1] = pl.active[n];
+					bf++;
+				}
+			}
+		}
+		
+		// Scroll Bars for Skills and Inventory
+		if (hudmode == 1 || hudmode == 2)
+			dd_showbar(234,152+(meta_pos*58)/(((MAXMETA-7)/2)-10)+(meta_pos>25?1:0), 11,11,(unsigned short)GUI_BAR_GRE);
+		else
+			dd_showbar(234,152+(skill_pos*58)/MAXSK_SCR+(skill_pos>25?1:0), 11,11,(unsigned short)GUI_BAR_GRE);
+		
+		dd_showbar(601, 36+(inv_pos *  9)/10, 11,13,(unsigned short)GUI_BAR_GRE);
+
+		// display info-texts
+		// HP, EN, MA below the skill list
+		dd_xputtext(GUI_HP_COUNT_X,	GUI_HP_COUNT_Y,	1,"Hitpoints         %3d %3d",pl.a_hp,pl.hp[5]);
+		dd_xputtext(GUI_EN_COUNT_X,	GUI_EN_COUNT_Y,	1,"Endurance         %3d %3d",pl.a_end,pl.end[5]);
+		dd_xputtext(GUI_MP_COUNT_X,	GUI_MP_COUNT_Y,	1,"Mana              %3d %3d",pl.a_mana,pl.mana[5]);
+		
+		
+		
+		// Money, BSP, CST, OSP
+			dd_xputtext(GUI_MONEY_X,	GUI_MONEY_Y,	1,"      Money");
+		dd_xputtext(GUI_MONEY_X+74,	GUI_MONEY_Y,	1,"%9dG %2dS",pl.gold/100,pl.gold%100);
+		if (pl.bs_points==0)
+			dd_xputtext(GUI_MONEY_X,	GUI_MONEY_Y+14,	1,"        ???");
+		else
+			dd_xputtext(GUI_MONEY_X,	GUI_MONEY_Y+14,	1," Stronghold");
+		dd_xputtext(GUI_MONEY_X+74,	GUI_MONEY_Y+14,	1,"  %12d",pl.bs_points);
+		if (pl.tokens==0)
+			dd_xputtext(GUI_MONEY_X,	GUI_MONEY_Y+28,	1,"        ???");
+		else
+			dd_xputtext(GUI_MONEY_X,	GUI_MONEY_Y+28,	1,"     Casino");
+		dd_xputtext(GUI_MONEY_X+74,	GUI_MONEY_Y+28,	1,"  %12d",pl.tokens);
+		if (pl.os_points==0)
+			dd_xputtext(GUI_MONEY_X,	GUI_MONEY_Y+42,	1,"        ???");
+		else
+			dd_xputtext(GUI_MONEY_X,	GUI_MONEY_Y+42,	1,"   Contract");
+		dd_xputtext(GUI_MONEY_X+74,	GUI_MONEY_Y+42,	1,"  %12d",pl.os_points);
+		
+		// Update and Update exp
+		if (hudmode==0||hudmode==3)
+		{
+			copyspritex(do_darkmode?18099:99, 134, 3,  0);
+			dd_xputtext(GUI_UPDATE_X,	GUI_UPDATE_Y,	1,"Update");
+			dd_xputtext(GUI_UPOINTS_X,	GUI_UPOINTS_Y,	1,"%7d",pl.points-stat_points_used);
+		}
+		if (hudmode==3)
+			copyspritex(do_darkmode?18098:18097, 134, 3,  0);
+		
+		//init_meta_stats();
+		
+		// Display Skill Tree button if applicable - a similar check is required in inter.c
+		if (st_skill_pts_all(pl.tree_points)>0)
+		{
+			if (st_skill_pts_have(pl.tree_points)>0 && show_tree!=1)
+				copyspritex(18008, 337, 177, min(15, max(0, abs(8-(GetTickCount()%16))*2)));
+			else if (st_skill_pts_have(pl.os_tree)>0 && show_tree!=2)
+				copyspritex(18008, 337, 177, min(15, max(0, abs(8-(GetTickCount()%16))*2)));
+			copyspritex(do_darkmode?18004:18002, 339, 179,  0);
+		}
+
+		// WV, AV, EXP, Location
+		dd_xputtext(GUI_WV_X,   GUI_WV_Y,1,   "Weapon Value");
+		dd_xputtext(GUI_WV_X+92,GUI_WV_Y,1,   "%11d",pl.weapon);
+		dd_xputtext(GUI_WV_X,   GUI_WV_Y+14,1,"Armor Value");
+		dd_xputtext(GUI_WV_X+92,GUI_WV_Y+14,1,"%11d",pl.armor);
+		dd_xputtext(GUI_WV_X,   GUI_WV_Y+28,1,"Experience");
+		dd_xputtext(GUI_WV_X+92,GUI_WV_Y+28,1,"%11d",pl.points_tot);
+		dd_xputtext(GUI_LOCA_X, GUI_LOCA_Y,1, "%.20s", pl.location);
+
+		// display spell shortcut buttons
+		for (n=0; n<20; n++) {
+			dd_xputtext(1038+(n%5)*48,600+(n/5)*15,1,pdata.xbutton[n].name);
+		}
+		
+		if (hudmode==0)
+		{
+			for (n=0; n<5; n++) {
+				dd_xputtext(9,8+n*14,1,"%-20.20s",at_name[n]);
+				//
+				if (pdata.show_stats) dd_xputtext(117,(8+n*14),3,"%3d",pl.attrib[n][0]+stat_raised[n]);
+				dd_xputtext(140,(8+n*14),1,"%3d",at_score(n)+stat_raised[n]);
+				//
+				if (attrib_needed(n,pl.attrib[n][0]+stat_raised[n])<=pl.points-stat_points_used) 
+					dd_putc(163,8+n*14,1,'+');
+				if (stat_raised[n]>0) 
+					dd_putc(177,8+n*14,1,'-');
+				if (attrib_needed(n,pl.attrib[n][0]+stat_raised[n])!=HIGH_VAL) 
+					dd_xputtext(189,8+n*14,1,"%7d",attrib_needed(n,pl.attrib[n][0]+stat_raised[n]));
+			}
+			
+			dd_xputtext(9,8+5*14,1,"Hitpoints");
+			//
+			if (pdata.show_stats) dd_xputtext(117,(8+5*14),3,"%3d",pl.hp[0]+stat_raised[5]);
+			dd_xputtext(140,(8+5*14),1,"%3d",pl.hp[5]+stat_raised[5]);
+			//
+			if (hp_needed(pl.hp[0]+stat_raised[5])<=pl.points-stat_points_used)	
+				dd_putc(163,8+5*14,1,'+');
+			if (stat_raised[5]>0) 
+				dd_putc(177,8+5*14,1,'-');
+			if (hp_needed(pl.hp[0]+stat_raised[5])!=HIGH_VAL) 
+				dd_xputtext(189,8+5*14,1,"%7d",hp_needed(pl.hp[0]+stat_raised[5]));
+			
+			dd_xputtext(9,8+6*14,1,"Mana");
+			//
+			if (pdata.show_stats) dd_xputtext(117,(8+6*14),3,"%3d",pl.mana[0]+stat_raised[7]);
+			dd_xputtext(140,(8+6*14),1,"%3d",pl.mana[5]+stat_raised[7]);
+			//
+			if (mana_needed(pl.mana[0]+stat_raised[7])<=pl.points-stat_points_used)	
+				dd_putc(163,8+6*14,1,'+');
+			if (stat_raised[7]>0) 
+				dd_putc(177,8+6*14,1,'-');
+			if (mana_needed(pl.mana[0]+stat_raised[7])!=HIGH_VAL) 
+				dd_xputtext(189,8+6*14,1,"%7d",mana_needed(pl.mana[0]+stat_raised[7]));
+		}
+		else
+		{
+			for (n=0; n<7; n++) 
+			{
+				show_meta_stats(n);
+			}
+		}
+		
+		for (n=0; n<10; n++) 
+		{
+			// regular skill tab functionality
+			if (hudmode==0||hudmode==3)
+			{
+				m=skilltab[n+skill_pos].nr;
+				
+				if (skilltab[n+skill_pos].show != 1) //  1 = show in yellow
+				{
+					if (skilltab[n+skill_pos].show == 4) //  4 = show in red
+					{
+						dd_xputtext(9,(8+8*14)+n*14,0,"%-20.20s",skilltab[n+skill_pos].name);
+						dd_xputtext(140,(8+8*14)+n*14,0,"%3d",sk_score(m));
+					}
+					else if (skilltab[n+skill_pos].show == 2) //  2 = show in orange
+					{
+						dd_xputtext(9,(8+8*14)+n*14,5,"%-20.20s",skilltab[n+skill_pos].name);
+						dd_xputtext(140,(8+8*14)+n*14,5,"%3d",min(300, max(1,(points2rank(pl.points_tot)+1)*8)));
+					}
+					else // 0 = not known
+					{
+						dd_xputtext(9,(8+8*14)+n*14,1,"-");
+					}
+					continue;
+				}
+				
+				dd_xputtext(9,(8+8*14)+n*14,1,"%-20.20s",skilltab[n+skill_pos].name);
+				
+				if (pdata.show_stats)
+					dd_xputtext(117,(8+8*14)+n*14,3,"%3d",pl.skill[m][0]+stat_raised[n+8+skill_pos]);
+				
+				dd_xputtext(140,(8+8*14)+n*14,1,"%3d",sk_score(m)+stat_raised[n+8+skill_pos]);
+				
+				if (skill_needed(m,pl.skill[m][0]+stat_raised[n+8+skill_pos])<=pl.points-stat_points_used) 
+					dd_putc(163,(8+8*14)+n*14,1,'+');
+				
+				if (stat_raised[n+8+skill_pos]>0) 
+					dd_putc(177,(8+8*14)+n*14,1,'-');
+				
+				if (skill_needed(m,pl.skill[m][0]+stat_raised[n+8+skill_pos])!=HIGH_VAL)
+					dd_xputtext(189,(8+8*14)+n*14,1,"%7d",skill_needed(m,pl.skill[m][0]+stat_raised[n+8+skill_pos]));
+			}
+			else
+			{
+				show_meta_stats(n+7);
+			}
+		}
+	}
+
+	// experience bar
+	if (pl.points_tot>0 && points2rank(pl.points_tot)<24) 
+	{
+		n=min(GUI_XPBAR_W,((unsigned int)(pl.points_tot-rank2points(points2rank(pl.points_tot)))
+			)*GUI_XPBAR_W/((unsigned int)(pl.points_tot+points_tolevel(pl.points_tot)-rank2points(points2rank(pl.points_tot)))
+			));
+	}
+	else 
+	{
+		n=0;
+	}
+	if (points2rank(pl.points_tot)==24)
+		dd_showbar(GUI_XPBAR_X,GUI_XPBAR_Y,GUI_XPBAR_W,6,(unsigned short)GUI_BAR_EXP);
+	else
+	{
+		dd_showbar(GUI_XPBAR_X,GUI_XPBAR_Y,GUI_XPBAR_W,6,(unsigned short)GUI_BAR_BLU);
+		dd_showbar(GUI_XPBAR_X,GUI_XPBAR_Y,n,          6,(unsigned short)GUI_BAR_EXP);
+	}
+	//
+
+	// logtext
+	if (logtimer) logtimer--;
+	else logstart=0;
+
+	for (y=0; y<LL; y++) {
+		dd_puttext(GUI_LOG_X,8+y*10,logfont[LL-y-1+logstart],logtext[LL-y-1+logstart]);
+	}
+
+	input[in_len]=0;
+	if (cur_pos-view_pos>45) view_pos=cur_pos-45;
+	if (cur_pos-5<view_pos)	view_pos=max(0,cur_pos-5);
+	memcpy(buf,input+view_pos,48);
+	buf[48]=0;
+
+	dd_puttext(GUI_LOG_X,13+10*LL,1,buf);
+	dd_putc(GUI_LOG_X+6*(cur_pos-view_pos),13+10*LL,1,127);
+
+	if (init) {
+		if (show_shop || show_wps || show_tree || show_book || show_motd || show_newp || show_tuto) show_look=0;
+		if (!show_look) {
+			/*
+			for (n=0; n<12; n++) 
+			{
+				if (pl.worn[wntab[n]]) 
+				{
+					if (hightlight==HL_EQUIPMENT && hightlight_sub==wntab[n])
+						copyspritex(pl.worn[wntab[n]],303+(n%2)*35,2+(n/2)*35,16);
+					else
+						copyspritex(pl.worn[wntab[n]],303+(n%2)*35,2+(n/2)*35,0);
+				}
+				if (inv_block[wntab[n]]) copyspritex(4,303+(n%2)*35,2+(n/2)*35,0);
+			}
+			*/
+			
+			if (pl.worn[WN_CHARM2])
+			{
+				copyspritex(do_darkmode?18003:3, 775, 15,  0);
+			}
+			
+			// Show your own gear
+			for (n = 0; n < 13; n++)
+			{
+				if (pl.worn[n])
+				{
+					if (hightlight==HL_EQUIPMENT && hightlight_sub==n)
+					{
+						copyspritex(pl.worn[n], gui_equ_x[n]+1, gui_equ_y[n]+1, 16);
+						// Draw soulstone icon 
+						if (pl.worn_p[n]&PL_SOULSTONED)
+							copyspritex(4496, gui_equ_x[n]+1, gui_equ_y[n]+1, 16);
+						// Draw talisman icon 
+						if (pl.worn_p[n]&PL_ENCHANTED)
+							copyspritex(4497, gui_equ_x[n]+1, gui_equ_y[n]+1, 16);
+						// Draw corrupt icon 
+						if (pl.worn_p[n]&PL_CORRUPTED)
+							copyspritex(6881, gui_equ_x[n]+1, gui_equ_y[n]+1, 16);
+						// Draw stack count
+						if (pl.worn_s[n]>0&&pl.worn_s[n]<=10)
+							copyspritex(4000+pl.worn_s[n], gui_equ_x[n]+1, gui_equ_y[n]+1, 16);
+					}
+					else
+					{
+						copyspritex(pl.worn[n], gui_equ_x[n]+1, gui_equ_y[n]+1, 0);
+						// Draw soulstone icon 
+						if (pl.worn_p[n]&PL_SOULSTONED)
+							copyspritex(4496, gui_equ_x[n]+1, gui_equ_y[n]+1, 0);
+						// Draw talisman icon 
+						if (pl.worn_p[n]&PL_ENCHANTED)
+							copyspritex(4497, gui_equ_x[n]+1, gui_equ_y[n]+1, 0);
+						// Draw corrupt icon 
+						if (pl.worn_p[n]&PL_CORRUPTED)
+							copyspritex(6881, gui_equ_x[n]+1, gui_equ_y[n]+1, 0);
+						// Draw stack count
+						if (pl.worn_s[n]>0&&pl.worn_s[n]<=10)
+							copyspritex(4000+pl.worn_s[n], gui_equ_x[n]+1, gui_equ_y[n]+1, 0);
+					}
+					// Draw shortcut key IDs
+					for (m=0; m<20; m++) if (pdata.xbutton[m].skill_nr==200+n)
+						copyspritex(4011+m,gui_equ_x[n]+1,gui_equ_y[n]+1, 0);
+					
+					if (inv_block[n] && n==WN_CHARM2)
+						copyspritex(4,          gui_equ_x[n]+1, gui_equ_y[n]+1,  0); 
+				}
+				// Get [X] sprite if we can't equip the slot
+				if (inv_block[n] && n!=WN_CHARM2)
+						copyspritex(4,          gui_equ_x[n]+1, gui_equ_y[n]+1,  0); 
+			}
+			//
+			
+			if (selected_char) tmp=lookup(selected_char,0);
+			else tmp=pl.name;
+			dd_xputtext(846+(125-strlen(tmp)*6)/2,32,1,tmp);
+			
+			// Bar for HP
+			if (pl.hp[5]>0)	n=min(124,pl.hp[5]*62/pl.hp[5]);
+			else n=0;
+			dd_showbar(GUI_BAR_X,GUI_BAR_HP,n,6,(unsigned short)GUI_BAR_BLU);
+			if ((rs=pl.hp[4])>0) // Some is reserved
+			{
+				n=min(62,62*rs/100+1);
+				dd_showbar(GUI_BAR_X+62-n,GUI_BAR_HP,n,6,(unsigned short)GUI_BAR_RES);
+			}
+			if (pl.hp[5]>0)	n=min(124,pl.a_hp*62/pl.hp[5]);
+			else n=0;
+			dd_showbar(GUI_BAR_X,GUI_BAR_HP,n,6,(unsigned short)GUI_BAR_GRE);
+
+			// Bar for EN
+			if (pl.end[5]>0) n=min(124,pl.end[5]*62/pl.end[5]);
+			else n=0;
+			dd_showbar(GUI_BAR_X,GUI_BAR_EN,n,6,(unsigned short)GUI_BAR_BLU);
+			if ((rs=pl.end[4])>0) // Some is reserved
+			{
+				n=min(62,62*rs/100+1);
+				dd_showbar(GUI_BAR_X+62-n,GUI_BAR_EN,n,6,(unsigned short)GUI_BAR_RES);
+			}
+			if (pl.end[5]>0) n=min(124,pl.a_end*62/pl.end[5]);
+			else n=0;
+			dd_showbar(GUI_BAR_X,GUI_BAR_EN,n,6,(unsigned short)GUI_BAR_GRE);
+
+			// Bar for MP
+			if (pl.mana[5]>0) n=min(124,pl.mana[5]*62/pl.mana[5]);
+			else n=0;
+			dd_showbar(GUI_BAR_X,GUI_BAR_MP,n,6,(unsigned short)GUI_BAR_BLU);
+			if ((rs=pl.mana[4])>0) // Some is reserved
+			{
+				n=min(62,62*rs/100+1);
+				dd_showbar(GUI_BAR_X+62-n,GUI_BAR_MP,n,6,(unsigned short)GUI_BAR_RES);
+			}
+			if (pl.mana[5]>0) n=min(124,pl.a_mana*62/pl.mana[5]);
+			else n=0;
+			dd_showbar(GUI_BAR_X,GUI_BAR_MP,n,6,(unsigned short)GUI_BAR_GRE);
+			
+			if (!show_shop || (show_shop==110 || show_shop==111)) {
+				copyspritex(rank_sprite[points2rank(pl.points_tot)],935,42,0);
+				copyspritex(plr_sprite,935-61,36,0);
+				dd_xputtext(846+(125-strlen(pl.name)*6)/2,157,1,pl.name);
+				dd_xputtext(846+(125-strlen(rank[points2rank(pl.points_tot)])*6)/2,176,1,rank[points2rank(pl.points_tot)]);
+			}
+
+		} else {
+			if (look.worn[WN_CHARM2])
+			{
+				copyspritex(do_darkmode?18003:3, 775, 15,  0);
+			}
+			// Look at target gear
+			for (n = 0; n < 13; n++)
+			{
+				if (look.worn[n]) 
+				{
+					copyspritex(look.worn[n], gui_equ_x[n]+1, gui_equ_y[n]+1, 0);
+				}
+			}
+			
+			if (look.sprite) 
+			{
+				n = 0;
+				if (look.extended & 2) n|=128;
+				if (look.extended & 4) n|=256;
+				copyspritex(look.sprite,935-61,36,n);
+			}
+
+			dd_xputtext(846+(125-strlen(rank[points2rank(look.points)])*6)/2,176,1,rank[points2rank(look.points)]);
+			dd_xputtext(846+(125-strlen(look.name)*6)/2,157,1,look.name);
+			
+			// Bar for HP
+			if (pl.hp[5]) n=min(124,look.hp*62/pl.hp[5]);
+			else n=0;
+			dd_showbar(GUI_BAR_X,GUI_BAR_HP,n,6,(unsigned short)GUI_BAR_BLU);
+			if (pl.hp[5]) n=min(124,look.a_hp*62/pl.hp[5]);
+			else n=0;
+			dd_showbar(GUI_BAR_X,GUI_BAR_HP,n,6,(unsigned short)GUI_BAR_RED);
+			
+			// Bar for EN
+			if (pl.end[5]) n=min(124,look.end*62/pl.end[5]);
+			else n=0;
+			dd_showbar(GUI_BAR_X,GUI_BAR_EN,n,6,(unsigned short)GUI_BAR_BLU);
+			if (pl.end[5]) n=min(124,look.a_end*62/pl.end[5]);
+			else n=0;
+			dd_showbar(GUI_BAR_X,GUI_BAR_EN,n,6,(unsigned short)GUI_BAR_RED);
+
+			// Bar for MP
+			if (pl.mana[5])	n=min(124,look.mana*62/pl.mana[5]);
+			else n=0;
+			dd_showbar(GUI_BAR_X,GUI_BAR_MP,n,6,(unsigned short)GUI_BAR_BLU);
+			if (pl.mana[5])	n=min(124,look.a_mana*62/pl.mana[5]);
+			else n=0;
+			dd_showbar(GUI_BAR_X,GUI_BAR_MP,n,6,(unsigned short)GUI_BAR_RED);
+
+			copyspritex(rank_sprite[points2rank(look.points)],935,42,0);
+		}
+		
+		// Draw buffs and debuffs
+		for (n=0; n<MAXBUFFS; n++)
+		{
+			if (buffs[n][0])
+				copyspritex(  buffs[n][0], 848+(n/5)*20,      8+(n%5)*23, 15-min(15,  buffs[n][1]));
+			if (debuffs[n][0])
+				copyspritex(debuffs[n][0], 848+5*20-(n/5)*20, 8+(n%5)*23, 15-min(15,debuffs[n][1]));
+		}
+		
+		if (show_shop==112) // New Depot
+		{
+			copyspritex(do_darkmode?18094:18093,GUI_SHOP_X,GUI_SHOP_Y,0); // GUI element
+			for (n=0; n<64; n++)
+			{
+				if (!shop.depot[dept_page][n]) continue;
+				
+				hh = 0;
+				xx = GUI_SHOP_X+6+(n%8)*34;
+				yy = GUI_SHOP_Y+6+(n/8)*34;
+				
+				if (!pl.citem && hightlight==HL_SHOP && (hightlight_sub%64)==n) hh = 16;
+				
+				copyspritex(shop.depot[dept_page][n],xx,yy,hh);						// Draw Item Sprite
+				if (shop.depot_f[dept_page][n] & 1) copyspritex(4496,xx,yy,hh); 	// Draw SS icon
+				if (shop.depot_f[dept_page][n] & 2) copyspritex(4497,xx,yy,hh); 	// Draw EN icon
+				if (shop.depot_f[dept_page][n] & 4) copyspritex(6881,xx,yy,hh); 	// Draw CR icon
+				
+				if ((cn = shop.depot_c[dept_page][n]))
+				{
+					if (shop.depot[dept_page][n] == SPR_CATA)  // Soul Catalyst
+					{
+						copyspritex(6999+cn,xx,yy,hh);								// Draw CA text overlay
+					}
+					else if (shop.depot[dept_page][n] == SPR_CORR)  // Corruptor
+					{
+						copyspritex(7799      ,xx   ,yy,hh);						// Draw CA text overlay - 'x'
+						copyspritex(7800+cn/16,xx+ 5,yy,hh);						// Draw CA text overlay - 10s digit
+						copyspritex(7800+cn%16,xx+10,yy,hh);						// Draw CA text overlay -  1s digit
+					}
+				}
+				
+				if (shop.depot_s[dept_page][n]>0&&shop.depot_s[dept_page][n]<=10)							// Draw Stack
+					copyspritex(4000+shop.depot_s[dept_page][n],xx,yy,hh);
+			}
+			if (shop.sprite) copyspritex(shop.sprite,935-61,36,0);
+			copyspritex(rank_sprite[points2rank(shop.points)],935,42,0);
+			dd_xputtext(846+(125-strlen(rank[points2rank(shop.points)])*6)/2,176,1,rank[points2rank(shop.points)]);
+			dd_xputtext(846+(125-strlen(shop.name)*6)/2,157,1,shop.name);
+			
+			// Depot Page Buttons
+			xx = GUI_SHOP_X+7 + (dept_page%4)*68;
+			yy = GUI_SHOP_Y+281 + (dept_page/4)*17;
+			dd_showbox(xx,yy,63,12,(unsigned short)(GREEN));
+		}
+		else if (show_shop==110 || show_shop==111) // Blacksmith Window
+		{
+			if (pl.sitem[1]==17357) // Show two-material gui - sprite number for claystone
+			{
+				copyspritex(do_darkmode?18120:18119,GUI_SHOP_X,GUI_SHOP_Y,0);
+				m = 1;
+			}
+			else // Show one-material gui
+			{
+				copyspritex(do_darkmode?18118:18117,GUI_SHOP_X,GUI_SHOP_Y,0);
+				m = 0;
+			}
+			
+			if (pl.sitem[1]==17356) // Show three-button overlay - sprite number for whetstone
+			{
+				if (show_shop==110)
+					copyspritex(do_darkmode?18122:18121,GUI_SHOP_X,GUI_SHOP_Y,0);
+				else
+					copyspritex(do_darkmode?18124:18123,GUI_SHOP_X,GUI_SHOP_Y,0);
+			}
+			
+			for (n=0;n<4;n++)
+			{
+				hh = 0;
+				xx = GUI_SHOP_X;
+				yy = GUI_SHOP_Y;
+				switch (n)
+				{
+					case  0:	// Left Item
+						xx +=  46;
+						yy += 125;
+						break;
+					case  1:	// Top Middle
+						xx += 125;
+						if (m)	yy +=  99;
+						else	yy += 125;
+						break;
+					case  2:	// Bottom Middle
+						if (!m) continue;
+						xx += 125;
+						yy += 151;
+						break;
+					default:	// Right Item
+						xx += 204;
+						yy += 125;
+						break;
+				}
+				if (!pl.citem && hightlight==HL_SHOP && hightlight_sub==n) hh = 16;
+				
+				copyspritex(pl.sitem[n],xx,yy,hh);									// Draw Item
+				if (pl.sitem_f[n] & 1) copyspritex(4496,xx,yy,hh); 					// Draw SS
+				if (pl.sitem_f[n] & 2) copyspritex(4497,xx,yy,hh); 					// Draw EN
+				if (pl.sitem_f[n] & 4) copyspritex(6881,xx,yy,hh); 					// Draw CR
+				if (pl.sitem_s[n]>0&&pl.sitem_s[n]<=10)								// Draw Stack
+					copyspritex(4000+pl.sitem_s[n],xx,yy,hh);
+			}
+		}
+		else if (show_shop) 
+		{
+			copyspritex(do_darkmode?18092:92,GUI_SHOP_X,GUI_SHOP_Y,0); // GUI element
+			y=0;
+			for (n=0; n<62; n++) 
+			{
+				if (!shop.item[n]) continue;
+				
+				hh = 0;
+				xx = GUI_SHOP_X+2+(n%8)*35;
+				yy = GUI_SHOP_Y+2+(n/8)*35;
+				
+				if ((shop.price[n] - (shop.price[n] & (1<<30)) - (shop.price[n] & (1<<31))) > 0) y=1;
+				if (!pl.citem && hightlight==HL_SHOP && hightlight_sub==n) hh = 16;
+				
+				copyspritex(shop.item[n],xx,yy,hh);
+				if (shop.price[n] & (1<<30))       copyspritex(4496,xx,yy,hh); 
+				if (shop.price[n] & (1<<31))       copyspritex(4497,xx,yy,hh);
+				
+				if ((cn = shop.item_p[n]))
+				{
+					if (shop.item[n] == SPR_CATA)  // Soul Catalyst
+					{
+						copyspritex(6999+cn,xx,yy,hh);								// Draw CA text overlay
+					}
+					else if (shop.item[n] == SPR_CORR)  // Corruptor
+					{
+						copyspritex(7799      ,xx   ,yy,hh);						// Draw CA text overlay - 'x'
+						copyspritex(7800+cn/16,xx+ 5,yy,hh);						// Draw CA text overlay - 10s digit
+						copyspritex(7800+cn%16,xx+10,yy,hh);						// Draw CA text overlay -  1s digit
+					}
+				}
+				
+				if (hh && ((pr = (shop.price[n] - (shop.price[n]&(1<<30)) - (shop.price[n]&(1<<31))))>0))
+				{
+					if (show_shop>=1 && show_shop<=101) // Normal shop
+					{
+						if ((GetAsyncKeyState(VK_CONTROL)&0x8000)||(GetAsyncKeyState(VK_MENU)&0x8000)) 
+						{
+							pr*=10;
+							dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+300,1,"Buy 10 for: %9dG %2dS",pr/100,pr%100);
+						}
+						else
+						{
+							dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+300,1,"   Buy for: %9dG %2dS",pr/100,pr%100);
+						}
+					}
+					if (show_shop==102) // Black Stronghold
+						dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+300,1,"    Take reward for: %9d Stronghold Pts",pr);
+					if (show_shop==103) // Casino
+						dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+300,1,"Take reward for: %9d Tokens",pr);
+					if (show_shop==104) // Contract
+						dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+300,1,"  Take reward for: %9d Contract Pts",pr);
+					if (show_shop==105) // Exp
+						dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+300,1,"         Buy for: %9d Exp",pr);
+				}
+			}
+			if (pl.citem && shop.pl_price)
+			{
+				if (show_shop>=1 && show_shop<=101)
+					dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+300,1,"  Sell for: %9dG %2dS",shop.pl_price/100,shop.pl_price%100);
+			}
+			/*  Sadly this is harder to do than it looks
+			else if ((hightlight==HL_BACKPACK && hightlight_sub==n+(signed)inv_pos) && shop.pl_price)
+			{
+				if (show_shop>=1 && show_shop<=101)
+					dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+300,1,"  Sell for: %9dG %2dS",shop.pl_price/100,shop.pl_price%100);
+			}
+			*/
+			if (y)
+			{
+				if (show_shop>=1 && show_shop<=101)
+					dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+287,1,"Your Money: %9dG %2dS",pl.gold/100,pl.gold%100);
+				if (show_shop==102) // Black Stronghold
+					dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+287,1,"Your Stronghold Pts: %9d",pl.bs_points);
+				if (show_shop==103) // Casino
+					dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+287,1,"    Your Tokens: %9d",pl.tokens);
+				if (show_shop==104) // Contract
+					dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+287,1,"Your Contract Pts: %9d",pl.os_points);
+				if (show_shop==105) // Exp
+					dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+287,1,"Your Unspent Exp: %9d",pl.points);
+			}
+
+			if (shop.sprite) copyspritex(shop.sprite,935-61,36,0);
+			copyspritex(rank_sprite[points2rank(shop.points)],935,42,0);
+			dd_xputtext(846+(125-strlen(rank[points2rank(shop.points)])*6)/2,176,1,rank[points2rank(shop.points)]);
+			dd_xputtext(846+(125-strlen(shop.name)*6)/2,157,1,shop.name);
+		}
+		
+		if (show_wps)
+		{
+			copyspritex(do_darkmode?18005:5,GUI_SHOP_X,GUI_SHOP_Y,0); // GUI element
+			//wps_pos
+			for (n=0; n<8; n++) {
+				m=n+wps_pos;
+				pr = wpslist[m].nr;
+				if (hightlight==HL_WAYPOINT && hightlight_sub==n)
+					copyspritex((pl.waypoints&(1<<pr))?4500+pr:4533+pr,GUI_SHOP_X+2,GUI_SHOP_Y+2+n*35,16);
+				else
+					copyspritex((pl.waypoints&(1<<pr))?4500+pr:4533+pr,GUI_SHOP_X+2,GUI_SHOP_Y+2+n*35, 0);
+				if (pl.waypoints&(1<<pr))
+				{
+					dd_xputtext(GUI_SHOP_X+74,GUI_SHOP_Y+ 7+n*35,1,wpslist[m].name);
+					dd_xputtext(GUI_SHOP_X+74,GUI_SHOP_Y+18+n*35,1,wpslist[m].desc);
+				}
+				else
+				{
+					dd_xputtext(GUI_SHOP_X+74,GUI_SHOP_Y+ 7+n*35,1,"Unknown Location");
+					dd_xputtext(GUI_SHOP_X+74,GUI_SHOP_Y+18+n*35,1,"\"???\"");
+				}
+			}
+			// Scroll bar
+			dd_showbar(GUI_SHOP_X+269, GUI_SHOP_Y+36+(wps_pos*176)/(MAXWPS-8),11,33,(unsigned short)GUI_BAR_GRE);
+		}
+		
+		if (show_tree)
+		{
+			copyspritex(do_darkmode?18007:18006,GUI_SHOP_X,GUI_SHOP_Y,0); // GUI element HL_SKTREE
+			if      (show_tree==2)   m = 1;
+			else                     m = 0;
+			for (n=0; n<12; n++) {
+				if ((m<1 && st_learned_skill(pl.tree_points, n+1)) || (m==1 && st_learned_skill(pl.os_tree, n+1)))
+				{
+					switch (n)
+					{
+						case  3: case 11: 
+							copyspritex(18111,GUI_SHOP_X+sk_icon[n].x+ST_OFFSET_HL,GUI_SHOP_Y+sk_icon[n].y+ST_OFFSET_HL, 0); break;
+						case  0: case  4: 
+							copyspritex(18112,GUI_SHOP_X+sk_icon[n].x+ST_OFFSET_HL,GUI_SHOP_Y+sk_icon[n].y+ST_OFFSET_HL, 0); break;
+						case  5: case  6: 
+							copyspritex(18113,GUI_SHOP_X+sk_icon[n].x+ST_OFFSET_HL,GUI_SHOP_Y+sk_icon[n].y+ST_OFFSET_HL, 0); break;
+						case  1: case  7: 
+							copyspritex(18114,GUI_SHOP_X+sk_icon[n].x+ST_OFFSET_HL,GUI_SHOP_Y+sk_icon[n].y+ST_OFFSET_HL, 0); break;
+						case  8: case  9: 
+							copyspritex(18115,GUI_SHOP_X+sk_icon[n].x+ST_OFFSET_HL,GUI_SHOP_Y+sk_icon[n].y+ST_OFFSET_HL, 0); break;
+						default: 
+							copyspritex(18116,GUI_SHOP_X+sk_icon[n].x+ST_OFFSET_HL,GUI_SHOP_Y+sk_icon[n].y+ST_OFFSET_HL, 0); break;
+					}
+				}
+				if (hightlight==HL_SKTREE && hightlight_sub==n)
+				{
+					copyspritex(sk_tree[m][n].icon,GUI_SHOP_X+sk_icon[n].x+ST_OFFSET_IC,GUI_SHOP_Y+sk_icon[n].y+ST_OFFSET_IC,16);
+					if (m<1 && pl.tree_node[n])
+						copyspritex(7067,GUI_SHOP_X+sk_icon[n].x+ST_OFFSET_IC,GUI_SHOP_Y+sk_icon[n].y+ST_OFFSET_IC, 16);
+				}
+				else
+				{
+					copyspritex(sk_tree[m][n].icon,GUI_SHOP_X+sk_icon[n].x+ST_OFFSET_IC,GUI_SHOP_Y+sk_icon[n].y+ST_OFFSET_IC, 0);
+					if (m<1 && pl.tree_node[n])
+						copyspritex(7067,GUI_SHOP_X+sk_icon[n].x+ST_OFFSET_IC,GUI_SHOP_Y+sk_icon[n].y+ST_OFFSET_IC, 0);
+				}
+			}
+			if (m<1)
+			{
+				copyspritex(6600,GUI_SHOP_X+140+ST_OFFSET_IC,GUI_SHOP_Y+140+ST_OFFSET_IC, 0);
+				dd_xputtext(GUI_SHOP_X+260,GUI_SHOP_Y+270,1,"%d/%d",st_skill_pts_have(pl.tree_points),st_skill_pts_all(pl.tree_points));
+			}
+			else
+			{
+				copyspritex(7066,GUI_SHOP_X+140+ST_OFFSET_IC,GUI_SHOP_Y+140+ST_OFFSET_IC, 0);
+				dd_xputtext(GUI_SHOP_X+260,GUI_SHOP_Y+270,1,"%d/%d",st_skill_pts_have(pl.os_tree),st_skill_pts_all(pl.os_tree));
+			}
+			if (hightlight==HL_SKTREE)
+			{
+				dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+272,1,sk_tree[m][hightlight_sub].name);
+				dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+287,1,sk_tree[m][hightlight_sub].dsc1);
+				dd_xputtext(GUI_SHOP_X+7,GUI_SHOP_Y+300,1,sk_tree[m][hightlight_sub].dsc2);
+			}
+		}
+		
+		if (show_book)
+		{
+			copyspritex(do_darkmode?18046:18045,GUI_SHOP_X,GUI_SHOP_Y,0); // GUI element
+			for (y=0+MLL/3*((int)(tuto_page)-1); y<MLL/3*(int)(tuto_page); y++) {
+				dd_puttext(GUI_SHOP_X+10,GUI_SHOP_Y+10+y*15,
+					motdfont[y],motdtext[y]);
+			}
+		}
+		
+		if (show_motd)
+		{
+			copyspritex(do_darkmode?18042:42,GUI_SHOP_X,GUI_SHOP_Y,0); // GUI element
+			for (y=0; y<MLL; y++) {
+				dd_puttext(GUI_SHOP_X+10,GUI_SHOP_Y+10+y*10,
+					motdfont[y],motdtext[y]);
+			}
+		}
+		
+		if (show_newp)
+		{
+			copyspritex(do_darkmode?18043:43,GUI_SHOP_X,GUI_SHOP_Y,0); // GUI element
+			for (y=0; y<MLL; y++) {
+				dd_puttext(GUI_SHOP_X+10,GUI_SHOP_Y+10+y*10,
+					motdfont[y],motdtext[y]);
+			}
+		}
+		
+		if (show_tuto)
+		{
+			copyspritex(do_darkmode?18044:44,GUI_SHOP_X,GUI_SHOP_Y,0); // GUI element
+			copyspritex(tutorial_image[show_tuto-1][tuto_page-1],GUI_SHOP_X+6,GUI_SHOP_Y+145,0);
+			for (y=0;y<12;y++)
+			{
+				dd_puttext(GUI_SHOP_X+10,GUI_SHOP_Y+10+y*10,
+					1,tutorial_text[show_tuto-1][tuto_page-1][y]);
+			}
+		}
+	}
+}
+
+struct looks {
+	char known;
+	char name[21];
+	char proz;
+	unsigned short id;
+};
+
+struct looks *looks=NULL;
+int lookmax=0;
+int lookat=0;
+
+char *lookup(int nr,unsigned short id)
+{
+	static char buf[40];
+	int n;
+
+	if (nr>=lookmax) {
+		looks=realloc(looks,sizeof(struct looks)*(nr+10));
+		for (n=lookmax; n<nr+10; n++) {
+			strcpy(looks[n].name,"");
+			looks[n].known=0;
+			looks[n].proz=0;
+		}
+		lookmax=nr+10;
+	}
+
+	if (id && id!=looks[nr].id) {
+		looks[nr].known=0;
+		looks[nr].name[0]=0;
+		looks[nr].proz=0;
+		looks[nr].id=id;
+	}
+
+	if (!looks[nr].known) lookat=nr;
+
+	if (!id) return looks[nr].name;
+
+	if (pdata.show_names && pdata.show_proz) 
+	{
+		if (looks[nr].proz) 
+		{
+			sprintf(buf,"%s %d%%",looks[nr].name,looks[nr].proz);
+			return buf;
+		} 
+		else return looks[nr].name;
+	} 
+	else if (pdata.show_names) return looks[nr].name;
+	else if (pdata.show_proz) 
+	{
+		if (looks[nr].proz) 
+		{
+			sprintf(buf,"%d%%",looks[nr].proz);
+			return buf;
+		} 
+		else return "";
+	} 
+	else return "";
+}
+
+void add_look(unsigned short nr,char *name,unsigned short id)
+{
+	int n;
+
+	if (nr>=lookmax) {
+		looks=realloc(looks,sizeof(struct looks)*(nr+10));
+		for (n=lookmax; n<nr+10; n++) {
+			strcpy(looks[n].name,"");
+			looks[n].known=0;
+			looks[n].proz=0;
+		}
+		lookmax=nr+10;
+	}
+
+	if (id!=looks[nr].id) {
+		looks[nr].known=0;
+		looks[nr].name[0]=0;
+		looks[nr].proz=0;
+	}
+
+	strncpy(looks[nr].name,name,16);
+	looks[nr].name[16]=0;
+	looks[nr].known=1;
+	looks[nr].proz=0;
+	looks[nr].id=id;
+}
+
+void set_look_proz(unsigned short nr,unsigned short id,int proz)
+{
+	int n;
+
+	if (nr>=lookmax) {
+		looks=realloc(looks,sizeof(struct looks)*(nr+10));
+		for (n=lookmax; n<nr+10; n++) {
+			strcpy(looks[n].name,"");
+			looks[n].known=0;
+		}
+		lookmax=nr+10;
+	}
+	if (id!=looks[nr].id) {
+		looks[nr].known=0;
+		looks[nr].name[0]=0;
+		looks[nr].proz=0;
+		looks[nr].id=id;
+	}
+	looks[nr].proz=(unsigned char)proz;
+}
+
+int tile_x=-1,tile_y=-1,tile_type=-1;
+
+void dd_show_map(unsigned short *src,int xo,int yo,int magnify);
+
+int autohide(int x,int y)
+{
+	if (x>=(screen_renderdist/2) || (y<=screen_renderdist/2)) return 0;
+	return 1;
+}
+
+int facing(int x,int y,int dir)
+{
+	if (dir==1 && x==screen_renderdist/2+1 && y==screen_renderdist/2) return 1;
+	if (dir==2 && x==screen_renderdist/2-1 && y==screen_renderdist/2) return 1;
+	if (dir==4 && x==screen_renderdist/2 && y==screen_renderdist/2+1) return 1;
+	if (dir==3 && x==screen_renderdist/2 && y==screen_renderdist/2-1) return 1;
+
+	return 0;
+}
+
+int mapxy_rand(int x,int y,int dur)
+{
+    int val,tim;
+
+    val=(x*43+y*77+x*y+x*24+y*39)%666;
+    tim=(ticker/dur)%666;
+
+    if (tim==val) return ticker%dur;
+    else return 0;
+}
+
+void display_floortile(int tile,int light,int x,int y,int xoff,int yoff,int mx,int my)
+{
+    switch(tile) {
+	case 16980:	tile+=mapxy_rand(mx,my,10)/2; break;
+    }
+    copysprite(tile,light,x,y,xoff,yoff);
+}
+
+unsigned short ymap[MAPX_MAX*MAPY_MAX];
+unsigned short xmap[MAPX_MAX*MAPY_MAX];
+
+#ifdef TLG_SDL
+#include <zlib.h>
+
+/* The explored minimap (xmap) is kept in TLG.map next to TLG.dat, so it
+ * survives logging out, the app being closed, and switching characters: it
+ * belongs to the device, not to a character. ymap (the server's "cleared"
+ * marks) is per-session and isn't kept. */
+#define XMAP_MAGIC	0x544C474D	// "TLGM"
+#define XMAP_BYTES	(sizeof(unsigned short)*MAPX_MAX*MAPY_MAX)
+
+extern int RGBM;
+
+static int xmap_loaded=0;
+static volatile int xmap_dirty=0;	// the autosave thread sets it again if its write failed
+
+#define XMAP_AUTOSAVE	30000	// ms: while playing, keep TLG.map no more than this far behind
+
+void xmap_load(void)
+{
+	unsigned int head[3];	// magic, RGBM (the colours are in the screen's pixel format), compressed size
+	unsigned char *buf;
+	uLongf len=XMAP_BYTES;
+	int handle;
+
+#if TLG_NO_MAP_EXTRAS
+	return;		// not kept between runs; never marked loaded, so never saved either
+#endif
+
+	xmap_loaded=1;
+	handle=open("TLG.map",O_RDONLY|O_BINARY);
+	if (handle==-1) return;
+	if (read(handle,head,sizeof(head))!=sizeof(head) || head[0]!=XMAP_MAGIC || head[1]!=(unsigned int)RGBM
+		|| head[2]==0 || head[2]>compressBound(XMAP_BYTES)) { close(handle); return; }
+	buf=malloc(head[2]);
+	if (buf && read(handle,buf,head[2])==(int)head[2]) {
+		if (uncompress((Bytef*)xmap,&len,buf,head[2])!=Z_OK || len!=XMAP_BYTES)
+			memset(xmap,0,XMAP_BYTES);	// damaged: start over rather than show garbage
+	}
+	free(buf);
+	close(handle);
+}
+
+// TLG.map's real place (open() finds it by name; rename() needs the path)
+static void xmap_path(char *out,int len,const char *name)
+{
+#ifdef TLG_APP
+	snprintf(out,len,"%s/%s",app_data_dir(),name);
+#else
+	snprintf(out,len,"%s",name);
+#endif
+}
+
+// compress src and write it to TLG.map; returns 1 when it's on disk. Outside
+// the browser it goes to a temporary file first and replaces TLG.map in one
+// step, so a crash in the middle never leaves a damaged map behind.
+static int xmap_write(const unsigned short *src)
+{
+	unsigned int head[3];
+	unsigned char *buf;
+	uLongf len=compressBound(XMAP_BYTES);
+	int handle,ok=0;
+	char tmp[512],dst[512];
+
+	buf=malloc(len);
+	if (!buf) return 0;
+	if (compress2(buf,&len,(const Bytef*)src,XMAP_BYTES,1)==Z_OK) {	// mostly empty: level 1 is quick and small
+		head[0]=XMAP_MAGIC; head[1]=(unsigned int)RGBM; head[2]=(unsigned int)len;
+#ifdef TLG_WEB
+		handle=open("TLG.map",O_WRONLY|O_BINARY|O_CREAT|O_TRUNC,0666);
+		if (handle!=-1) {
+			ok=write(handle,head,sizeof(head))==sizeof(head) && write(handle,buf,len)==(int)len;
+			close(handle);
+		}
+#else
+		xmap_path(tmp,sizeof(tmp),"TLG.map.tmp");
+		xmap_path(dst,sizeof(dst),"TLG.map");
+		handle=open(tmp,O_WRONLY|O_BINARY|O_CREAT|O_TRUNC,0666);
+		if (handle!=-1) {
+			ok=write(handle,head,sizeof(head))==sizeof(head) && write(handle,buf,len)==(int)len;
+			close(handle);
+			if (ok) ok=rename(tmp,dst)==0;
+			else unlink(tmp);
+		}
+#endif
+	}
+	free(buf);
+	return ok;
+}
+
+#ifndef TLG_WEB
+// The autosave compresses and writes a copy of the map on its own thread
+// (8 MB: tens of milliseconds, a visible hitch on the game's thread).
+#include <pthread.h>
+
+static pthread_t xmap_thread;
+static volatile int xmap_busy=0;	// the thread is still writing
+static int xmap_joinable=0;		// there is a thread to collect (busy or done)
+
+static void *xmap_thread_main(void *copy)
+{
+	if (!xmap_write(copy)) xmap_dirty=1;	// try again next time
+	free(copy);
+	xmap_busy=0;
+	return NULL;
+}
+
+static void xmap_wait(void)
+{
+	if (xmap_joinable) pthread_join(xmap_thread,NULL);
+	xmap_joinable=0;
+	xmap_busy=0;
+}
+#endif
+
+// right now, on this thread: logging out, going to the background, quitting
+void xmap_save(void)
+{
+	if (!xmap_loaded) return;	// never overwrite the file before it was read
+#ifndef TLG_WEB
+	xmap_wait();			// an autosave still writing finishes first
+#endif
+	if (!xmap_dirty) return;
+	if (xmap_write(xmap)) xmap_dirty=0;
+}
+
+// from eng_display(): every XMAP_AUTOSAVE ms, if anything new was explored, so
+// a crash or a phone that dies loses half a minute of map at most
+static void xmap_autosave(void)
+{
+	static unsigned int last=0;
+	unsigned int now=SDL_GetTicks();
+#ifndef TLG_WEB
+	void *copy;
+#endif
+
+	if (!last) { last=now; return; }
+	if (now-last<XMAP_AUTOSAVE) return;
+	last=now;
+	if (!xmap_loaded || !xmap_dirty) return;
+#ifdef TLG_WEB
+	xmap_save();
+#else
+	if (xmap_busy) return;
+	xmap_wait();			// collect the last one's thread
+	if (!(copy=malloc(XMAP_BYTES))) return;
+	memcpy(copy,xmap,XMAP_BYTES);
+	xmap_dirty=0;
+	xmap_busy=1;
+	if (pthread_create(&xmap_thread,NULL,xmap_thread_main,copy)) {
+		xmap_busy=0;
+		free(copy);
+		xmap_dirty=1;
+	} else xmap_joinable=1;
+#endif
+}
+#endif
+
+// a minimap pixel is set: only a real change makes the file out of date. Your
+// own position is drawn as a white pixel (0xffff) every frame and put back the
+// next, so writing over that isn't one.
+static void xmap_set(int i,unsigned short col)
+{
+#ifdef TLG_SDL
+	if (xmap[i]!=col && xmap[i]!=0xffff && col!=0xffff) xmap_dirty=1;
+#endif
+	xmap[i]=col;
+}
+
+#ifdef TLG_TOUCH
+/* "+1234XP" floating up over the player's head, in place of the
+   "You get 1234 experience points." chat line (mobile_ui.c: mobile_log_hook) */
+#define XP_POPS     4
+#define XP_POP_LIFE 1200	// ms on screen
+#define XP_POP_RISE 24		// px it floats up over its life
+#define XP_POP_JOIN 250		// ms: exp arriving this soon after a pop adds to it
+
+static struct { int amount; unsigned int t; } xp_pops[XP_POPS];
+
+void eng_xp_pop(int amount)
+{
+	unsigned int now=SDL_GetTicks();
+	int n,old=0;
+
+	for (n=0; n<XP_POPS; n++)
+		if (xp_pops[n].amount && now-xp_pops[n].t<XP_POP_JOIN) { xp_pops[n].amount+=amount; return; }
+	for (n=1; n<XP_POPS; n++)	// a free slot, or the oldest one
+		if (!xp_pops[old].amount) break;
+		else if (!xp_pops[n].amount || xp_pops[n].t<xp_pops[old].t) old=n;
+	xp_pops[old].amount=amount;
+	xp_pops[old].t=now;
+}
+
+static void xp_pops_draw(void)
+{
+	unsigned int now=SDL_GetTicks(),age;
+	int n,c=(screen_renderdist/2)+(screen_renderdist/2)*screen_renderdist;
+	char buf[32];
+
+	for (n=0; n<XP_POPS; n++) {
+		if (!xp_pops[n].amount) continue;
+		age=now-xp_pops[n].t;
+		if (age>=XP_POP_LIFE) { xp_pops[n].amount=0; continue; }
+		sprintf(buf,"+%dXP",xp_pops[n].amount);
+		// above the name (drawn at -8), rising as it ages
+		dd_gputtext((screen_renderdist/2)*32,(screen_renderdist/2)*32,2,buf,
+			xoff+map[c].obj_xoff,yoff+map[c].obj_yoff-20-(int)(age*XP_POP_RISE/XP_POP_LIFE));
+	}
+}
+#endif
+
+void eng_display(int init)	// optimize me!!!!!
+{
+	int x,y,rx,ry,m,plr_sprite,tmp,mapx,mapy,selected_visible=0,alpha,alphastr,txtclr;
+	extern int dd_cache_hit,dd_cache_miss,swap,MAXCACHE;
+	static xm_flag=1;
+	int inj;
+
+	if (xm_flag) {
+		for (m=0; m<MAPX_MAX*MAPY_MAX; m++)	{ xmap[m]=0; ymap[m]=0; }
+#ifdef TLG_SDL
+		xmap_load();	// after RGBM is known (the saved colours depend on it)
+#endif
+		xm_flag=0;
+	}
+
+	// check if we're visible. If not, just leave.
+	if (!dd_isvisible()) return;
+#ifdef TLG_SDL
+	xmap_autosave();
+#endif
+
+	mouse(mx,my,0);
+#ifdef TLG_SDL
+	platform_set_cursor(cursor_type);
+#else
+	SetCursor(cursor[cursor_type]);
+#endif
+
+	// *******
+	// * map *
+	// *******
+
+	if (init) {
+		if (do_shadow) dd_shadow_clear();
+		xoff=-map[(screen_renderdist/2)+(screen_renderdist/2)*screen_renderdist].obj_xoff-176; //-176;
+		yoff=-map[(screen_renderdist/2)+(screen_renderdist/2)*screen_renderdist].obj_yoff; //-176;
+		plr_sprite=map[(screen_renderdist/2)+(screen_renderdist/2)*screen_renderdist].obj2;
+
+		mapx=map[(screen_renderdist/2)+(screen_renderdist/2)*screen_renderdist].x;
+		mapy=map[(screen_renderdist/2)+(screen_renderdist/2)*screen_renderdist].y;
+
+		for (y=screen_renderdist-1; y>=0; y--) {
+			for (x=0; x<screen_renderdist; x++) {
+
+				// background
+				m=x+y*screen_renderdist;
+
+				if (hightlight==HL_MAP && tile_type==0 && tile_x==x && tile_y==y) tmp=16;
+				else tmp=0;
+				if (map[m].flags&INVIS)	tmp|=64;
+				if (map[m].flags&INFRARED) tmp|=256;
+				if (map[m].flags&UWATER) tmp|=512;
+
+				display_floortile(map[m].back,map[m].light|tmp,x*32,y*32,xoff,yoff,map[x+y*screen_renderdist].x,map[x+y*screen_renderdist].y);
+
+				if (map[m].x<MAPX_MAX && map[m].y<MAPY_MAX && !(map[m].flags&INVIS)) 
+				{
+					if (!xmap[map[m].y+map[m].x*MAPX_MAX] || xmap[map[m].y+map[m].x*MAPX_MAX]==0xffff 
+						|| ymap[map[m].y+map[m].x*MAPX_MAX]==1)
+					{
+						xmap_set(map[m].y+map[m].x*MAPX_MAX,(unsigned short)get_avgcol(map[m].back));
+						ymap[map[m].y+map[m].x*MAPX_MAX]=0;
+					}
+				}
+
+				if (pl.goto_x==map[m].x && pl.goto_y==map[m].y)
+					copysprite(31,0,x*32,y*32,xoff,yoff);
+			}
+		}
+
+		for (y=screen_renderdist-1; y>=0; y--) {
+			for (x=0; x<screen_renderdist; x++) {
+
+				if (	(y <= 5 && x >= screen_renderdist-9) 
+					|| 	(y <= 6 && x >= screen_renderdist-8)
+					|| 	(y <= 7 && x >= screen_renderdist-7)
+					|| 	(y <= 8 && x >= screen_renderdist-6)
+					|| 	(y <= 9 && x >= screen_renderdist-5)) 
+				continue; // x+, y-
+
+				m=x+y*screen_renderdist;
+
+				if (map[x+y*screen_renderdist].flags&INVIS) continue;
+				else tmp=0;
+
+				if (map[m].flags&INFRARED) tmp|=256;
+				if (map[m].flags&UWATER) tmp|=512;
+
+				// object
+                if (pdata.hide==0 || (map[m].flags&ISITEM) || autohide(x,y)) 
+				{
+					int tmp2;
+
+					if (map[m].obj1>=16350 && map[m].obj1< 16422 && map[m].obj1!=16357 &&
+						map[m].obj1!=16365 && map[m].obj1!=16373 && map[m].obj1!=16381 &&
+						map[m].obj1!=16357 && map[m].obj1!=16389 && map[m].obj1!=16397 &&
+						map[m].obj1!=16405 && map[m].obj1!=16413 && map[m].obj1!=16421 &&
+						!facing(x,y,pl.dir) && !autohide(x,y) && pdata.hide) { // mine hack
+
+						if (map[m].obj1<16358) tmp2=457;
+						else if (map[m].obj1<16366)	tmp2=456;
+						else if (map[m].obj1<16374)	tmp2=455;
+						else if (map[m].obj1<16382)	tmp2=466;
+						else if (map[m].obj1<16390)	tmp2=459;
+						else if (map[m].obj1<16398)	tmp2=458;
+						else if (map[m].obj1<16398)	tmp2=449;
+						else if (map[m].obj1<16406)	tmp2=468;
+						else tmp2=467;
+
+						if (hightlight==HL_MAP && tile_type==1 && tile_x==x && tile_y==y) 
+							copysprite(tmp2,map[m].light|16|tmp,x*32,y*32,xoff,yoff);
+						else 
+							copysprite(tmp2,map[m].light|tmp,x*32,y*32,xoff,yoff);
+					} 
+					
+					else if (map[m].obj1==598 && (	// waypoint floor hacks - set by server build.c
+						(pl.waypoints&(1<< 0) && map[m].back==1002) || (pl.waypoints&(1<< 1) && map[m].back==1008) ||
+						(pl.waypoints&(1<< 2) && map[m].back==1013) || (pl.waypoints&(1<< 3) && map[m].back==1034) ||
+						(pl.waypoints&(1<< 4) && map[m].back==1010) || (pl.waypoints&(1<< 5) && map[m].back==1052) ||
+						(pl.waypoints&(1<< 6) && map[m].back==1100) || (pl.waypoints&(1<< 7) && map[m].back==1099) ||
+						(pl.waypoints&(1<< 8) && map[m].back==1012) || (pl.waypoints&(1<< 9) && map[m].back==1109) ||
+						(pl.waypoints&(1<<10) && map[m].back==1118) || (pl.waypoints&(1<<11) && map[m].back==1141) ||
+						(pl.waypoints&(1<<12) && map[m].back==1158) || (pl.waypoints&(1<<13) && map[m].back==1145) ||
+						(pl.waypoints&(1<<14) && map[m].back==1014) || (pl.waypoints&(1<<15) && map[m].back==1005) ||
+						(pl.waypoints&(1<<16) && map[m].back==1006) || (pl.waypoints&(1<<17) && map[m].back==1007) ||
+						(pl.waypoints&(1<<18) && map[m].back== 402) || (pl.waypoints&(1<<19) && map[m].back== 500) ||
+						(pl.waypoints&(1<<20) && map[m].back== 520) || (pl.waypoints&(1<<21) && map[m].back== 531) ||
+						(pl.waypoints&(1<<22) && map[m].back== 542) || (pl.waypoints&(1<<23) && map[m].back== 551) ||
+						(pl.waypoints&(1<<24) && map[m].back== 558) || (pl.waypoints&(1<<25) && map[m].back== 543) ||
+						(pl.waypoints&(1<<26) && map[m].back== 544) || (pl.waypoints&(1<<27) && map[m].back== 545) ||
+						(pl.waypoints&(1<<28) && map[m].back== 546) || (pl.waypoints&(1<<29) && map[m].back== 547) ||
+						(pl.waypoints&(1<<30) && map[m].back== 548) || (pl.waypoints&(1<<31) && map[m].back== 549) ))
+					{
+						// display waypoints as "lit" if you have that flag.
+						if (hightlight==HL_MAP && tile_type==1 && tile_x==x && tile_y==y) 
+							copysprite(599,map[m].light|16|tmp,x*32,y*32,xoff,yoff);
+						else 
+							copysprite(599,map[m].light|tmp,x*32,y*32,xoff,yoff);
+					}
+					else
+					{
+						if (hightlight==HL_MAP && tile_type==1 && tile_x==x && tile_y==y) 
+							copysprite(map[m].obj1,map[m].light|16|tmp,x*32,y*32,xoff,yoff);
+						else 
+							copysprite(map[m].obj1,map[m].light|tmp,x*32,y*32,xoff,yoff);
+					}					
+
+				} else if (map[m].obj1) {					
+					copysprite(map[m].obj1+1,map[m].light|tmp,x*32,y*32,xoff,yoff);					
+				}
+
+				if (map[m].obj1 && map[m].x<MAPX_MAX && map[m].y<MAPY_MAX) {
+					xmap_set(map[m].y+map[m].x*MAPX_MAX,(unsigned short)get_avgcol(map[m].obj1));
+				}
+
+				// character
+				if (tile_type==2 && tile_x==x && tile_y==y)	tmp=16;
+				else tmp=0;
+				if (map[m].ch_nr==selected_char) {
+					tmp|=32; selected_visible=1;
+				}
+				if (map[m].flags&INVIS)	tmp|=64;
+				if (map[m].flags&STONED) tmp|=128;
+				if (map[m].flags&INFRARED) tmp|=256;
+				if (map[m].flags&UWATER) tmp|=512;
+				if (map[m].flags&BLOODY) tmp|=256;
+
+				if (do_shadow) dd_shadow(map[m].obj2,x*32,y*32,xoff+map[m].obj_xoff,yoff+map[m].obj_yoff+4);
+				copysprite(map[m].obj2,map[m].light|tmp,x*32,y*32,xoff+map[m].obj_xoff,yoff+map[m].obj_yoff);				
+
+				if (pl.attack_cn && pl.attack_cn==map[m].ch_nr)
+					copysprite(34,0,x*32,y*32,xoff+map[m].obj_xoff,yoff+map[m].obj_yoff);
+
+				if (pl.misc_action==DR_GIVE && pl.misc_target1==map[m].ch_id)
+					copysprite(45,0,x*32,y*32,xoff+map[m].obj_xoff,yoff+map[m].obj_yoff);
+				
+				if ((pdata.show_names|pdata.show_proz) && map[m].ch_nr) 
+				{
+					set_look_proz(map[m].ch_nr,map[m].ch_id,map[m].ch_proz);
+					// Colors 1 and 0 are flip-flopped in case the color can't be pulled from the server.
+					if (map[m].ch_fontcolor==0)
+						txtclr = 1;
+					else if (map[m].ch_fontcolor==1)
+						txtclr = 0;
+					else
+						txtclr = map[m].ch_fontcolor;
+					dd_gputtext(x*32,y*32,txtclr,lookup(map[m].ch_nr,map[m].ch_id),xoff+map[m].obj_xoff,yoff+map[m].obj_yoff-8);
+				}
+				
+				// Healthbar over characters
+				if (pdata.show_bars && map[m].ch_nr) 
+				{
+					set_look_proz(map[m].ch_nr,map[m].ch_id,map[m].ch_proz);
+					rx=((x*32)/2)+((y*32)/2)+32-HPBAR_WIDTH/2+screen_tilexoff-((screen_renderdist-34)/2*32)+xoff+map[m].obj_xoff;
+					ry=((x*32)/4)-((y*32)/4)+screen_tileyoff-60+yoff+map[m].obj_yoff;
+					
+					if (looks[map[m].ch_nr].proz) 
+					{
+						dd_showbar(rx-1,ry-1,HPBAR_WIDTH+2,4,(unsigned short)CHAR_BAR_BL);
+						dd_showbar(rx,ry,HPBAR_WIDTH,2,(unsigned short)CHAR_BAR_RD);
+					}
+					dd_showbar(rx,ry,(int)(HPBAR_WIDTH*((float)looks[map[m].ch_nr].proz/100.0)),2,(unsigned short)CHAR_BAR_HP);
+				}
+				
+				if (pl.misc_action==DR_DROP && pl.misc_target1==map[m].x && pl.misc_target2==map[m].y)
+					copysprite(32,0,x*32,y*32,xoff,yoff);
+				if (pl.misc_action==DR_PICKUP && pl.misc_target1==map[m].x && pl.misc_target2==map[m].y)
+					copysprite(33,0,x*32,y*32,xoff,yoff);
+				if (pl.misc_action==DR_USE && pl.misc_target1==map[m].x && pl.misc_target2==map[m].y)
+					copysprite(45,0,x*32,y*32,xoff,yoff);
+
+				// effects
+				if (map[m].flags2&MF_MOVEBLOCK)	copysprite(55,0,x*32,y*32,xoff,yoff);
+				if (map[m].flags2&MF_SIGHTBLOCK) copysprite(84,0,x*32,y*32,xoff,yoff);
+				if (map[m].flags2&MF_INDOORS) copysprite(56,0,x*32,y*32,xoff,yoff);
+				if (map[m].flags2&MF_UWATER) copysprite(75,0,x*32,y*32,xoff,yoff);
+				if (map[m].flags2&MF_NOFIGHT) copysprite(58,0,x*32,y*32,xoff,yoff);
+				if (map[m].flags2&MF_NOMONST) copysprite(59,0,x*32,y*32,xoff,yoff);
+				if (map[m].flags2&MF_BANK) copysprite(60,0,x*32,y*32,xoff,yoff);
+				if (map[m].flags2&MF_TAVERN) copysprite(61,0,x*32,y*32,xoff,yoff);
+				if (map[m].flags2&MF_NOMAGIC) copysprite(62,0,x*32,y*32,xoff,yoff);
+				if (map[m].flags2&MF_DEATHTRAP)	copysprite(73,0,x*32,y*32,xoff,yoff);
+				if (map[m].flags2&MF_NOLAG)	copysprite(57,0,x*32,y*32,xoff,yoff);
+				if (map[m].flags2&MF_ARENA)	copysprite(76,0,x*32,y*32,xoff,yoff);
+				if (map[m].flags2&MF_NOPLAYER) copysprite(77,0,x*32,y*32,xoff,yoff);
+				if (map[m].flags2&MF_NOEXPIRE) copysprite(82,0,x*32,y*32,xoff,yoff);
+				if (map[m].flags2&0x80000000) copysprite(72,0,x*32,y*32,xoff,yoff);
+				
+				inj = 1079;
+				
+				if (map[m].flags&CRITTED)
+					inj = 1206;
+				if ((map[m].flags&(INJURED|INJURED1|INJURED2))==INJURED)
+					copysprite(inj,0,x*32,y*32,xoff+map[m].obj_xoff,yoff+map[m].obj_yoff);
+				if ((map[m].flags&(INJURED|INJURED1|INJURED2))==(INJURED|INJURED1))
+					copysprite(inj+1,0,x*32,y*32,xoff+map[m].obj_xoff,yoff+map[m].obj_yoff);
+				if ((map[m].flags&(INJURED|INJURED1|INJURED2))==(INJURED|INJURED2))
+					copysprite(inj+2,0,x*32,y*32,xoff+map[m].obj_xoff,yoff+map[m].obj_yoff);
+				if ((map[m].flags&(INJURED|INJURED1|INJURED2))==(INJURED|INJURED1|INJURED2))
+					copysprite(inj+3,0,x*32,y*32,xoff+map[m].obj_xoff,yoff+map[m].obj_yoff);
+
+				if (map[m].flags&DEATH) {
+					if (map[m].obj2) copysprite(280+((map[m].flags&DEATH)>>17)-1,0,x*32,y*32,xoff+map[m].obj_xoff,yoff+map[m].obj_yoff);
+					else copysprite(280+((map[m].flags&DEATH)>>17)-1,0,x*32,y*32,xoff,yoff);
+				}
+				if (map[m].flags&TOMB) {
+					copysprite(240+((map[m].flags&TOMB)>>12)-1,map[m].light,x*32,y*32,xoff,yoff);
+				}
+
+				alpha=0; alphastr=0;
+
+				if (map[m].flags&EMAGIC) {
+					alpha|=1;
+					alphastr=max((unsigned)alphastr,((map[m].flags&EMAGIC)>>22));
+				}
+
+				if (map[m].flags&GMAGIC) {
+					alpha|=2;
+					alphastr=max((unsigned)alphastr,((map[m].flags&GMAGIC)>>25));
+				}
+
+				if (map[m].flags&CMAGIC) {
+					alpha|=4;
+					alphastr=max((unsigned)alphastr,((map[m].flags&CMAGIC)>>28));
+				}
+				if (alpha) dd_alphaeffect_magic(alpha,alphastr,x*32,y*32,xoff+map[m].obj_xoff,yoff+map[m].obj_yoff);
+			}
+		}
+	} else {
+		for (y=screen_renderdist-1; y>=0; y--) {
+			for (x=0; x<screen_renderdist; x++) {
+				// background
+				copysprite(SPR_EMPTY,0,x*32,y*32,-176,0);
+			}
+		}
+	}
+
+	if (!selected_visible) selected_char=0;
+
+#ifdef TLG_TOUCH
+	if (init) xp_pops_draw();
+	if (mobile_on) dd_world_save();	// phones show no desktop interface (mobile.c)
+#endif
+	copyspritex(do_darkmode?18001:1,0,0,0);
+
+	if (init) {
+		// Store your position on the map as a white pixel
+		xmap[mapy+mapx*MAPX_MAX]=0xffff;
+		
+		// offsets the minimap draw, so that it begins drawing from 64 tiles to the upper-left of your position,
+		//   drawing 128 x 128 tiles as pixels in dd_show_map.
+		// Added to this, mm_magnify carries a magnification value, which shrinks the tile offsets
+		//   and increases the size of the drawn 'pixels' to fill the 128x128 space.
+		mapx=mapx-(64/max(1,mm_magnify));
+		if (mapx<0)	mapx=0;
+		if (mapx>1024-((128/max(1,mm_magnify))+1)) mapx=1024-((128/max(1,mm_magnify))+1);
+
+		mapy=mapy-(64/max(1,mm_magnify));
+		if (mapy<0)	mapy=0;
+		if (mapy>MAPY_MAX-((128/max(1,mm_magnify))+1)) mapy=MAPY_MAX-((128/max(1,mm_magnify))+1);
+
+		dd_show_map(xmap,mapx,mapy,max(1,mm_magnify));
+	}
+
+	eng_display_win(plr_sprite,init);
+
+	// ********************
+	// display cursors etc.
+	// ********************
+
+	if (init && pl.citem) {
+		if (cursor_type==CT_DROP || cursor_type==CT_SWAP || cursor_type==CT_USE)
+		{
+			copyspritex(pl.citem,mouse_x-16,mouse_y-16,16);
+			// Draw soulstone icon 
+			if (pl.citem_p&PL_SOULSTONED)
+				copyspritex(4496,mouse_x-16,mouse_y-16,16);
+			// Draw talisman icon 
+			if (pl.citem_p&PL_ENCHANTED)
+				copyspritex(4497,mouse_x-16,mouse_y-16,16);
+			// Draw corrupt icon 
+			if (pl.citem_p&PL_CORRUPTED)
+				copyspritex(6881,mouse_x-16,mouse_y-16,16);
+			
+			if (pl.citem_s>0&&pl.citem_s<=10)
+				copyspritex(4000+pl.citem_s,mouse_x-16,mouse_y-16,16);
+		}
+		else
+		{
+			copyspritex(pl.citem,mouse_x-16,mouse_y-16,0);
+			// Draw soulstone icon 
+			if (pl.citem_p&PL_SOULSTONED)
+				copyspritex(4496,mouse_x-16,mouse_y-16,0);
+			// Draw talisman icon 
+			if (pl.citem_p&PL_ENCHANTED)
+				copyspritex(4497,mouse_x-16,mouse_y-16,0);
+			// Draw corrupt icon 
+			if (pl.citem_p&PL_CORRUPTED)
+				copyspritex(6881,mouse_x-16,mouse_y-16,0);
+			
+			if (pl.citem_s>0&&pl.citem_s<=10)
+				copyspritex(4000+pl.citem_s,mouse_x-16,mouse_y-16,0);
+		}
+	}
+
+#ifdef TLG_TOUCH
+	if (mobile_on) mobile_strip_gui();	// keep only the game windows the touch layout shows
+#endif
+}
+
+// DISPLAY: TEXT OUTPUT
+
+#ifdef TLG_TOUCH
+// for the touch UI (mobile_ui.c): rank name and badge sprite for a points total
+const char *eng_rank_name(int points) { return rank[points2rank(points)]; }
+int eng_rank_sprite(int points) { return rank_sprite[points2rank(points)]; }
+
+// for the touch UI (mobile_ui.c): how many lines were ever added, and line i (0 = newest)
+int tlog_count=0;
+
+const char *eng_log_line(int i,int *font,int *kind)
+{
+	if (i<0 || i>=XLL) return NULL;
+	*font=logfont[i];
+	*kind=logkind[i];
+	return logtext[i];
+}
+
+int eng_log_size(void)
+{
+	return XLL;
+}
+
+// the message of the day / new player notice / book text (motdlog), line i of MLL
+const char *eng_motd_line(int i,int *font)
+{
+	if (i<0 || i>=MLL) return NULL;
+	*font=motdfont[i];
+	return motdtext[i];
+}
+#endif
+
+#ifdef TLG_TOUCH
+int mobile_log_hook(const char *text,int font);
+#endif
+void tlog(char *text,char font)
+{
+	int n,panic=0,kind=0;
+	static int flag=0;
+
+	if (!flag) {
+		for (n=0; n<XLL*60; n++) {
+			((char*)logtext)[n]=0;
+		}
+		for (n=0; n<XLL; n++) {
+			logfont[n]=0;
+		}
+		flag=1;
+	}
+
+	if (strlen(text)<1)	return;
+#ifdef TLG_TOUCH
+	// mobile_ui.c: 1 = keep it out of the log (pentagram replies, experience),
+	// 2 = a notice (the app shows it as a popup, not in the last lines of chat)
+	kind=mobile_log_hook(text,font);
+	if (kind==1) return;
+	kind=(kind==2);
+#endif
+	
+	// This loop moves previous line of text into the next line of text
+	// with line breaks in mind, this arranges the text lines backwards.
+	while (panic++<XLL) {
+		do_msg();
+		memmove(logtext[1],logtext[0],XLL*60-60);
+		memmove(&logfont[1],&logfont[0],XLL-1);
+#ifdef TLG_TOUCH
+		memmove(&logkind[1],&logkind[0],XLL-1);
+		logkind[0]=kind;
+		if (kind) kind=2;	// the lines it wraps onto
+		tlog_count++;
+#endif
+		memcpy(logtext[0],text,min(60-1,strlen(text)+1));
+		logfont[0]=font;
+		logtext[0][60-1]=0;
+		if (strlen(text)<XS-1) return;
+		for (n=XS-1; n>0; n--) if (logtext[0][n]==' ') break;
+		if (n!=0) {
+			logtext[0][n]=0; text+=n+1;
+		} else text+=XS-1;
+	}
+}
+
+void motdlog(char *text,char font)
+{
+	int n,panic=0;
+	static int flag=0;
+	static int currline=0;
+	
+	if (!flag) {
+		for (n=0; n<MLL*60; n++) {
+			((char*)motdtext)[n]=0;
+		}
+		for (n=0; n<MLL; n++) {
+			motdfont[n]=0;
+		}
+		flag=1;
+	}
+
+	if (strlen(text)<1)	return;
+	
+	// Tracking the text array with currline, this should pass to the next line
+	// this will go until currline exceeds 60. As a failsafe, it then resets to 0.
+	while (panic++<MLL) {
+		do_msg();
+		
+		if (currline>=59) currline=0;
+		
+		memcpy(motdtext[currline],text,min(60-1,strlen(text)+1));
+		motdfont[currline]=font;
+		motdtext[currline][60-1]=0;
+		
+		if (strlen(text)<XMS-1) break;
+		for (n=XMS-1; n>0; n--) if (motdtext[currline][n]==' ') break;
+		if (n!=0) {
+			motdtext[currline][n]=0; text+=n+1;
+		} else text+=XMS-1;
+		
+		currline++;
+	}
+	currline++;
+}
+
+void xlog(char font,char *format,...)
+{
+	va_list args;
+	char buf[1024];
+
+	va_start(args,format);
+	vsprintf(buf,format,args);
+	tlog(buf,font);
+	va_end(args);
+}
+
+void mxlog(char font,char *format,...)
+{
+	va_list args;
+	char buf[1024];
+
+	va_start(args,format);
+	vsprintf(buf,format,args);
+	motdlog(buf,font);
+	va_end(args);
+}
+
+
+// ************* MAIN *********************
+
+void init_engine(void)
+{
+	eng_init_map();
+	eng_init_player();
+}
+
+void do_msg(void)
+{
+#ifdef TLG_SDL
+	platform_pump_events();
+#else
+	MSG msg;
+
+	if (PeekMessage(&msg,NULL,0,0,PM_REMOVE)) {
+		TranslateMessage(&msg);
+		DispatchMessage(&msg);
+	}
+#endif
+}
+
+void eng_flip(unsigned int t)
+{
+	int diff;
+#ifndef TLG_SDL
+	MSG msg;
+#endif
+
+	diff=t-GetTickCount();
+	if (diff>0)	idle+=diff;
+
+	do {
+#ifdef TLG_SDL
+		platform_pump_events();
+		if (t>GetTickCount()) Sleep(1);
+#else
+		if (PeekMessage(&msg,NULL,0,0,PM_REMOVE)) {
+			TranslateMessage(&msg);
+			DispatchMessage(&msg);
+		} else Sleep(1);
+#endif
+	} while (t>GetTickCount());
+
+	if (screen_windowed == 1) {
+		dd_flip_windowed();
+	} else {
+		dd_flip();
+	}
+
+	frame++;
+}
+
+// Gets the effective "speed table" value, the same way as a hypothetical table of 1's and 0's would.
+int get_speedValue(int speedV, int tickV, int cast)
+{
+	int bonus = 0;
+	
+	if (cast)
+	{
+		if (speedV <=   0)                  bonus = 8;
+		if (speedV <=  33 && speedV >   0)  bonus = 4;
+		if (speedV <=  66 && speedV >  33)  bonus = 2;
+		if (speedV <=  99 && speedV >  66)  bonus = 1;
+	}
+	
+	return ((SPEEDMAX-speedV)*(tickV+1)/CTICKMAX - (SPEEDMAX-speedV)*tickV/CTICKMAX) + bonus;
+}
+
+int speedo(int n)
+{
+	int moveSpd;
+	
+	moveSpd = map[n].ch_speed - map[n].ch_movespd;
+	moveSpd = clamp(moveSpd, 0, (SPEEDMAX-1));
+	return get_speedValue(moveSpd, ctick, 0);
+}
+
+int speedoMisc(int n)
+{
+	int miscSpd;
+	
+	miscSpd = map[n].ch_speed;
+	
+	/*	status2 / ch_stat_off values:
+		0 = Attack animation		1 = Pickup					2 = Drop		3 = Give		4 = Use	
+		5 = Attack animation 2		6 = Attack animation 3		7 = Bow			8 = Wave		9 = Use skill (casting)
+	*/
+	
+	switch(map[n].ch_stat_off)
+	{
+		// 0, 5, 6 == Attack
+		case  0:
+		case  5:
+		case  6:
+			miscSpd -= map[n].ch_atkspd;
+			miscSpd  = clamp(miscSpd, 0, (SPEEDMAX-1));
+			break;
+			
+		// 9 == Use skill, mostly casting
+		case  9:
+			miscSpd -= map[n].ch_castspd;
+			miscSpd  = clamp(miscSpd, 0, (SPEEDMAX-1));
+			if (map[n].ch_fontcolor==5) // Instant cast limited to Players only
+				return get_speedValue(miscSpd, ctick, 1);
+			break;
+			
+		// Default - Shouldn't happen but here as a redundancy
+		default:
+			miscSpd  = clamp(miscSpd, 0, (SPEEDMAX-1));
+			break;
+	}
+	
+	return get_speedValue(miscSpd, ctick, 0);
+}
+
+int speedstep(int n,int d,int s,int update)
+{
+	int hard_step;
+	int soft_step;
+	int total_step;
+	int speed;
+	int dist;
+	int z,m;
+
+	speed = map[n].ch_speed - map[n].ch_movespd;
+	speed = clamp(speed, 0, (SPEEDMAX-1));
+	
+	hard_step = map[n].ch_status - d;
+	
+	if (!update) return 32 * hard_step/s;
+	
+	z         = ctick;
+	soft_step = 0;
+	m         = hard_step;
+	
+	while (m)
+	{
+		z--;
+		if (z < 0) z = (CTICKMAX-1);
+		soft_step++;
+		if (get_speedValue(speed, z, 0)) m--;
+	}
+	while (1)
+	{
+		z--;
+		if (z < 0) z = (CTICKMAX-1);
+		if (get_speedValue(speed, z, 0)) break;
+		soft_step++;
+	}
+	
+	z          = ctick;
+	total_step = soft_step;
+	m          = s - hard_step;
+	
+	while (1)
+	{
+		if (get_speedValue(speed, z, 0)) m--;
+		if (m < 1) break;
+		z++;
+		if (z >= CTICKMAX) z=0;
+		total_step++;
+	}
+	
+	dist = 32 * soft_step/(total_step+1);
+	
+	return dist;
+}
+//  0, 1, 2, 3, 4, 5, 6, 7, 8, 9,10
+static int stattab[]={ 0, 1, 1, 6, 6, 2, 3, 4, 5, 7, 4};
+
+#define do_idle(ani,sprite)  (sprite==22480 ? ani : 0)
+
+int eng_char(int n)
+{
+	int m, tmp, update=1;
+
+	if (map[n].flags&STUNNED) update=0;
+
+	switch (map[n].ch_status) 
+	{
+		case   0:	// idle up
+			map[n].obj_xoff=0; map[n].obj_yoff=0;
+			map[n].idle_ani++; if (map[n].idle_ani>7) map[n].idle_ani=0;
+			tmp=SPF_IDLE_UP+do_idle(map[n].idle_ani,map[n].ch_sprite);
+			break;
+		case   1:	// idle down
+			map[n].obj_xoff=0; map[n].obj_yoff=0;
+			if (speedo(n) && update) { map[n].idle_ani++; if (map[n].idle_ani>7) map[n].idle_ani=0; }
+			tmp=SPF_IDLE_DOWN+do_idle(map[n].idle_ani,map[n].ch_sprite);
+			break;
+		case   2:	// idle left
+			map[n].obj_xoff=0; map[n].obj_yoff=0;
+			if (speedo(n) && update) { map[n].idle_ani++; if (map[n].idle_ani>7) map[n].idle_ani=0; }
+			tmp=SPF_IDLE_LEFT+do_idle(map[n].idle_ani,map[n].ch_sprite);
+			break;
+		case   3:	// idle right
+			map[n].obj_xoff=0; map[n].obj_yoff=0;
+			if (speedo(n) && update) { map[n].idle_ani++; if (map[n].idle_ani>7) map[n].idle_ani=0; }
+			tmp=SPF_IDLE_RIGHT+do_idle(map[n].idle_ani,map[n].ch_sprite);
+			break;
+		case   4:	// idle left-up
+			map[n].obj_xoff=0; map[n].obj_yoff=0;
+			if (speedo(n) && update) { map[n].idle_ani++; if (map[n].idle_ani>7) map[n].idle_ani=0; }
+			tmp=SPF_IDLE_LEFTUP+do_idle(map[n].idle_ani,map[n].ch_sprite);
+			break;
+		case   5:	// idle left-down
+			map[n].obj_xoff=0; map[n].obj_yoff=0;
+			if (speedo(n) && update) { map[n].idle_ani++; if (map[n].idle_ani>7) map[n].idle_ani=0; }
+			tmp=SPF_IDLE_LEFTDOWN+do_idle(map[n].idle_ani,map[n].ch_sprite);
+			break;
+		case   6:	// idle right-up
+			map[n].obj_xoff=0; map[n].obj_yoff=0;
+			if (speedo(n) && update) { map[n].idle_ani++; if (map[n].idle_ani>7) map[n].idle_ani=0; }
+			tmp=SPF_IDLE_RIGHTUP+do_idle(map[n].idle_ani,map[n].ch_sprite);
+			break;
+		case   7:	// idle right-down
+			map[n].obj_xoff=0; map[n].obj_yoff=0;
+			if (speedo(n) && update) { map[n].idle_ani++; if (map[n].idle_ani>7) map[n].idle_ani=0; }
+			tmp=SPF_IDLE_RIGHTDOWN+do_idle(map[n].idle_ani,map[n].ch_sprite);
+			break;
+		
+		// walk up
+		case  16: case  17: case  18: case  19: case  20: case  21: case  22: case  23:
+			map[n].obj_xoff=-speedstep(n,16,8,update)/2;
+			map[n].obj_yoff=speedstep(n,16,8,update)/4;
+			tmp = (map[n].ch_status - 16) + SPF_WALK_UP;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 23) map[n].ch_status = 16 + ((map[n].ch_status + m) - 23 - 1);
+				else                             map[n].ch_status += m;
+			}
+			break;
+		
+		// walk down
+		case  24: case  25: case  26: case  27: case  28: case  29: case  30: case  31:
+			map[n].obj_xoff=speedstep(n,24,8,update)/2;
+			map[n].obj_yoff=-speedstep(n,24,8,update)/4;
+			tmp = (map[n].ch_status - 24) + SPF_WALK_DOWN;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 31) map[n].ch_status = 24 + ((map[n].ch_status + m) - 31 - 1);
+				else                             map[n].ch_status += m;
+			}
+			break;
+		
+		// walk left
+		case  32: case  33: case  34: case  35: case  36: case  37: case  38: case  39:
+			map[n].obj_xoff=-speedstep(n,32,8,update)/2;
+			map[n].obj_yoff=-speedstep(n,32,8,update)/4;
+			tmp = (map[n].ch_status - 32) + SPF_WALK_LEFT;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 39) map[n].ch_status = 32 + ((map[n].ch_status + m) - 39 - 1);
+				else                             map[n].ch_status += m;
+			}
+			break;
+		
+		// walk right
+		case  40: case  41: case  42: case  43: case  44: case  45: case  46: case  47:
+			map[n].obj_xoff=speedstep(n,40,8,update)/2;
+			map[n].obj_yoff=speedstep(n,40,8,update)/4;
+			tmp = (map[n].ch_status - 40) + SPF_WALK_RIGHT;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 47) map[n].ch_status = 40 + ((map[n].ch_status + m) - 47 - 1);
+				else                             map[n].ch_status += m;
+			}
+			break;
+		
+		// left+up
+		case  48: case  49: case  50: case  51: case  52: case  53:
+		case  54: case  55: case  56: case  57: case  58: case  59:
+			map[n].obj_xoff=-speedstep(n,48,12,update);
+			map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 48) * 8/12 + SPF_WALK_LEFTUP;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 59) map[n].ch_status = 48 + ((map[n].ch_status + m) - 59 - 1);
+				else                             map[n].ch_status += m;
+			}
+			break;
+		
+		// left+down
+		case  60: case  61: case  62: case  63: case  64: case  65:
+		case  66: case  67: case  68: case  69: case  70: case  71:
+			map[n].obj_xoff=0;
+			map[n].obj_yoff=-speedstep(n,60,12,update)/2;
+			tmp = (map[n].ch_status - 60) * 8/12 + SPF_WALK_LEFTDOWN;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 71) map[n].ch_status = 60 + ((map[n].ch_status + m) - 71 - 1);
+				else                             map[n].ch_status += m;
+			}
+			break;
+		
+		// right+up
+		case  72: case  73: case  74: case  75: case  76: case  77:
+		case  78: case  79: case  80: case  81: case  82: case  83:
+			map[n].obj_xoff=0;
+			map[n].obj_yoff=speedstep(n,72,12,update)/2;
+			tmp = (map[n].ch_status - 72) * 8/12 + SPF_WALK_RIGHTUP;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 83) map[n].ch_status = 72 + ((map[n].ch_status + m) - 83 - 1);
+				else                             map[n].ch_status += m;
+			}
+			break;
+		
+		// right+down
+		case  84: case  85: case  86: case  87: case  88: case  89:
+		case  90: case  91: case  92: case  93: case  94: case  95:
+			map[n].obj_xoff=speedstep(n,84,12,update);
+			map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 84) * 8/12 + SPF_WALK_RIGHTDOWN;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 95) map[n].ch_status = 84 + ((map[n].ch_status + m) - 95 - 1);
+				else                             map[n].ch_status += m;
+			}
+			break;
+		
+		// turn up to left-up
+		case  96: case  97: case  98: case  99:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 96) + SPF_TURN_UPLEFTUP;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 99) map[n].ch_status = 96 + ((map[n].ch_status + m) - 99 - 1);
+				else                             map[n].ch_status += m;
+			}
+			break;
+		
+		// turn left-up to up
+		case 100: case 101: case 102: case 103:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 100) + SPF_TURN_LEFTUPUP;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 103) map[n].ch_status = 100 + ((map[n].ch_status + m) - 103 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// turn up to right-up
+		case 104: case 105: case 106: case 107:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 104) + SPF_TURN_UPRIGHTUP;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 107) map[n].ch_status = 104 + ((map[n].ch_status + m) - 107 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// turn right-up to right
+		case 108: case 109: case 110: case 111:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 108) + SPF_TURN_RIGHTUPRIGHT;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 111) map[n].ch_status = 108 + ((map[n].ch_status + m) - 111 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// turn down to left-down
+		case 112: case 113: case 114: case 115:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 112) + SPF_TURN_DOWNLEFTDOWN;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 115) map[n].ch_status = 112 + ((map[n].ch_status + m) - 115 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// turn left-down to left
+		case 116: case 117: case 118: case 119:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 116) + SPF_TURN_LEFTDOWNLEFT;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 119) map[n].ch_status = 116 + ((map[n].ch_status + m) - 119 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// turn down to right-down
+		case 120: case 121: case 122: case 123:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 120) + SPF_TURN_DOWNRIGHTDOWN;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 123) map[n].ch_status = 120 + ((map[n].ch_status + m) - 123 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// turn right-down to down
+		case 124: case 125: case 126: case 127:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 124) + SPF_TURN_RIGHTDOWNDOWN;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 127) map[n].ch_status = 124 + ((map[n].ch_status + m) - 127 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// turn left to left-up
+		case 128: case 129: case 130: case 131:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 128) + SPF_TURN_LEFTLEFTUP;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 131) map[n].ch_status = 128 + ((map[n].ch_status + m) - 131 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// turn left-up to left
+		case 132: case 133: case 134: case 135:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 132) + SPF_TURN_LEFTUPLEFT;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 135) map[n].ch_status = 132 + ((map[n].ch_status + m) - 135 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// turn left to left-down
+		case 136: case 137: case 138: case 139:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 136) + SPF_TURN_LEFTLEFTDOWN;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 139) map[n].ch_status = 136 + ((map[n].ch_status + m) - 139 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// turn left-down to down
+		case 140: case 141: case 142: case 143:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 140) + SPF_TURN_LEFTDOWNDOWN;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 143) map[n].ch_status = 140 + ((map[n].ch_status + m) - 143 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// turn right to right-up
+		case 144: case 145: case 146: case 147:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 144) + SPF_TURN_RIGHTRIGHTUP;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 147) map[n].ch_status = 144 + ((map[n].ch_status + m) - 147 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// turn right-up to up
+		case 148: case 149: case 150: case 151:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 148) + SPF_TURN_RIGHTUPUP;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 151) map[n].ch_status = 148 + ((map[n].ch_status + m) - 151 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// turn right to right-down
+		case 152: case 153: case 154: case 155:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 152) + SPF_TURN_RIGHTRIGHTDOWN;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 155) map[n].ch_status = 152 + ((map[n].ch_status + m) - 155 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// turn right-down to down
+		case 156: case 157: case 158: case 159:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 156) + SPF_TURN_RIGHTDOWNRIGHT;
+			m = speedo(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 159) map[n].ch_status = 156 + ((map[n].ch_status + m) - 159 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// misc up
+		case 160: case 161: case 162: case 163: case 164: case 165: case 166: case 167:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 160) + SPF_MISC_UP + ((int)(stattab[map[n].ch_stat_off])<<5);
+			m = speedoMisc(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 167) map[n].ch_status = 160 + ((map[n].ch_status + m) - 167 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// misc down
+		case 168: case 169: case 170: case 171: case 172: case 173: case 174: case 175:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 168) + SPF_MISC_DOWN + ((int)(stattab[map[n].ch_stat_off])<<5);
+			m = speedoMisc(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 175) map[n].ch_status = 168 + ((map[n].ch_status + m) - 175 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// misc left
+		case 176: case 177: case 178: case 179: case 180: case 181: case 182: case 183:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 176) + SPF_MISC_LEFT + ((int)(stattab[map[n].ch_stat_off])<<5);
+			m = speedoMisc(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 183) map[n].ch_status = 176 + ((map[n].ch_status + m) - 183 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// misc right
+		case 184: case 185: case 186: case 187: case 188: case 189: case 190: case 191:
+			map[n].obj_xoff=0;  map[n].obj_yoff=0;
+			tmp = (map[n].ch_status - 184) + SPF_MISC_RIGHT + ((int)(stattab[map[n].ch_stat_off])<<5);
+			m = speedoMisc(n);
+			if (m && update)
+			{
+				if ((map[n].ch_status + m) > 191) map[n].ch_status = 184 + ((map[n].ch_status + m) - 191 - 1);
+				else                              map[n].ch_status += m;
+			}
+			break;
+		
+		// unknown
+		default: xlog(0,"Unknown ch_status %d",map[n].ch_status); return 0;
+	}
+	
+	return tmp;
+}
+
+int eng_item(int n)
+{
+	int m;
+	
+	switch (map[n].it_status) 
+	{
+		case  0: return map[n].it_sprite;
+		case  1: return map[n].it_sprite;
+		
+		case  2:    // four-sprite animation, 2-step
+		case  3:
+		case  4:
+		case  5:
+			m = (map[n].it_status-2)*2;
+			if ((ctick-1)%2)
+			{
+				if (map[n].it_status == 5) map[n].it_status = 2;
+				else                       map[n].it_status++;
+			}
+			return map[n].it_sprite + m;
+		
+		case  6:    // two-sprite animation, 1-step
+		case  7:
+			m = (map[n].it_status-6);
+			if ((ctick-1)%2)
+			{
+				if (map[n].it_status == 7) map[n].it_status = 6;
+				else                       map[n].it_status++;
+			}
+			return map[n].it_sprite + m;
+		
+		case  8:    // eight-sprite animation, 1-step
+		case  9:
+		case 10:
+		case 11:
+		case 12:
+		case 13:
+		case 14:
+		case 15:
+			m = (map[n].it_status-8);
+			if ((ctick-1)%2)
+			{
+				if (map[n].it_status == 15) map[n].it_status = 8;
+				else                        map[n].it_status++;
+			}
+			return map[n].it_sprite + m;
+		
+		case 16:    // five sprite animation, 1-step
+		case 17:
+		case 18:
+		case 19:
+		case 20:
+			m = (map[n].it_status-16);
+			if ((ctick-1)%2)
+			{
+				if (map[n].it_status == 20) map[n].it_status = 16;
+				else                        map[n].it_status++;
+			}
+			return map[n].it_sprite + m;
+		
+		case 21:  // 64 sprite animation?
+			return map[n].it_sprite+(ticker&63);
+		
+		default: xlog(0,"Unknown it_status");
+			return map[n].it_sprite;
+	}
+}
+
+void engine_tick(void)
+{
+	int n,tmp;
+
+	ticker++;
+
+	for (n=0; n<screen_renderdist*screen_renderdist; n++) {
+		map[n].back=0;
+		map[n].obj1=0;
+		map[n].obj2=0;
+		map[n].ovl_xoff=0;
+		map[n].ovl_yoff=0;
+	}
+
+	for (n=0; n<screen_renderdist*screen_renderdist; n++) {
+
+		map[n].back=map[n].ba_sprite;
+
+		// item
+		if (map[n].it_sprite) {
+			tmp=eng_item(n);
+			map[n].obj1=tmp;
+		}
+
+		// character
+		if (map[n].ch_sprite) {
+			// eng_char has been modified to only pull the animation frame value.  -- Zarro 12/29/2021
+			tmp=eng_char(n);
+			map[n].obj2=map[n].ch_sprite+tmp;
+			//map[n].obj2f=tmp;
+		}
+	}
+}
+
+void send_opt(void)
+{
+	static int state=0;
+	unsigned char buf[16];
+	int n;
+
+	buf[0]=CL_CMD_SETUSER;
+
+	switch (state) 
+	{
+		case  0: buf[1]=0; buf[2]= 0; for (n=0; n<13; n++) buf[n+3]=pdata.cname[n];    xlog(1,"Transfering user data..."); break;
+		case  1: buf[1]=0; buf[2]=13; for (n=0; n<13; n++) buf[n+3]=pdata.cname[n+13]; break;
+		case  2: buf[1]=0; buf[2]=26; for (n=0; n<13; n++) buf[n+3]=pdata.cname[n+26]; break;
+		case  3: buf[1]=0; buf[2]=39; for (n=0; n<13; n++) buf[n+3]=pdata.cname[n+39]; break;
+		case  4: buf[1]=0; buf[2]=52; for (n=0; n<13; n++) buf[n+3]=pdata.cname[n+52]; break;
+		case  5: buf[1]=0; buf[2]=65; for (n=0; n<13; n++) buf[n+3]=pdata.cname[n+65]; break;
+
+		case  6: buf[1]=1; buf[2]= 0; for (n=0; n<13; n++) buf[n+3]=pdata.desc[n];     break;
+		case  7: buf[1]=1; buf[2]=13; for (n=0; n<13; n++) buf[n+3]=pdata.desc[n+13];  break;
+		case  8: buf[1]=1; buf[2]=26; for (n=0; n<13; n++) buf[n+3]=pdata.desc[n+26];  break;
+		case  9: buf[1]=1; buf[2]=39; for (n=0; n<13; n++) buf[n+3]=pdata.desc[n+39];  break;
+		case 10: buf[1]=1; buf[2]=52; for (n=0; n<13; n++) buf[n+3]=pdata.desc[n+52];  break;
+		case 11: buf[1]=1; buf[2]=65; for (n=0; n<13; n++) buf[n+3]=pdata.desc[n+65];  break;
+
+		case 12: buf[1]=2; buf[2]= 0; for (n=0; n<13; n++) buf[n+3]=pdata.desc[n+78];  break;
+		case 13: buf[1]=2; buf[2]=13; for (n=0; n<13; n++) buf[n+3]=pdata.desc[n+91];  break;
+		case 14: buf[1]=2; buf[2]=26; for (n=0; n<13; n++) buf[n+3]=pdata.desc[n+104]; break;
+		case 15: buf[1]=2; buf[2]=39; for (n=0; n<13; n++) buf[n+3]=pdata.desc[n+117]; break;
+		case 16: buf[1]=2; buf[2]=52; for (n=0; n<13; n++) buf[n+3]=pdata.desc[n+130]; break;
+		case 17: buf[1]=2; buf[2]=65; for (n=0; n<13; n++) buf[n+3]=pdata.desc[n+143];
+			pdata.changed=0; save_options();
+			xlog(1,"Transfer done."); break;
+	}
+	xsend(buf);
+	state++;
+}
+
+int firstquit=0;
+int wantquit=0;
+int maynotquit=TICKS*5/TICKMULTI;
+
+void cmd_exit(void)
+{
+	if (do_exit || !maynotquit) 
+	{
+		quit=1;
+		return;
+	}
+	if (!firstquit) 
+	{
+		xlog(0," ");
+		xlog(0,"(F12) Leaving the game without entering a tavern will cause you to take damage, and possibly lose your life. Click again if you need to leave immediately.");
+		xlog(0,"A tavern will be located near where you entered the game.");
+		firstquit=1;
+		return;
+	}
+
+	if (!wantquit) 
+	{
+		cmd1(CL_CMD_EXIT,0);
+		wantquit=1;
+		xlog(0," ");
+		xlog(0,"(F12) Exit request acknowledged. Please wait a moment...");
+	}
+}
+
+int noshop=0;
+extern int xmove,xxtimer;
+extern int do_ticker;
+
+#ifdef TLG_SDL
+// Settings changed in the game (spell button assignments, display switches,
+// anything else in pdata) are saved as soon as they change, not only when the
+// game ends: a phone app can be closed at any time. Checked about once a second.
+static void autosave_options(void)
+{
+	static struct pdata saved;
+	static int have=0;
+	static unsigned int next=0;
+	struct pdata cur;
+
+	if ((int)(GetTickCount()-next)<0) return;
+	next=GetTickCount()+1000;
+
+	memcpy(&cur,&pdata,sizeof(cur));
+	if (have) {
+		cur.changed=saved.changed;	// that only says the server needs an update
+		if (!memcmp(&cur,&saved,sizeof(cur))) return;
+		save_options();
+	}
+	memcpy(&saved,&pdata,sizeof(saved));
+	have=1;
+}
+#endif
+
+#ifdef TLG_APP
+// A fresh start for the next login on the same connection-less engine: the
+// iOS app reconnects in-game and returns to the login screen instead of quitting.
+void eng_reset_session(void)
+{
+	free(map);
+	map=NULL;
+	init_engine();
+	show_shop=show_wps=show_tree=show_book=show_motd=show_newp=show_tuto=0;
+	show_look=look_timer=0;
+	selected_char=0;
+	do_exit=0;
+	firstquit=wantquit=0;
+	maynotquit=TICKS*5/TICKMULTI;
+	noshop=0;
+	xmove=xxtimer=0;
+}
+#endif
+
+void engine(void)
+{
+	int tmp,tick,init=0;
+	int step=0,skip=0,lookstep=0,optstep=0,skipinrow=0,n,panic,xtimer=0,autosort=0;
+	extern int cmd_count,tick_count;
+	unsigned int t;
+	
+	skilltab=malloc(sizeof(struct skilltab)*MAXSKILL);
+	metaStats=malloc(sizeof(struct metaStat)*MAXMETA);
+	
+	set_temp_skilltab();
+	set_temp_metaStats();
+	
+	init_done=1;
+	
+	t=GetTickCount();
+	
+	while (!quit) 
+	{
+		do_msg();
+#ifdef TLG_APP
+		so_session_check();	// reconnects after the connection was lost (socket.c)
+#endif
+#ifdef TLG_SDL
+		autosave_options();
+#endif
+		if (wantquit && maynotquit)	maynotquit--;
+		
+		if (do_ticker && (ticker&15)==0) cmd1s(CL_CMD_CTICK,ticker);
+		
+		if (step++>16) 
+		{
+			pskip=100.0*(float)skip/(float)frame;
+			pidle=100.0*(float)idle/(float)xtime;
+			skip=frame=0;
+			idle=xtime=0;
+			step=0;
+		}
+		
+		frame++;
+		
+		lookstep++;
+		if (lookat && lookstep>QSIZE*3) 
+		{
+			if (lookat>=lookmax || looks[lookat].known==0)
+				cmd1s(CL_CMD_AUTOLOOK,lookat);
+			lookat=0;
+			lookstep=0;
+		}
+		
+		if (look_timer)	look_timer--;
+		else show_look=0;
+		
+		if ((show_shop) && lookstep>QSIZE) 
+		{
+			cmd1s(CL_CMD_LOOK,shop.nr);
+			lookstep=0;
+		}
+		
+		optstep++;
+		if (optstep>4 && pdata.changed) 
+		{
+			send_opt();
+			optstep=0;
+		}
+		
+		if (autosort<5) autosort++;
+		if (autosort==5) 
+		{
+			qsort(skilltab,55,sizeof(struct skilltab),skill_cmp);
+			autosort++;
+		}
+		
+		if (xtime>0) xtimer--;
+		
+		if (xmove && xtimer<1) 
+		{
+			switch (xmove) 
+			{
+				case 1: cmds(CL_CMD_MOVE,map[(RENDERDIST/2-7)+screen_renderdist*RENDERDIST/2].x,map[(RENDERDIST/2-7)+screen_renderdist*RENDERDIST/2].y); break;
+				case 3: cmds(CL_CMD_MOVE,map[(RENDERDIST/2+7)+screen_renderdist*RENDERDIST/2].x,map[(RENDERDIST/2+7)+screen_renderdist*RENDERDIST/2].y); break;
+				case 2: cmds(CL_CMD_MOVE,map[RENDERDIST/2+screen_renderdist*(RENDERDIST/2-7)].x,map[RENDERDIST/2+screen_renderdist*(RENDERDIST/2-7)].y); break;
+				case 4: cmds(CL_CMD_MOVE,map[RENDERDIST/2+screen_renderdist*(RENDERDIST/2+7)].x,map[RENDERDIST/2+screen_renderdist*(RENDERDIST/2+7)].y); break;
+				default: break;
+			}
+			xtimer=4;
+			if (xxtimer++>1000) xmove=xxtimer=0;
+		}
+		
+		panic=0;
+		do {
+			do_msg();
+			tmp=game_loop();
+			panic++;
+		} while (tmp && panic<8192);
+		
+		tmp=tick_do();
+		if (tmp) init=1;
+		if (do_exit) init=0;
+		
+		do_msg();
+		
+		if (noshop>0) 
+		{
+			noshop--;
+			show_shop=0;
+			show_wps=0;
+			show_tree=0;
+			show_book=0;
+			show_motd=0;
+			show_newp=0;
+			show_tuto=0;
+		}
+		if (t>GetTickCount() || skipinrow>100)	// display frame only if we've got enough time
+		{
+			eng_display(init);
+			eng_flip(t);
+			skipinrow=0;
+		} 
+		else 
+		{
+			skip++; skipinrow++;
+		}
+		
+		do_msg();
+		
+		if (t_size) tick=TICK*QSIZE/t_size;
+		else tick=TICK;
+		
+		t+=tick; ttime+=tick; xtime+=tick;
+
+#ifdef TLG_WEB
+		// When the game falls behind it skips drawing and doesn't wait, so it
+		// could keep the browser's only thread busy for a long time; touches
+		// and taps would then be handled late. Give the browser a turn now and then.
+		if (GetTickCount()-web_last_yield>20) web_sleep(0);
+#endif
+	}
+}

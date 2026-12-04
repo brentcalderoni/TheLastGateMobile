@@ -1,0 +1,60 @@
+# Linux (SDL2) build of The Last Gate client.
+#
+#   make -f Makefile.linux          build ./thelastgate
+#   make -f Makefile.linux dist     build and assemble a runnable client in TheLastGate-linux/
+#
+# Needs: gcc, pkg-config, SDL2, libpng and zlib development packages
+#   (Debian/Ubuntu: sudo apt install build-essential pkg-config libsdl2-dev libpng-dev zlib1g-dev)
+
+CC      ?= gcc
+PKGS     = sdl2 libpng zlib
+CFLAGS  ?= -O2 -g
+CFLAGS  += -DTLG_SDL -std=gnu11 -fno-strict-aliasing -fwrapv $(shell pkg-config --cflags $(PKGS)) \
+	   -Wall -Wno-unknown-pragmas -Wno-unused-variable -Wno-unused-but-set-variable -Wno-pointer-sign \
+	   -Wno-char-subscripts -Wno-parentheses -Wno-unused-function -Wno-sign-compare -Wno-missing-braces \
+	   -Wno-implicit-int -Wno-format-overflow -Wno-format-truncation \
+	   -Wno-stringop-truncation -Wno-dangling-else -Wno-misleading-indentation -Wno-unused-value \
+	   -Wno-maybe-uninitialized -Wno-unused-label -Wno-return-type -Wno-address
+LDLIBS   = $(shell pkg-config --libs $(PKGS)) -lm -lpthread
+
+BIN      = thelastgate
+OBJDIR   = obj-linux
+SRCS     = sdl_main.c launcher.c sdl_sound.c main.c engine.c inter.c socket.c dd.c conv.c options.c
+OBJS     = $(SRCS:%.c=$(OBJDIR)/%.o)
+HDRS     = platform.h common.h inter.h DD.H merc.rh cursors.h
+
+RES      = ../../Resources
+DIST     = TheLastGate-linux
+
+$(BIN): $(OBJS)
+	$(CC) $(CFLAGS) -o $@ $(OBJS) $(LDLIBS)
+
+$(OBJDIR)/%.o: %.c $(HDRS) | $(OBJDIR)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(OBJDIR):
+	mkdir -p $@
+
+# the original sources include "dd.h"; on a case-sensitive filesystem it's DD.H
+$(OBJDIR)/%.o: CFLAGS += -I$(OBJDIR)/include
+$(OBJS): | $(OBJDIR)/include/dd.h
+$(OBJDIR)/include/dd.h: DD.H
+	mkdir -p $(dir $@)
+	cp DD.H $@
+
+cursors.h: gen_cursors.py MERC.RC MOUSE.CUR
+	python3 gen_cursors.py > $@
+
+dist: $(BIN)
+	mkdir -p $(DIST)/gfx $(DIST)/sfx
+	cp $(BIN) $(DIST)/
+	cp "$(RES)/Packaged Files/gx00.dat" "$(RES)/Packaged Files/gx00.idx" $(DIST)/
+	python3 make_pnglib.py "$(RES)/Gfx Compiler/gfx" $(DIST)
+	cp "$(RES)/Packaged Files/gfx/"* $(DIST)/gfx/
+	cp "$(RES)/Packaged Files/sfx/"* $(DIST)/sfx/
+	@echo "Client assembled in $(DIST)/ - run it from there: cd $(DIST) && ./$(BIN)"
+
+clean:
+	rm -rf $(OBJDIR) $(BIN)
+
+.PHONY: dist clean

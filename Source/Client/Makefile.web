@@ -1,0 +1,100 @@
+# Browser (WebAssembly) build of The Last Gate client.
+#
+#   source ~/emsdk/emsdk_env.sh      # puts emcc on the PATH
+#   make -f Makefile.web             # builds web/dist/
+#   node web/server.js               # serves it on http://localhost:8080/
+#
+# Game data: GAME_DATA=server (the default) bundles the graphics (gx00, gfx/) and
+# sounds (sfx/) the live server's Windows client ships, Resources/Server Files;
+# make -f Makefile.web GAME_DATA=vanilla takes the ones that came with this source,
+# Resources/Packaged Files. pnglib is the same for both. As TLG_GAME_DATA does for
+# the iOS app and -PgameData for Android.
+#
+# The same sources as the Linux build (-DTLG_SDL) plus web.c (-DTLG_WEB).
+# Emscripten provides SDL2, libpng and zlib.
+#
+# EXTRA_CFLAGS adds build options (platform.h), e.g. -DTLG_NO_MAP_EXTRAS=1; give such a
+# build its own OBJDIR and DIST, as the desktop app does (web/electron/package.json):
+#   make -f Makefile.web OBJDIR=obj-electron DIST=web/electron/dist EXTRA_CFLAGS="-DTLG_NO_MAP_EXTRAS=1"
+
+EMCC     ?= emcc
+PORTS     = -sUSE_SDL=2 -sUSE_LIBPNG=1 -sUSE_ZLIB=1
+CFLAGS   ?= -O2
+CFLAGS   += -DTLG_SDL -DTLG_WEB $(PORTS) -fno-strict-aliasing -fwrapv \
+	    -Wno-implicit-int -Wno-int-conversion -Wno-incompatible-pointer-types \
+	    -Wno-pointer-sign -Wno-parentheses -Wno-unknown-pragmas -Wno-return-type \
+	    -Wno-format -Wno-dangling-else -Wno-unused-value -Wno-string-plus-int \
+	    -Wno-tautological-constant-out-of-range-compare -Wno-deprecated-non-prototype
+EXTRA_CFLAGS ?=
+CFLAGS   += $(EXTRA_CFLAGS)
+
+# ASYNCIFY lets the game's blocking loops (engine(), the login wait) yield to the browser
+EXTRA_LDFLAGS ?=
+LDFLAGS   = $(EXTRA_LDFLAGS) $(PORTS) -O2 -sASYNCIFY -sASYNCIFY_STACK_SIZE=131072 \
+	    -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=128MB -sMAXIMUM_MEMORY=1GB -sSTACK_SIZE=1MB \
+	    -sFORCE_FILESYSTEM=1 -lidbfs.js -sEXIT_RUNTIME=1 \
+	    -sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE='$$UTF8ToString' -sEXPORTED_RUNTIME_METHODS=ccall,HEAPU8,HEAP32 \
+	    --shell-file web/shell.html --preload-file $(ASSETS)@/game
+
+OBJDIR   ?= obj-web
+SRCS      = sdl_main.c launcher.c sdl_sound.c main.c engine.c inter.c socket.c dd.c conv.c options.c web.c mobile.c mobile_ui.c
+OBJS      = $(SRCS:%.c=$(OBJDIR)/%.o)
+HDRS      = platform.h common.h inter.h DD.H merc.rh cursors.h
+
+RES       = ../../Resources
+ASSETS    = $(OBJDIR)/assets
+DIST     ?= web/dist
+
+GAME_DATA ?= server
+ifeq ($(GAME_DATA),server)
+DATA_SRC  = $(RES)/Server Files
+else ifeq ($(GAME_DATA),vanilla)
+DATA_SRC  = $(RES)/Packaged Files
+else
+$(error GAME_DATA must be server or vanilla, not '$(GAME_DATA)')
+endif
+
+all: $(DIST)/index.html
+
+$(OBJDIR)/%.o: %.c $(HDRS) | $(OBJDIR)/include/dd.h
+	$(EMCC) $(CFLAGS) -I$(OBJDIR)/include -c $< -o $@
+
+# the original sources include "dd.h"; on a case-sensitive filesystem it's DD.H
+$(OBJDIR)/include/dd.h: DD.H
+	mkdir -p $(dir $@)
+	cp DD.H $@
+
+# game data bundled into index.data (about 18MB once gzipped)
+# pnglib, the same for both GAME_DATA sets
+$(ASSETS)/.stamp: make_pnglib.py
+	mkdir -p $(ASSETS)
+	python3 make_pnglib.py "$(RES)/Gfx Compiler/gfx" $(ASSETS)
+	touch $@
+
+# remembers which set was last bundled, so changing GAME_DATA rebuilds index.data
+$(OBJDIR)/.game-data: FORCE
+	@mkdir -p $(OBJDIR)
+	@[ "$$(cat $@ 2>/dev/null)" = "$(GAME_DATA)" ] || echo "$(GAME_DATA)" > $@
+
+$(ASSETS)/.data: $(OBJDIR)/.game-data | $(ASSETS)/.stamp
+	@echo "Game data: $(GAME_DATA) ($(DATA_SRC))"
+	rm -rf $(ASSETS)/gfx $(ASSETS)/sfx $(ASSETS)/gx00.dat $(ASSETS)/gx00.idx
+	mkdir -p $(ASSETS)/gfx $(ASSETS)/sfx
+	cp "$(DATA_SRC)/gx00.dat" "$(DATA_SRC)/gx00.idx" $(ASSETS)/
+	cp "$(DATA_SRC)/gfx/"* $(ASSETS)/gfx/
+	cp "$(DATA_SRC)/sfx/"* $(ASSETS)/sfx/
+	touch $@
+
+$(DIST)/index.html: $(OBJS) $(ASSETS)/.stamp $(ASSETS)/.data web/shell.html web/mobile-ui.js web/mobile-ui.css
+	mkdir -p $(DIST)
+	$(EMCC) -o $@ $(OBJS) $(LDFLAGS)
+	# precompressed copies; web/server.js sends these to browsers that accept gzip
+	cp web/mobile-ui.js web/mobile-ui.css $(DIST)/
+	for f in $(DIST)/index.js $(DIST)/index.wasm $(DIST)/index.data $(DIST)/mobile-ui.js $(DIST)/mobile-ui.css; do gzip -9 -k -f $$f; done
+	@echo "Built $(DIST)/ - serve it with: node web/server.js"
+
+clean:
+	rm -rf $(OBJDIR) $(DIST)
+
+.PHONY: all clean FORCE
+FORCE:

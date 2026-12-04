@@ -1,0 +1,594 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		033AAEA6B0E4D402B2DACA9A /* launcher.c in Sources */ = {isa = PBXBuildFile; fileRef = 820FF0A5F060C02B8632B646 /* launcher.c */; };
+		07825C4FCE2389DE149A2870 /* engine.c in Sources */ = {isa = PBXBuildFile; fileRef = 2C5B20E32578D4FFB2792BFA /* engine.c */; };
+		0A5A0FDCB6FB576EAD4F3469 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 7FC68C31C9FBF5350FD7782B /* Assets.xcassets */; };
+		0DC664E95C13FE0442CB7308 /* pngset.c in Sources */ = {isa = PBXBuildFile; fileRef = C3B253A0DE255D1F24F258E4 /* pngset.c */; };
+		14A5FAAF9EF0B44BAAF68F4F /* pngwtran.c in Sources */ = {isa = PBXBuildFile; fileRef = EF727F213A784B88CBB399CB /* pngwtran.c */; };
+		1C153F697594BC42A3B86450 /* pngpread.c in Sources */ = {isa = PBXBuildFile; fileRef = 7D6396F8DEAEF3423A08EDF6 /* pngpread.c */; };
+		204ACC7EC79F94A3616FB020 /* Bridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3E90D65D39DB18391C119939 /* Bridge.swift */; };
+		2217494C62B7DEBC955866A2 /* Sheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = D32B22FD2AED48C40795F69E /* Sheets.swift */; };
+		22D938BC08F1DDBCF8B7B0E5 /* pngmem.c in Sources */ = {isa = PBXBuildFile; fileRef = 258CD6E8B336BEE12A1BA3AC /* pngmem.c */; };
+		260A03E8B2BF959629DC9A51 /* conv.c in Sources */ = {isa = PBXBuildFile; fileRef = 7EF215D8BFD34E3167C9DDE8 /* conv.c */; };
+		2B44ABE1BBC98F8C2E1B7436 /* SDL2.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 65D37B27798137F83C6D14BE /* SDL2.xcframework */; };
+		2EEB576F7943C97E9F78A5DC /* pngrio.c in Sources */ = {isa = PBXBuildFile; fileRef = 6477841F4AC1B332414A024A /* pngrio.c */; };
+		35631ADBE5AC42535C6AF9F9 /* pngerror.c in Sources */ = {isa = PBXBuildFile; fileRef = EF7B4FBD26F9F4B9667ADDC9 /* pngerror.c */; };
+		387FB84CB9BA7F7F2F4014AC /* pngrutil.c in Sources */ = {isa = PBXBuildFile; fileRef = 8D5349680273A3123511F5D4 /* pngrutil.c */; };
+		45EAA8E938EC22B2B8E48128 /* sdl_sound.c in Sources */ = {isa = PBXBuildFile; fileRef = 9A52019945BDFB6ED1DD0084 /* sdl_sound.c */; };
+		51204DED43F0388E0CBD8C4D /* GameModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EA79CF17C8B1211E28F03A97 /* GameModel.swift */; };
+		52C0A2AA8447005DB88841F7 /* sdl_main.c in Sources */ = {isa = PBXBuildFile; fileRef = 58039168D3DCC72E09148368 /* sdl_main.c */; };
+		63626D4772F94FDFF8AE8BC1 /* main.c in Sources */ = {isa = PBXBuildFile; fileRef = 8740BEDA2FE4B2C0DBE2F496 /* main.c */; };
+		6646C644B8871442D40354E8 /* mobile_ui.c in Sources */ = {isa = PBXBuildFile; fileRef = 3D96FD2DD9502AE4191E6FE3 /* mobile_ui.c */; };
+		688D607CC527D33632D65ADB /* inter.c in Sources */ = {isa = PBXBuildFile; fileRef = FD3D5F6923373598338A6A78 /* inter.c */; };
+		72113E83A0F08B6873BEB22A /* pngtrans.c in Sources */ = {isa = PBXBuildFile; fileRef = 1932134B9D79E2C6E6085378 /* pngtrans.c */; };
+		789326D2089B7DC2756F911B /* pngrtran.c in Sources */ = {isa = PBXBuildFile; fileRef = 5DADBF8C950B2D93722EAA5D /* pngrtran.c */; };
+		7A4D950E6ACF68C493FC20FC /* pngget.c in Sources */ = {isa = PBXBuildFile; fileRef = 40229E1B1FF8EDB9BF31D2AE /* pngget.c */; };
+		808F8FA9B5C2EFB9A9421B49 /* ios.c in Sources */ = {isa = PBXBuildFile; fileRef = 47B0DD75C342EE4BC21B03E8 /* ios.c */; };
+		8A479C7C0ECDC1A096C21C5E /* socket.c in Sources */ = {isa = PBXBuildFile; fileRef = 04B922B9254218019F834820 /* socket.c */; };
+		97F096FD151A27A8DB533FFA /* dd.c in Sources */ = {isa = PBXBuildFile; fileRef = 14CB340FF10C02BA9EACCD9D /* dd.c */; };
+		9D3B9A82DA8DF3125B724674 /* SDL2.xcframework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = 65D37B27798137F83C6D14BE /* SDL2.xcframework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		9FF746F5555CE661860D87F7 /* pngwio.c in Sources */ = {isa = PBXBuildFile; fileRef = 0E62411B49774960DDB06454 /* pngwio.c */; };
+		A18257CDD062E0D11A55A19B /* libz.tbd in Frameworks */ = {isa = PBXBuildFile; fileRef = 33758CEA672D8BF724274A91 /* libz.tbd */; };
+		AC659976D584B3FAE071E756 /* GameView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5AB6667EDBE17BF7A9353DF6 /* GameView.swift */; };
+		B1AE93C1F03A8334EA8D2849 /* LoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9C4B1D15881419D3DBEDFB6 /* LoginView.swift */; };
+		C9C37E16FE9FBB42FC999DB1 /* pngwutil.c in Sources */ = {isa = PBXBuildFile; fileRef = 31EF5A1C1B8F382C27734EE2 /* pngwutil.c */; };
+		D5497EA4F3C296980EC527C0 /* png.c in Sources */ = {isa = PBXBuildFile; fileRef = 9629BE3DB161906C2CA81017 /* png.c */; };
+		E09FB399F3941AE51620F1C8 /* pngwrite.c in Sources */ = {isa = PBXBuildFile; fileRef = EDF0E06B3A33E568481811B2 /* pngwrite.c */; };
+		E2C6B7B4FF261148ABC3B1CA /* mobile.c in Sources */ = {isa = PBXBuildFile; fileRef = 8734DFEFAD90070BD8A94F06 /* mobile.c */; };
+		F1DA57C11F8B2B3A6C89AC83 /* pngread.c in Sources */ = {isa = PBXBuildFile; fileRef = C987CCDD91F7FC3FA73C737B /* pngread.c */; };
+		F45F56907361349E41E4841A /* options.c in Sources */ = {isa = PBXBuildFile; fileRef = 75E3F516CEE3B6F3742F1F78 /* options.c */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		E4E5F9A8B9FC0B5F06C0D75F /* Embed Frameworks */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 10;
+			files = (
+				9D3B9A82DA8DF3125B724674 /* SDL2.xcframework in Embed Frameworks */,
+			);
+			name = "Embed Frameworks";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXFileReference section */
+		04B922B9254218019F834820 /* socket.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = socket.c; sourceTree = "<group>"; };
+		093154E997F7E7B778D1CF22 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		0E62411B49774960DDB06454 /* pngwio.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pngwio.c; sourceTree = "<group>"; };
+		14CB340FF10C02BA9EACCD9D /* dd.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = dd.c; sourceTree = "<group>"; };
+		1932134B9D79E2C6E6085378 /* pngtrans.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pngtrans.c; sourceTree = "<group>"; };
+		258CD6E8B336BEE12A1BA3AC /* pngmem.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pngmem.c; sourceTree = "<group>"; };
+		25CFE2BC4BA6470A3763D8DE /* TheLastGate.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TheLastGate.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		2C5B20E32578D4FFB2792BFA /* engine.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = engine.c; sourceTree = "<group>"; };
+		31EF5A1C1B8F382C27734EE2 /* pngwutil.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pngwutil.c; sourceTree = "<group>"; };
+		33758CEA672D8BF724274A91 /* libz.tbd */ = {isa = PBXFileReference; lastKnownFileType = "sourcecode.text-based-dylib-definition"; name = libz.tbd; path = usr/lib/libz.tbd; sourceTree = SDKROOT; };
+		370BA040E2F13554CC06C774 /* common.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = common.h; sourceTree = "<group>"; };
+		3D96FD2DD9502AE4191E6FE3 /* mobile_ui.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = mobile_ui.c; sourceTree = "<group>"; };
+		3E90D65D39DB18391C119939 /* Bridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Bridge.swift; sourceTree = "<group>"; };
+		40229E1B1FF8EDB9BF31D2AE /* pngget.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pngget.c; sourceTree = "<group>"; };
+		47B0DD75C342EE4BC21B03E8 /* ios.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = ios.c; sourceTree = "<group>"; };
+		58039168D3DCC72E09148368 /* sdl_main.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = sdl_main.c; sourceTree = "<group>"; };
+		5AB6667EDBE17BF7A9353DF6 /* GameView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameView.swift; sourceTree = "<group>"; };
+		5B00F86737F8812E49FE7E16 /* TheLastGate-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "TheLastGate-Bridging-Header.h"; sourceTree = "<group>"; };
+		5D92EBAAA2A722D7DD0CB7B3 /* platform.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = platform.h; sourceTree = "<group>"; };
+		5DADBF8C950B2D93722EAA5D /* pngrtran.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pngrtran.c; sourceTree = "<group>"; };
+		6477841F4AC1B332414A024A /* pngrio.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pngrio.c; sourceTree = "<group>"; };
+		65D37B27798137F83C6D14BE /* SDL2.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = SDL2.xcframework; path = deps/SDL2.xcframework; sourceTree = "<group>"; };
+		75E3F516CEE3B6F3742F1F78 /* options.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = options.c; sourceTree = "<group>"; };
+		7D6396F8DEAEF3423A08EDF6 /* pngpread.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pngpread.c; sourceTree = "<group>"; };
+		7EF215D8BFD34E3167C9DDE8 /* conv.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = conv.c; sourceTree = "<group>"; };
+		7FC68C31C9FBF5350FD7782B /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		820FF0A5F060C02B8632B646 /* launcher.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = launcher.c; sourceTree = "<group>"; };
+		8734DFEFAD90070BD8A94F06 /* mobile.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = mobile.c; sourceTree = "<group>"; };
+		8740BEDA2FE4B2C0DBE2F496 /* main.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = main.c; sourceTree = "<group>"; };
+		8D18BED5BBAE935D64D92A8A /* inter.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = inter.h; sourceTree = "<group>"; };
+		8D5349680273A3123511F5D4 /* pngrutil.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pngrutil.c; sourceTree = "<group>"; };
+		9629BE3DB161906C2CA81017 /* png.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = png.c; sourceTree = "<group>"; };
+		9A52019945BDFB6ED1DD0084 /* sdl_sound.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = sdl_sound.c; sourceTree = "<group>"; };
+		C3B253A0DE255D1F24F258E4 /* pngset.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pngset.c; sourceTree = "<group>"; };
+		C987CCDD91F7FC3FA73C737B /* pngread.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pngread.c; sourceTree = "<group>"; };
+		D32B22FD2AED48C40795F69E /* Sheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sheets.swift; sourceTree = "<group>"; };
+		D9C4B1D15881419D3DBEDFB6 /* LoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LoginView.swift; sourceTree = "<group>"; };
+		EA79CF17C8B1211E28F03A97 /* GameModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GameModel.swift; sourceTree = "<group>"; };
+		EDF0E06B3A33E568481811B2 /* pngwrite.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pngwrite.c; sourceTree = "<group>"; };
+		EF727F213A784B88CBB399CB /* pngwtran.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pngwtran.c; sourceTree = "<group>"; };
+		EF7B4FBD26F9F4B9667ADDC9 /* pngerror.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = pngerror.c; sourceTree = "<group>"; };
+		FD3D5F6923373598338A6A78 /* inter.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = inter.c; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A286A02808EF061DDD80BDE3 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				2B44ABE1BBC98F8C2E1B7436 /* SDL2.xcframework in Frameworks */,
+				A18257CDD062E0D11A55A19B /* libz.tbd in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		056E9BE423FD4495C176B97D /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				33758CEA672D8BF724274A91 /* libz.tbd */,
+				65D37B27798137F83C6D14BE /* SDL2.xcframework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
+		239117CDC322AA1A2CA6ADD6 /* Game */ = {
+			isa = PBXGroup;
+			children = (
+				370BA040E2F13554CC06C774 /* common.h */,
+				7EF215D8BFD34E3167C9DDE8 /* conv.c */,
+				14CB340FF10C02BA9EACCD9D /* dd.c */,
+				2C5B20E32578D4FFB2792BFA /* engine.c */,
+				FD3D5F6923373598338A6A78 /* inter.c */,
+				8D18BED5BBAE935D64D92A8A /* inter.h */,
+				47B0DD75C342EE4BC21B03E8 /* ios.c */,
+				820FF0A5F060C02B8632B646 /* launcher.c */,
+				8740BEDA2FE4B2C0DBE2F496 /* main.c */,
+				3D96FD2DD9502AE4191E6FE3 /* mobile_ui.c */,
+				8734DFEFAD90070BD8A94F06 /* mobile.c */,
+				75E3F516CEE3B6F3742F1F78 /* options.c */,
+				5D92EBAAA2A722D7DD0CB7B3 /* platform.h */,
+				58039168D3DCC72E09148368 /* sdl_main.c */,
+				9A52019945BDFB6ED1DD0084 /* sdl_sound.c */,
+				04B922B9254218019F834820 /* socket.c */,
+			);
+			name = Game;
+			path = ..;
+			sourceTree = "<group>";
+		};
+		8FB51AE8229541E07D895D48 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				25CFE2BC4BA6470A3763D8DE /* TheLastGate.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		9032E8F39990C4983F25F5BD = {
+			isa = PBXGroup;
+			children = (
+				239117CDC322AA1A2CA6ADD6 /* Game */,
+				D69EEB7FDDC9A27932B93FC0 /* libpng */,
+				D2560A486E9F9E32B9289512 /* TheLastGate */,
+				056E9BE423FD4495C176B97D /* Frameworks */,
+				8FB51AE8229541E07D895D48 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		D2560A486E9F9E32B9289512 /* TheLastGate */ = {
+			isa = PBXGroup;
+			children = (
+				7FC68C31C9FBF5350FD7782B /* Assets.xcassets */,
+				3E90D65D39DB18391C119939 /* Bridge.swift */,
+				EA79CF17C8B1211E28F03A97 /* GameModel.swift */,
+				5AB6667EDBE17BF7A9353DF6 /* GameView.swift */,
+				093154E997F7E7B778D1CF22 /* Info.plist */,
+				D9C4B1D15881419D3DBEDFB6 /* LoginView.swift */,
+				D32B22FD2AED48C40795F69E /* Sheets.swift */,
+				5B00F86737F8812E49FE7E16 /* TheLastGate-Bridging-Header.h */,
+			);
+			path = TheLastGate;
+			sourceTree = "<group>";
+		};
+		D69EEB7FDDC9A27932B93FC0 /* libpng */ = {
+			isa = PBXGroup;
+			children = (
+				9629BE3DB161906C2CA81017 /* png.c */,
+				EF7B4FBD26F9F4B9667ADDC9 /* pngerror.c */,
+				40229E1B1FF8EDB9BF31D2AE /* pngget.c */,
+				258CD6E8B336BEE12A1BA3AC /* pngmem.c */,
+				7D6396F8DEAEF3423A08EDF6 /* pngpread.c */,
+				C987CCDD91F7FC3FA73C737B /* pngread.c */,
+				6477841F4AC1B332414A024A /* pngrio.c */,
+				5DADBF8C950B2D93722EAA5D /* pngrtran.c */,
+				8D5349680273A3123511F5D4 /* pngrutil.c */,
+				C3B253A0DE255D1F24F258E4 /* pngset.c */,
+				1932134B9D79E2C6E6085378 /* pngtrans.c */,
+				0E62411B49774960DDB06454 /* pngwio.c */,
+				EDF0E06B3A33E568481811B2 /* pngwrite.c */,
+				EF727F213A784B88CBB399CB /* pngwtran.c */,
+				31EF5A1C1B8F382C27734EE2 /* pngwutil.c */,
+			);
+			name = libpng;
+			path = deps/libpng;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		59853B68E4724AF082F680B6 /* TheLastGate */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 540998D8DD11804D03E10DF7 /* Build configuration list for PBXNativeTarget "TheLastGate" */;
+			buildPhases = (
+				9E2145F3DFCBFBCCBE317778 /* Sources */,
+				D22C0C32BEC9B3311384842A /* Bundle game data */,
+				13D5BE46D81CEE14662682DC /* Resources */,
+				A286A02808EF061DDD80BDE3 /* Frameworks */,
+				E4E5F9A8B9FC0B5F06C0D75F /* Embed Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = TheLastGate;
+			packageProductDependencies = (
+			);
+			productName = TheLastGate;
+			productReference = 25CFE2BC4BA6470A3763D8DE /* TheLastGate.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		97F334AB29E19176A2B3C948 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+					59853B68E4724AF082F680B6 = {
+						ProvisioningStyle = Automatic;
+					};
+				};
+			};
+			buildConfigurationList = 863D9BFE3D4EEDC8329A2C55 /* Build configuration list for PBXProject "TheLastGate" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 9032E8F39990C4983F25F5BD;
+			minimizedProjectReferenceProxies = 1;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 8FB51AE8229541E07D895D48 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				59853B68E4724AF082F680B6 /* TheLastGate */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		13D5BE46D81CEE14662682DC /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				0A5A0FDCB6FB576EAD4F3469 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		D22C0C32BEC9B3311384842A /* Bundle game data */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle game data";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/bundle-game.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		9E2145F3DFCBFBCCBE317778 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				204ACC7EC79F94A3616FB020 /* Bridge.swift in Sources */,
+				51204DED43F0388E0CBD8C4D /* GameModel.swift in Sources */,
+				AC659976D584B3FAE071E756 /* GameView.swift in Sources */,
+				B1AE93C1F03A8334EA8D2849 /* LoginView.swift in Sources */,
+				2217494C62B7DEBC955866A2 /* Sheets.swift in Sources */,
+				260A03E8B2BF959629DC9A51 /* conv.c in Sources */,
+				97F096FD151A27A8DB533FFA /* dd.c in Sources */,
+				07825C4FCE2389DE149A2870 /* engine.c in Sources */,
+				688D607CC527D33632D65ADB /* inter.c in Sources */,
+				808F8FA9B5C2EFB9A9421B49 /* ios.c in Sources */,
+				033AAEA6B0E4D402B2DACA9A /* launcher.c in Sources */,
+				63626D4772F94FDFF8AE8BC1 /* main.c in Sources */,
+				E2C6B7B4FF261148ABC3B1CA /* mobile.c in Sources */,
+				6646C644B8871442D40354E8 /* mobile_ui.c in Sources */,
+				F45F56907361349E41E4841A /* options.c in Sources */,
+				D5497EA4F3C296980EC527C0 /* png.c in Sources */,
+				35631ADBE5AC42535C6AF9F9 /* pngerror.c in Sources */,
+				7A4D950E6ACF68C493FC20FC /* pngget.c in Sources */,
+				22D938BC08F1DDBCF8B7B0E5 /* pngmem.c in Sources */,
+				1C153F697594BC42A3B86450 /* pngpread.c in Sources */,
+				F1DA57C11F8B2B3A6C89AC83 /* pngread.c in Sources */,
+				2EEB576F7943C97E9F78A5DC /* pngrio.c in Sources */,
+				789326D2089B7DC2756F911B /* pngrtran.c in Sources */,
+				387FB84CB9BA7F7F2F4014AC /* pngrutil.c in Sources */,
+				0DC664E95C13FE0442CB7308 /* pngset.c in Sources */,
+				72113E83A0F08B6873BEB22A /* pngtrans.c in Sources */,
+				9FF746F5555CE661860D87F7 /* pngwio.c in Sources */,
+				E09FB399F3941AE51620F1C8 /* pngwrite.c in Sources */,
+				14A5FAAF9EF0B44BAAF68F4F /* pngwtran.c in Sources */,
+				C9C37E16FE9FBB42FC999DB1 /* pngwutil.c in Sources */,
+				52C0A2AA8447005DB88841F7 /* sdl_main.c in Sources */,
+				45EAA8E938EC22B2B8E48128 /* sdl_sound.c in Sources */,
+				8A479C7C0ECDC1A096C21C5E /* socket.c in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		6D89EB148E89D689BA507B71 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = MWL8ED5XW3;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"deps\"",
+				);
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"TLG_SDL=1",
+					"TLG_IOS=1",
+					"PNG_ARM_NEON_OPT=0",
+					"TLG_NO_MAP_EXTRAS=$(TLG_NO_MAP_EXTRAS)",
+				);
+				TLG_GAME_DATA = server;
+				TLG_NO_MAP_EXTRAS = 0;
+				GCC_WARN_INHIBIT_ALL_WARNINGS = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)/deps/SDL2/include",
+					"$(SRCROOT)/deps/libpng",
+				);
+				INFOPLIST_FILE = TheLastGate/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_CFLAGS = (
+					"-fno-strict-aliasing",
+					"-fwrapv",
+					"-Wno-implicit-int",
+					"-Wno-int-conversion",
+					"-Wno-incompatible-pointer-types",
+					"-Wno-incompatible-function-pointer-types",
+					"-Wno-deprecated-non-prototype",
+					"-Wno-return-type",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.thelastgate.client;
+				PRODUCT_NAME = TheLastGate;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "TheLastGate/TheLastGate-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		B279934996C41FCB81C1B6E0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				DEVELOPMENT_TEAM = "";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MARKETING_VERSION = 1.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		E08E73090995A1F21C89100D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				CODE_SIGN_STYLE = Automatic;
+				COPY_PHASE_STRIP = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 16.0;
+				MARKETING_VERSION = 1.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		F62CF4A873302BF5A8597054 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				DEVELOPMENT_TEAM = MWL8ED5XW3;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"deps\"",
+				);
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"TLG_SDL=1",
+					"TLG_IOS=1",
+					"PNG_ARM_NEON_OPT=0",
+					"TLG_NO_MAP_EXTRAS=$(TLG_NO_MAP_EXTRAS)",
+				);
+				TLG_GAME_DATA = server;
+				TLG_NO_MAP_EXTRAS = 0;
+				GCC_WARN_INHIBIT_ALL_WARNINGS = YES;
+				HEADER_SEARCH_PATHS = (
+					"$(SRCROOT)/deps/SDL2/include",
+					"$(SRCROOT)/deps/libpng",
+				);
+				INFOPLIST_FILE = TheLastGate/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				OTHER_CFLAGS = (
+					"-fno-strict-aliasing",
+					"-fwrapv",
+					"-Wno-implicit-int",
+					"-Wno-int-conversion",
+					"-Wno-incompatible-pointer-types",
+					"-Wno-incompatible-function-pointer-types",
+					"-Wno-deprecated-non-prototype",
+					"-Wno-return-type",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.thelastgate.client;
+				PRODUCT_NAME = TheLastGate;
+				SDKROOT = iphoneos;
+				SWIFT_OBJC_BRIDGING_HEADER = "TheLastGate/TheLastGate-Bridging-Header.h";
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		540998D8DD11804D03E10DF7 /* Build configuration list for PBXNativeTarget "TheLastGate" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				6D89EB148E89D689BA507B71 /* Debug */,
+				F62CF4A873302BF5A8597054 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		863D9BFE3D4EEDC8329A2C55 /* Build configuration list for PBXProject "TheLastGate" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E08E73090995A1F21C89100D /* Debug */,
+				B279934996C41FCB81C1B6E0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 97F334AB29E19176A2B3C948 /* Project object */;
+}

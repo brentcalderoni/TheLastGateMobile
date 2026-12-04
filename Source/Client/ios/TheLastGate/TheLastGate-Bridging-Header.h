@@ -1,0 +1,55 @@
+/*
+ * The game's C functions the Swift interface calls (all on the main thread,
+ * from inside SDL's event pump, i.e. between two steps of the game loop).
+ */
+#ifndef TLG_BRIDGING_HEADER_H
+#define TLG_BRIDGING_HEADER_H
+
+/* mobile_ui.c: state as JSON, and actions (queued, run by the game loop) */
+const char *ui_state(void);
+const char *ui_log(int since);
+void ui_queue(int op, int a, int b, int c);
+const char *ui_drag(int kind, float x, float y, int phase);
+const char *ui_target_next(void);
+const char *ui_pent_next(void);
+const char *ui_quests(void);
+void ui_say(const char *text);
+void ui_macro(int who, int unselect, const char *skills);
+
+/* mobile_ui.c: the iPad's touchpad, a cursor on the map (window points) */
+int  ui_cursor_ok(float x, float y);
+void ui_cursor_home(float *x, float *y);
+void ui_cursor(int on, float x, float y, int mods);
+int  ui_cursor_click(int right, int mods);
+
+/* mobile.c: the map's playfield in the window, 4 x/y pairs (top, right, bottom, left) */
+void ui_view_diamond(float *xy);
+
+/* mobile_ui.c: the explored map around the player as RGBA, after two ints (width, height) */
+unsigned char *ui_minimap(int size);
+
+/* dd.c: a sprite as RGBA, after two ints (width, height) */
+unsigned char *ui_sprite(int nr);
+
+/* mobile.c: panels, zoom, keys; chat text; the area the interface covers */
+void mobile_cmd(int cmd);
+void mobile_type(const char *s);
+int  mobile_state(void);
+void mobile_set_inset(int right, int bottom);
+void mobile_set_inset_left(int left);
+
+/* sdl_sound.c: the volume slider (Settings), 0..100 */
+void sound_set_volume(int pct);
+
+/* launcher.c: the login screen */
+void web_login_click(int id);
+void web_login_set(int f, const char *text);
+const char *web_login_state(void);
+
+/* ios.c */
+void app_touch(int phase, long long finger, float x, float y);
+void app_file_done(int ok);
+void app_note_background(int on);
+void app_leave_game(void);
+
+#endif

@@ -1,0 +1,1942 @@
+/*
+ * mobile_ui.c - game state and actions for the touch interface (web/mobile-ui.js
+ * in the browser, SwiftUI in ios/ and Jetpack Compose in android/).
+ *
+ * The touch UI draws its own HUD, bag, character sheet and chat. This
+ * file gives it:
+ *   ui_state()  a JSON snapshot of what those screens show,
+ *   ui_log()    new chat lines,
+ *   ui_queue()  actions (use item, raise stat, cast...). They are queued and
+ *               run from the game loop (mobile_tick), and they issue exactly
+ *               the commands the desktop click handlers in inter.c issue.
+ * and it implements the touch replacements for Shift/Ctrl/Alt-clicking:
+ *   - mode chips (ui_mode): the next map tap (or every tap, when locked) is
+ *     sent with that modifier,
+ *   - long press on the map: asks what is under the finger and shows a menu
+ *     of the actions that apply (attack, look, pick up, target...).
+ */
+#include "platform.h"
+#include "common.h"
+#include "inter.h"
+#include <time.h>
+
+extern int stat_raised[],stat_points_used;
+extern int skill_pos,inv_pos,hudmode,selected_char;
+extern int show_look;
+extern unsigned char inv_block[];
+extern struct cmap *map;
+extern short screen_renderdist;
+extern int screen_tilexoff,screen_tileyoff,screen_viewsize,view_subedges;
+extern short screen_windowed;
+extern int tlog_count;
+extern int do_exit;
+extern int look_seq;
+extern int noshop;
+extern int got_meta;
+void cmd1s(int cmd,int x);
+extern char tutorial_text[6][3][12][45];
+extern int tutorial_image[6][3];
+const char *eng_motd_line(int i,int *font);
+const char *eng_rank_name(int points);
+int eng_rank_sprite(int points);
+int points2rank(int v);
+int rank2points(int v);
+int points_tolevel(int curr_exp);
+
+int at_score(int n);
+int sk_score(int n);
+char *lookup(int nr,unsigned short id);
+const char *eng_log_line(int i,int *font,int *kind);
+int eng_log_size(void);
+int mouse_statbox(int x,int y,int state);
+int mouse_statbox2(int x,int y,int state);
+void button_command(int nr);
+void button_help(int nr);
+void cmd(int cmd,int x,int y);
+void cmd3(int cmd,int x,int y,int z);
+void mobile_click(int gx,int gy,int right,int mods);
+int  mobile_map_point(float x,float y,int *gx,int *gy);
+
+int mobile_mods=0;		// modifier keys held "virtually" while a synthesized click runs
+int mobile_drag_mods=0;		// ... and while an action button is dragged over the map (the game highlights the target)
+EMSCRIPTEN_KEEPALIVE void ui_queue(int op,int a,int b,int c);
+static int ui_mode=0;		// 1 = Shift (items), 2 = Ctrl (fight), 4 = Alt (target)
+static int ui_lock=0;		// mode stays on after a tap
+
+/* ------------------------------------------------------------ JSON helpers */
+
+static char *out=NULL;
+static int outlen=0,outcap=0;
+
+static void put(const char *fmt,...)
+{
+	va_list args;
+	int n;
+
+	for (;;) {
+		va_start(args,fmt);
+		n=vsnprintf(out+outlen,outcap-outlen,fmt,args);
+		va_end(args);
+		if (n>=0 && outlen+n<outcap) { outlen+=n; return; }
+		outcap=outcap ? outcap*2 : 32768;
+		out=realloc(out,outcap);
+	}
+}
+
+static void put_str(const char *s)
+{
+	char buf[512];
+	int n=0;
+
+	buf[n++]='"';
+	for (; *s && n<(int)sizeof(buf)-8; s++) {
+		if (*s=='"' || *s=='\\') { buf[n++]='\\'; buf[n++]=*s; }
+		else if ((unsigned char)*s>=32 && (unsigned char)*s<127) buf[n++]=*s;
+	}
+	buf[n++]='"';
+	buf[n]=0;
+	put("%s",buf);
+}
+
+static void begin(void)
+{
+	if (!out) { outcap=32768; out=malloc(outcap); }
+	outlen=0;
+	out[0]=0;
+}
+
+/* ------------------------------------------------------------ state */
+
+static int cost(int c)
+{
+	return c==HIGH_VAL ? -1 : c;
+}
+
+// Their name, whatever the Show Names / Show Percent toggles say (those are for
+// the names over heads on the map; lookup() with an id follows them)
+static const char *real_name(int nr,unsigned short id)
+{
+	lookup(nr,id);		// checks the id, asks the server for a name it doesn't know yet
+	return lookup(nr,0);	// with no id: the plain name
+}
+
+static const char *char_name(int nr)
+{
+	int n;
+
+	if (!nr || !map) return "";
+	for (n=0; n<screen_renderdist*screen_renderdist; n++)
+		if (map[n].ch_nr==nr) return real_name(nr,map[n].ch_id);
+	return "";
+}
+
+// The touch interfaces (the apps, and the browser's web/mobile-ui.js) show
+// shops, graves and the depot in their own panel (the blacksmith keeps the
+// game's window): mobile.c doesn't pop up the game's.
+int mobile_native_shop(void)
+{
+	return show_shop && show_shop!=110 && show_shop!=111;
+}
+
+// ... and the message of the day, the new player notice, the tutorials and books.
+int mobile_native_note(void)
+{
+	return show_motd || show_newp || show_tuto || show_book;
+}
+
+// ... and the waypoint list.
+int mobile_native_wps(void)
+{
+	return show_wps!=0;
+}
+
+// the waypoint list (standing at a waypoint): [nr, known, name, desc] in the
+// game's order; the picture is sprite 4500+nr (known) / 4533+nr (unknown)
+static void put_wps(void)
+{
+	int n;
+
+	put("\"wps\":");
+	if (!mobile_native_wps()) { put("null,"); return; }
+	put("[");
+	for (n=0; n<MAXWPS; n++) {
+		put("%s[%d,%d,",n?",":"",wpslist[n].nr,(pl.waypoints&(1u<<wpslist[n].nr)) ? 1 : 0);
+		put_str(wpslist[n].name); put(","); put_str(wpslist[n].desc); put("]");
+	}
+	put("],");
+}
+
+// the notice that's open: kind 1 message of the day, 2 new player notice (offers
+// the tutorial), 3 tutorial (nr 1-6, a picture per page), 4 book; page / pages
+// (tutorials and books: three pages); lines [font, text]
+static void put_note(void)
+{
+	int n,font,first,last,kind;
+	const char *t;
+
+	put("\"note\":");
+	if (!mobile_native_note()) { put("null,"); return; }
+
+	kind=show_tuto ? 3 : show_newp ? 2 : show_book ? 4 : 1;
+	if (kind==3 && show_tuto>6) { put("null,"); return; }
+	put("{\"kind\":%d,\"nr\":%d,\"page\":%d,\"pages\":%d,",kind,kind==3 ? show_tuto : show_book,
+	    kind>=3 ? tuto_page : 1,kind>=3 ? tuto_max : 1);
+	put("\"image\":%d,\"lines\":[",kind==3 && tuto_page>=1 && tuto_page<=3 ? tutorial_image[show_tuto-1][tuto_page-1] : 0);
+	if (kind==3) {
+		for (n=0; n<12 && tuto_page>=1 && tuto_page<=3; n++) {
+			put("%s[1,",n?",":""); put_str(tutorial_text[show_tuto-1][tuto_page-1][n]); put("]");
+		}
+	} else {
+		// a book shows a third of the text per page (engine.c)
+		first=kind==4 ? 9*((int)tuto_page-1) : 0;
+		last=kind==4 ? 9*(int)tuto_page : 27;
+		for (n=first; n<last; n++) {
+			if (!(t=eng_motd_line(n,&font))) break;
+			put("%s[%d,",n>first?",":"",font); put_str(t); put("]");
+		}
+	}
+	put("]},");
+}
+
+// the open shop / grave / depot:
+//   kind 1 shop, 2 loot (a grave: no prices, or carried / worn / held items), 3 depot
+//   shops and graves: items [sprite, price, flags (1 soulstone, 2 enchanted), catalyst],
+//     cur (0 gold, 1 Stronghold points, 2 tokens, 3 contract points, 4 exp), have, sell (price of the held item)
+//   depot: the current page's items [sprite, stack, flags (1 SS, 2 EN, 4 CR), catalyst], page, pages (items on each)
+static void put_shop(void)
+{
+	unsigned int v;
+	int n,m,c,priced=0,extra=0,cur,have;
+
+	put("\"shp\":");
+	if (!mobile_native_shop()) { put("null,"); return; }
+
+	if (show_shop==112) {
+		int page=dept_page<8 ? (int)dept_page : 0;
+		put("{\"kind\":3,\"name\":"); put_str(shop.name);
+		put(",\"sprite\":%d,\"page\":%d,\"pages\":[",shop.sprite,page);
+		for (n=0; n<8; n++) {
+			for (m=c=0; m<64; m++) if (shop.depot[n][m]) c++;
+			put("%s%d",n?",":"",c);
+		}
+		put("],\"items\":[");
+		for (m=0; m<64; m++)
+			put("%s[%d,%d,%d,%d]",m?",":"",shop.depot[page][m],shop.depot_s[page][m],shop.depot_f[page][m],shop.depot_c[page][m]);
+		put("]},");
+		return;
+	}
+
+	for (n=0; n<62; n++) {
+		if (!shop.item[n]) continue;
+		if (shop.price[n]&~(3u<<30)) priced=1;
+		if (n>=40) extra=1;	// a body's worn items, held item and gold
+	}
+	cur=(show_shop>=102 && show_shop<=105) ? show_shop-101 : 0;
+	have=cur==1 ? pl.bs_points : cur==2 ? pl.tokens : cur==3 ? pl.os_points : cur==4 ? pl.points : pl.gold;
+
+	put("{\"kind\":%d,\"name\":",(extra || (!priced && !cur && !shop.pl_price)) ? 2 : 1); put_str(shop.name);
+	put(",\"sprite\":%d,\"cur\":%d,\"have\":%d,\"sell\":%u,\"items\":[",shop.sprite,cur,have,shop.pl_price);
+	for (n=0; n<62; n++) {
+		v=shop.price[n];
+		put("%s[%d,%u,%d,%d]",n?",":"",shop.item[n],v&~(3u<<30),((v>>30)&1)|((v>>31)<<1),shop.item_p[n]);
+	}
+	put("]},");
+}
+
+// The gods' shrine (sprite 792: give it an item and the gods may reward you)
+// on the tile the player faces (engine.c facing()): its map index, or -1.
+#define SPR_SHRINE 792
+static int facing_shrine(void)
+{
+	int c=screen_renderdist/2,x=c,y=c,m;
+
+	if (!map) return -1;
+	switch (pl.dir) {
+		case 1: x++; break;
+		case 2: x--; break;
+		case 3: y--; break;
+		case 4: y++; break;
+		default: return -1;
+	}
+	m=x+y*screen_renderdist;
+	return ((map[m].flags&ISITEM) && map[m].it_sprite==SPR_SHRINE) ? m : -1;
+}
+
+/* ------------------------------------------------------------ pentagram quest (from the chat log) */
+
+// The server only tells pent numbers in chat lines, so read them from there:
+//   "Next solve is at N pentagrammas."        (the /pentagrammas command)
+//   "Next solve will be at N pentagrammas."   (to everyone, after a solve)
+//   "Solve has been changed to N pentagrammas."
+//   "X of the Y pentagrammas are now active." (when you touch one)
+// These must match Source/Server/use_driver.c.
+static int pent_next=0;			// pents needed for the next solve, 0 = not known yet
+static int pent_active=-1;		// lit right now as of the last pent you touched, -1 = not known
+static time_t pent_asked=0;		// we sent /pentagrammas ourselves: hide its reply
+static int pent_popup=0;		// a pent was touched before the solve count was known: pop up when the reply comes
+static int pent_saying=0;		// the popup line is going into the log right now
+static void pents_request(void);
+
+// "X of Y pents active" (Y: needed for the solve) pops up, like the other notices
+static void pent_pop(void)
+{
+	char buf[64];
+
+	sprintf(buf,"%d of %d pents active",pent_active,pent_next);
+	pent_saying=1;
+	tlog(buf,1);
+	pent_saying=0;
+}
+
+// in the pentagram quest areas (server: is_inpents())
+static int in_pents(void)
+{
+	int c,x,y;
+
+	if (!map) return 0;
+	c=screen_renderdist/2;
+	x=map[c+c*screen_renderdist].x; y=map[c+c*screen_renderdist].y;
+	return (x>=658 && y>=344 && x<=730 && y<=461) || (x>=217 && y>=232 && x<=441 && y<=586);
+}
+
+/* ------------------------------------------------------------ the Ghost Companion (from the chat log) */
+
+// The server doesn't say which character on screen is your companion, but its
+// name is unique (Server/svr_god.c god_create_char) and shows in two places:
+//   /who lists it last, in blue (font 3): "%.5s %-10.10s ..." rank, name (user_who)
+//   summoned, it says "<name>: "I shall defend you and obey your COMMAND, <you>. ..."
+// These must match the server.
+#define WHO_LINE "-----------------------------------------------"
+#define GC_HELLO ": \"I shall defend you and obey your COMMAND, "
+static char gc_name[16];		// "" = not known / none
+static int gc_who=0;			// in a /who reply: 1 the list, 2 past it
+static time_t gc_who_t=0;		// when it started (other replies use the dashes too)
+static int gc_who_gc=0;			// this /who listed a companion
+static time_t gc_asked=0;		// we sent /who ourselves: hide its reply, then select
+static int gc_known=0;			// a /who reply was read: gc_name is right
+// waiting for that reply: then select who (2 companion, 3 nearest enemy) and run these skills on them
+static struct { int who,unselect,n,list[12]; } pend;
+static void gc_select(int ask);
+static void enemy_select(int ask);
+static void macro_begin(int target,const int *list,int count,int unselect);
+
+// returns -1 for a line that isn't about the companion, else what mobile_log_hook returns
+static int gc_log(const char *text,int font)
+{
+	const char *p;
+	int n,ours=gc_asked && time(NULL)-gc_asked<10;
+
+	if (gc_who && time(NULL)-gc_who_t>3) gc_who=0;
+	if (!strcmp(text,WHO_LINE)) {
+		if (gc_who==1) gc_who=2;
+		else { gc_who=1; gc_who_gc=0; gc_who_t=time(NULL); }
+		return ours ? 1 : -1;
+	}
+	if (gc_who==1) {
+		if (font==3 && strlen(text)>6 && text[5]==' ') {
+			for (n=0; n<10 && text[6+n] && text[6+n]!=' '; n++) gc_name[n]=text[6+n];
+			gc_name[n]=0;
+			gc_who_gc=1;
+		}
+		return ours ? 1 : -1;
+	}
+	if (gc_who==2 && strstr(text," online.")) {
+		gc_who=0;
+		if (!gc_who_gc) gc_name[0]=0;
+		gc_known=1;
+		if (ours) {
+			gc_asked=0;
+			if (pend.who==3) enemy_select(0);
+			else gc_select(0);
+			return 1;
+		}
+		return -1;
+	}
+	// its greeting, to you (others' companions greet them in your hearing too)
+	if ((p=strstr(text,GC_HELLO)) && p-text<(int)sizeof(gc_name) && pl.name[0]) {
+		n=strlen(pl.name);
+		if (!strncmp(p+strlen(GC_HELLO),pl.name,n) && p[strlen(GC_HELLO)+n]=='.') {
+			memcpy(gc_name,text,p-text);
+			gc_name[p-text]=0;
+		}
+	}
+	return -1;
+}
+
+// is the character at map tile m your companion? (/who cuts names at 10 letters)
+static int is_gc(int m)
+{
+	const char *name;
+	int len=strlen(gc_name);
+
+	if (!len || !map[m].ch_nr) return 0;
+	name=real_name(map[m].ch_nr,map[m].ch_id);
+	return len>=10 ? !strncmp(name,gc_name,len) : !strcmp(name,gc_name);
+}
+
+static void who_ask(void)
+{
+	static char buf[16];
+
+	strcpy(buf,"/who");
+	gc_asked=time(NULL);
+	say(buf);
+}
+
+// selected: run pend's skills on them
+static void pend_run(void)
+{
+	if (pend.n) macro_begin(selected_char,pend.list,pend.n,pend.unselect);
+	pend.n=0;
+}
+
+// select your companion (then pend's skills); not on screen, or its name not
+// known yet: ask /who quietly and try again with the reply
+static void gc_select(int ask)
+{
+	int n;
+
+	pend.who=2;
+	if (map && gc_name[0]) {
+		for (n=0; n<screen_renderdist*screen_renderdist; n++) {
+			if (!is_gc(n)) continue;
+			selected_char=map[n].ch_nr;
+			pend_run();
+			return;
+		}
+	}
+	if (ask) { who_ask(); return; }
+	pend.n=0;
+	if (gc_name[0]) xlog(0,"Your Ghost Companion is not in sight.");
+	else xlog(0,"You have no Ghost Companion.");
+}
+
+// select the nearest enemy (then pend's skills), never your companion: until a
+// /who said what it's called, ask first
+static int nearest_enemy(void);
+static void enemy_select(int ask)
+{
+	int nr;
+
+	pend.who=3;
+	if (!gc_known && ask) { who_ask(); return; }
+	if ((nr=nearest_enemy())) {
+		selected_char=nr;
+		pend_run();
+		return;
+	}
+	pend.n=0;
+	xlog(0,"You see no enemies nearby.");
+}
+
+/* ------------------------------------------------------------ the quest list (from /quest) */
+
+// The Quests tab of the character panel. The server only has /quest, a text
+// listing of the quests you haven't done, 16 to a page (Server/svr_do.c
+// do_questlist / display_quest):
+//   "Now listing available quests (PAGE %d):"
+//   "%-5.5s  %-8.8s  %-12.12s  %-8.8s  %6d"   rank, who, where, reward, exp
+//       (font 6: a repeatable one for your rank, else 1)
+//   "Showing page %d of %d. #quest <x> to swap."
+// We ask for every page quietly, one after another, and keep the rows.
+// These must match the server.
+#define QUEST_MAX	200
+#define QUEST_PAGES	9	// the server takes #quest 2..9
+
+struct quest_row { char rank[8],who[12],where[16],reward[12]; int exp,font; };
+static struct quest_row quest[QUEST_MAX],quest_new[QUEST_MAX];
+static int quest_n=0,quest_new_n=0;
+static int quest_state=0;	// 0 never asked, 1 reading, 2 read, 3 no reply
+static int quest_seq=0;		// counts finished reads (the app fetches ui_quests() when it changes)
+static int quest_page=0;	// the page asked for
+static int quest_in=0;		// inside that page's reply
+static time_t quest_asked=0;
+
+static const char *who_rank_abbr[]={
+	"Pvt","PFC","LCp","Cpl","Sgt","SSg","MSg","1Sg","SgM","2Lieu","1Lieu","Captn",
+	"Major","LtCol","Colnl","BrGen","MaGen","LtGen","Genrl","FDMAR","KNIGT","BARON","EARL","MARQS","WARLD",NULL
+};
+
+static void quest_ask(int page)
+{
+	static char buf[32];
+
+	quest_page=page;
+	quest_in=0;
+	quest_asked=time(NULL);
+	if (page>1) sprintf(buf,"/quest %d",page);
+	else strcpy(buf,"/quest");
+	say(buf);
+}
+
+// the Quests tab opened: read the list again
+static void quests_request(void)
+{
+	if (quest_state==1 && time(NULL)-quest_asked<10) return;
+	quest_new_n=0;
+	quest_state=1;
+	quest_ask(1);
+}
+
+static void quest_done(int state)
+{
+	if (state==2) {
+		memcpy(quest,quest_new,sizeof(quest[0])*quest_new_n);
+		quest_n=quest_new_n;
+	}
+	quest_state=state;
+	quest_in=0;
+	quest_seq++;
+}
+
+// copies text[from..from+len) without the padding
+static void quest_field(char *dst,int size,const char *text,int from,int len)
+{
+	int n,e;
+
+	while (len>0 && text[from]==' ') { from++; len--; }
+	for (e=len; e>0 && (text[from+e-1]==' ' || !text[from+e-1]); e--) ;
+	for (n=0; n<e && n<size-1 && text[from+n]; n++) dst[n]=text[from+n];
+	dst[n]=0;
+}
+
+// one row of the listing: rank (5) who (8) where (12) reward (8) exp (6), two spaces apart
+static int quest_parse(const char *text,int font,struct quest_row *q)
+{
+	int len=strlen(text),n;
+
+	if (len<41 || len>48) return 0;
+	if (text[5]!=' ' || text[6]!=' ' || text[15]!=' ' || text[16]!=' ' || text[29]!=' ' || text[30]!=' ' || text[39]!=' ' || text[40]!=' ') return 0;
+	for (n=41; n<len; n++) if (text[n]!=' ' && (text[n]<'0' || text[n]>'9')) return 0;
+	quest_field(q->rank,sizeof(q->rank),text,0,5);
+	quest_field(q->who,sizeof(q->who),text,7,8);
+	quest_field(q->where,sizeof(q->where),text,17,12);
+	quest_field(q->reward,sizeof(q->reward),text,31,8);
+	q->exp=atoi(text+41);
+	q->font=font;
+	return 1;
+}
+
+// returns -1 for a line that isn't ours, else what mobile_log_hook returns
+static int quest_log(const char *text,int font)
+{
+	int a,b;
+
+	if (quest_state!=1) return -1;
+	if (time(NULL)-quest_asked>10) { quest_done(3); return -1; }
+
+	if (sscanf(text,"Now listing available quests (PAGE %d)",&a)==1) {
+		if (a!=quest_page) return -1;
+		quest_in=1;
+		return 1;
+	}
+	if (!quest_in) return -1;
+	if (!strcmp(text," ") || !text[0]) return 1;
+	if (sscanf(text,"Showing page %d of %d.",&a,&b)==2) {
+		if (a<b && a<QUEST_PAGES) quest_ask(a+1);
+		else quest_done(2);
+		return 1;
+	}
+	if (quest_new_n<QUEST_MAX && quest_parse(text,font,&quest_new[quest_new_n])) {
+		quest_new_n++;
+		return 1;
+	}
+	return -1;	// chat in between
+}
+
+// the list: {"st":state,"seq":n,"me":your rank,"list":[[rank nr,"rank","badge sprite","who","where","reward",exp,font],...]}
+EMSCRIPTEN_KEEPALIVE const char *ui_quests(void)
+{
+	int n,r;
+
+	begin();
+	put("{\"st\":%d,\"seq\":%d,\"me\":%d,\"list\":[",quest_state,quest_seq,points2rank(pl.points_tot));
+	for (n=0; n<quest_n; n++) {
+		for (r=0; who_rank_abbr[r] && strcmp(who_rank_abbr[r],quest[n].rank); r++) ;
+		if (!who_rank_abbr[r]) r=-1;
+		put("%s[%d,",n?",":"",r);
+		put_str(r>=0 ? eng_rank_name(rank2points(r)) : quest[n].rank);
+		put(",%d,",r>=0 ? eng_rank_sprite(rank2points(r)) : 0);
+		put_str(quest[n].who); put(",");
+		put_str(quest[n].where); put(",");
+		put_str(quest[n].reward);
+		put(",%d,%d]",quest[n].exp,quest[n].font);
+	}
+	put("]}");
+	return out;
+}
+
+// tlog() (engine.c) hands every log line here first; 1 = don't show it
+void eng_xp_pop(int amount);
+
+static int starts(const char *text,const char *with) { return strncmp(text,with,strlen(with))==0; }
+static int ends(const char *text,const char *with)
+{
+	int a=strlen(text),b=strlen(with);
+	return a>=b && strcmp(text+a-b,with)==0;
+}
+
+// Is this server message a notice about you (an item you got, a spell on you,
+// exhaustion, lost focus, ...) rather than chat or a listing? Notices are the
+// short red / yellow / green / orange lines that talk to you ("You ...", "Your ...") or
+// say someone cast something on you, or that a spell on you is running out. Speech, listings ("...:") and the look /
+// help colours (blue, purple and the rest) stay in the chat.
+// What the caster is told when a spell lands (the "other" texts of splog[] in
+// Server/skill_driver.c): "Bob is now protected.", "Bob's Magic Shield activated."
+static const char *spell_landed[]={
+	" was crushed."," was scorched."," had their focus improved."," had their focus reduced.",
+	"'s Zephyr activated."," was doused.","'s Magic Shield activated.","'s Magic Shell activated.",
+	" becomes lethargic."," rose their guard."," is now protected.","'s weapon is now stronger.",
+	" was slowed."," was cursed."," was blessed."," starts a pact."," was granted starlight.",
+	" was immunized."," was healed."," starts regenerating."," was envenomed."," was rallied.",
+	" was inoculated."," was granted a phalanx."," was aggravated."," was weakened."," was poisoned.",
+	" began pulsing with energy."," has been hasted."," was taunted."," was obliterated."," was slammed.",
+	NULL
+};
+
+static int is_notice(const char *text,int font)
+{
+	int len=strlen(text),n;
+
+	if (len<80 && !strchr(text,'"')) {
+		// a spell on you that doesn't say "You": "Magic Shield active!", "Zephyr active!"
+		if (ends(text," active!")) return 1;
+		for (n=0; spell_landed[n]; n++) if (ends(text,spell_landed[n])) return 1;
+	}
+
+	// a spell on you is ending (svr_do.c, helper.c): "<spell> is about to run out." (orange), "<spell> ran out."
+	if (len<80 && !strchr(text,'"') && (ends(text," is about to run out.") || ends(text," ran out."))) return 1;
+
+	if ((font<0 || font>2) && font!=5) return 0;	// red, yellow, green; orange ("Your spell was suppressed...")
+	if (len<4 || len>160) return 0;
+	if (strstr(text,": \"") || text[len-1]==':') return 0;	// someone talking; a list follows
+	if (starts(text,"You tell") || starts(text,"You say") || starts(text,"You shout")) return 0;
+
+	if (starts(text,"You ") || starts(text,"Your ") || starts(text,"You'")) return 1;
+	if (strstr(text," cast ") && strstr(text," on you")) return 1;	// "Bob cast protect on you."
+	if (strstr(text," neutralized the ")) return 1;
+	return 0;
+}
+
+static void macro_lost_focus(void);
+
+// /fightback and /spellignore (the menu's toggles): the server keeps them with the
+// character but never sends them, so they're read from its replies; -1 not known yet
+static int fightback=-1,spellignore=-1;
+static char fight_who[sizeof(pl.name)];	// whose they are: forgotten for another character
+
+static void fight_check(void)
+{
+	if (strncmp(fight_who,pl.name,sizeof(fight_who))) {
+		memcpy(fight_who,pl.name,sizeof(fight_who));
+		fightback=spellignore=-1;
+	}
+}
+
+int mobile_log_hook(const char *text,int font)
+{
+	int a,b,c;
+
+	fight_check();
+	if (starts(text,"Auto-Fightback enabled")) fightback=1;
+	if (starts(text,"Auto-Fightback disabled")) fightback=0;
+	if (starts(text,"Now ignoring spell attacks")) spellignore=1;
+	if (starts(text,"Now reacting to spell attacks")) spellignore=0;
+
+	if (starts(text,"You lost your focus")) macro_lost_focus();	// a respell macro casts that buff again
+
+	// experience: shown floating over the player's head instead of in the chat
+	if (sscanf(text,"You get %d experience points",&a)==1 || sscanf(text,"You got %d experience points",&a)==1) {
+		if (a>0) eng_xp_pop(a);
+		return 1;
+	}
+	if (sscanf(text,"You get %d exp and %dG %dS",&a,&b,&c)==3) {
+		if (a>0) eng_xp_pop(a);
+		return 0;	// keep the line: it also tells the gold
+	}
+
+	if (pent_saying) return 2;
+	if ((a=gc_log(text,font))>=0) return a;
+	if ((a=quest_log(text,font))>=0) return a;
+	if (sscanf(text,"Next solve is at %d pentagrammas",&a)==1) {
+		pent_next=a;
+		if (pent_popup) { pent_popup=0; if (pent_active>=0) pent_pop(); }
+		if (pent_asked && time(NULL)-pent_asked<10) { pent_asked=0; return 1; }
+		return 0;
+	}
+	if (sscanf(text,"Next solve will be at %d pentagrammas",&a)==1) { pent_next=a; pent_active=0; return 0; }
+	if (sscanf(text,"Solve has been changed to %d pentagrammas",&a)==1) { pent_next=a; return 0; }
+	if (sscanf(text,"%d of the %d pentagrammas are now active",&a,&b)==2) {
+		pent_active=a;
+		if (pent_next>0) pent_pop();
+		else { pent_popup=1; pents_request(); }	// ask, quietly; pops up with the reply
+		return 0;
+	}
+	return is_notice(text,font) ? 2 : 0;
+}
+
+// say something out loud, straight to the server (not through the chat input
+// line, so it doesn't disturb what the player is typing): the Ghost Companion
+// page of the spell bar uses it for the GC's spoken commands
+EMSCRIPTEN_KEEPALIVE void ui_say(const char *text)
+{
+	static char buf[128];
+
+	memset(buf,0,sizeof(buf));
+	strncpy(buf,text,120-1);
+	if (buf[0]) say(buf);
+}
+
+// the character panel opened: ask the server, quietly (only in the pents)
+static void pents_request(void)
+{
+	static char buf[128];
+
+	if (!in_pents()) return;
+	memset(buf,0,sizeof(buf));
+	strcpy(buf,"/pentagrammas");
+	pent_asked=time(NULL);
+	say(buf);
+}
+
+// text the server sent in fixed-size pieces, maybe without an end: at most max
+// characters, runs of spaces made one, spaces at the ends and a trailing ':' dropped
+static void put_meta_str(const char *s,int max)
+{
+	char buf[256];
+	int i,n=0;
+
+	if (max>(int)sizeof(buf)-1) max=sizeof(buf)-1;
+	for (i=0; i<max && s[i]; i++) {
+		if (s[i]==' ' && (n==0 || buf[n-1]==' ')) continue;
+		buf[n++]=s[i];
+	}
+	while (n>0 && (buf[n-1]==' ' || buf[n-1]==':')) n--;
+	buf[n]=0;
+	put_str(buf);
+}
+
+// The desktop's stat page (Cooldown Duration, Spell Aptitude, DPS, Attack Speed ... and
+// the Offense / Defense views): the server's meta stats, values sent as they change,
+// names and descriptions once asked for (A_META). [index, kind (0 a stat, 1 a heading),
+// name, value as the desktop shows it ("" none), affix, font color, description].
+// Index 0-6 the general stats, 7-47 offense, 48-88 defense (common.h MAXMETA).
+static void put_meta(void)
+{
+	int n,m=0,v;
+	struct metaStat *s;
+
+	put("\"meta\":[");
+	for (n=0; metaStats && n<MAXMETA; n++) {
+		s=&metaStats[n];
+		if (!s->show || !s->name[0]) continue;
+		put("%s[%d,%d,",m++?",":"",n,s->name[0]==' ');
+		put_meta_str(s->name,sizeof(s->name));
+		v=s->value;
+		if (s->name[0]==' ' || v==65535) put(",\"\"");
+		else if (s->flag) put(",\"%d.%02d\"",v/100,v%100);
+		else put(",\"%d\"",v);
+		put(",");
+		put_meta_str(s->affix,sizeof(s->affix));
+		put(",%d,",s->font);
+		put_meta_str(s->desc,120);	// the server sends 120 of its 200 (plr_update_meta_terminology)
+		put("]");
+	}
+	put("],");
+}
+
+EMSCRIPTEN_KEEPALIVE const char *ui_state(void)
+{
+	int n,m,avail;
+
+	begin();
+	avail=pl.points-stat_points_used;
+
+	put("{\"hp\":[%d,%d],\"end\":[%d,%d],\"mana\":[%d,%d],",pl.a_hp,pl.hp[5],pl.a_end,pl.end[5],pl.a_mana,pl.mana[5]);
+	put("\"name\":"); put_str(pl.name);
+	put(",\"speed\":%d,\"gold\":%d,\"citem\":%d,\"citem_s\":%d,\"points\":%d,\"avail\":%d,",
+	    pl.mode,pl.gold,pl.citem,pl.citem_s,pl.points,avail);
+	put("\"weapon\":%d,\"armor\":%d,\"exp\":%d,",pl.weapon,pl.armor,pl.points_tot);
+	put("\"shrine\":%d,",facing_shrine()>=0);
+	fight_check();
+	put("\"fight\":[%d,%d],",fightback,spellignore);
+	put("\"pents\":[%d,%d,%d],",in_pents(),pent_next,pent_active);
+	if (quest_state==1 && time(NULL)-quest_asked>10) quest_done(3);	// no reply
+	put("\"quests\":[%d,%d],",quest_state,quest_seq);
+	// what a spell button would take now (inter.c's assign: last_skill), as a
+	// button's skill number and name; the app keeps its extra buttons itself
+	if (last_skill>=0 && last_skill<60 && skilltab) {
+		put("\"pick\":[%d,",skilltab[last_skill].nr); put_str(skilltab[last_skill].name); put("],");
+	} else if (last_skill>=100 && last_skill<200+20) {
+		put("\"pick\":[%d,\"\"],",last_skill);
+	} else put("\"pick\":[-1,\"\"],");
+	// rank: name, badge, exp still needed for the next one (0 at the top rank)
+	// and where this rank starts / the next begins, for a progress bar
+	{
+		int r=points2rank(pl.points_tot),top=r>=24;
+		put("\"rank\":"); put_str(eng_rank_name(pl.points_tot));
+		put(",\"rank_spr\":%d,\"rank_next\":%d,\"rank_from\":%d,\"rank_to\":%d,",
+		    eng_rank_sprite(pl.points_tot),top ? 0 : points_tolevel(pl.points_tot),
+		    rank2points(r),top ? 0 : rank2points(r+1));
+	}
+
+	put("\"inv\":[");
+	for (n=0; n<MAXITEMS; n++) put("%s[%d,%d,%d]",n?",":"",pl.item[n],pl.item_s[n],pl.item_l[n]);
+	put("],\"worn\":[");
+	// third: 1 when the held item can't go in that slot (the desktop's red X, inv_block)
+	reset_block();
+	for (n=0; n<13; n++) put("%s[%d,%d,%d]",n?",":"",pl.worn[n],pl.worn_s[n],pl.citem && inv_block[n]);
+	put("],\"xb\":[");
+	for (n=0; n<20; n++) { put("%s[",n?",":""); put_str(pdata.xbutton[n].name); put(",%d]",pdata.xbutton[n].skill_nr); }
+
+	// attributes, hitpoints, mana: [name, value, base, cost, raised]
+	put("],\"attr\":[");
+	for (n=0; n<5; n++) {
+		put("%s[",n?",":""); put_str(at_name[n]);
+		put(",%d,%d,%d,%d]",at_score(n)+stat_raised[n],pl.attrib[n][0]+stat_raised[n],
+		    cost(attrib_needed(n,pl.attrib[n][0]+stat_raised[n])),stat_raised[n]);
+	}
+	put(",[\"Hitpoints\",%d,%d,%d,%d]",pl.hp[5]+stat_raised[5],pl.hp[0]+stat_raised[5],cost(hp_needed(pl.hp[0]+stat_raised[5])),stat_raised[5]);
+	put(",[\"Mana\",%d,%d,%d,%d]",pl.mana[5]+stat_raised[7],pl.mana[0]+stat_raised[7],cost(mana_needed(pl.mana[0]+stat_raised[7])),stat_raised[7]);
+
+	// skills in display order: [index, name, value, base, cost, raised, show, skill number,
+	// used: 1 the description starts "Use" (a spell or skill you cast), 0 passive]
+	put("],\"skills\":[");
+	for (n=m=0; skilltab && n<MAXSKILL; n++) {	// engine() allocates skilltab when the game starts
+		int nr=skilltab[n].nr;
+		if (!skilltab[n].show || !skilltab[n].name[0]) continue;
+		put("%s[%d,",m++?",":"",n); put_str(skilltab[n].name);
+		put(",%d,%d,%d,%d,%d,%d,%d]",sk_score(nr)+stat_raised[n+8],pl.skill[nr][0]+stat_raised[n+8],
+		    cost(skill_needed(nr,pl.skill[nr][0]+stat_raised[n+8])),stat_raised[n+8],skilltab[n].show,
+		    nr,strncmp(skilltab[n].desc,"Use",3)==0);
+	}
+
+	put("],");
+	put_meta();
+	put("\"buffs\":[");
+	for (n=m=0; n<MAXBUFFS; n++) if (pl.spell[n]) put("%s%d",m++?",":"",pl.spell[n]);
+	put("],\"buffl\":[");	// how much of each buff is left, 0..16 (the server only sends sixteenths)
+	for (n=m=0; n<MAXBUFFS; n++) if (pl.spell[n]) put("%s%d",m++?",":"",pl.active[n]);
+
+	put("],\"target_nr\":%d,\"target\":",selected_char); put_str(char_name(selected_char));
+	put(",\"attack_nr\":%d",pl.attack_cn);	// who you're fighting (the server's attack target), 0 none
+	put(",\"shop\":%d,\"dialog\":%d,\"look\":%d,",show_shop,
+	    ((show_shop && !mobile_native_shop())||(show_wps && !mobile_native_wps())||show_tree||(!mobile_native_note() && (show_book||show_motd||show_newp||show_tuto))) ? 1 : 0,
+	    show_look ? 1 : 0);
+	put_shop();
+	put_note();
+	put_wps();
+	put("\"toggles\":[%d,%d,%d,%d,%d],",pdata.show_proz,pdata.show_stats,pdata.hide,pdata.show_names,pdata.show_bars);
+	put("\"mode\":%d,\"lock\":%d,\"log\":%d,",ui_mode,ui_lock,tlog_count);
+	// the character looked at last (look_seq counts looks): portrait, rank, vitals, gear
+	put("\"lk\":{\"seq\":%d,\"name\":",look_seq); put_str(look.name);
+	put(",\"rank\":"); put_str(eng_rank_name(look.points));
+	put(",\"badge\":%d,\"sprite\":%d,\"hp\":[%d,%d],\"end\":[%d,%d],\"mana\":[%d,%d],\"worn\":[",
+	    eng_rank_sprite(look.points),look.sprite,look.a_hp,look.hp,look.a_end,look.end,look.a_mana,look.mana);
+	for (n=0; n<13; n++) put("%s%d",n?",":"",look.worn[n]);
+	put("]},");
+	put("\"net\":%d,\"exit\":%d}",so_net_state,do_exit);
+
+	return out;
+}
+
+// chat lines added since 'since' (oldest first): {"n":count,"lines":[[font,"text",kind],...]}
+// kind: 0 chat, 1 the first line of a notice, 2 a notice's next line
+EMSCRIPTEN_KEEPALIVE const char *ui_log(int since)
+{
+	int n,cnt,font,kind;
+	const char *t;
+
+	begin();
+	cnt=tlog_count-since;
+	if (cnt<0 || since<=0) cnt=tlog_count;
+	if (cnt>eng_log_size()) cnt=eng_log_size();
+
+	put("{\"n\":%d,\"lines\":[",tlog_count);
+	for (n=cnt-1; n>=0; n--) {
+		t=eng_log_line(n,&font,&kind);
+		if (!t) continue;
+		put("%s[%d,",n==cnt-1?"":",",font); put_str(t); put(",%d]",kind);
+	}
+	put("]}");
+	return out;
+}
+
+/* ------------------------------------------------------------ the explored map (Map panel) */
+
+extern unsigned short xmap[];
+
+// The explored map around the player as RGBA, size x size tiles, laid out like
+// the game's minimap (dd_show_map: rows are map x, columns map y); unexplored
+// tiles are transparent, the player is white in the middle. The buffer starts
+// with two ints (width, height) and is reused by the next call.
+EMSCRIPTEN_KEEPALIVE unsigned char *ui_minimap(int size)
+{
+	static unsigned char *buf=NULL;
+	static int cap=0;
+	int c,x0,y0,i,j,mx,my,need;
+	unsigned short v;
+	unsigned char *p;
+
+	if (!map || size<16 || size>1024) return NULL;
+	need=8+size*size*4;
+	if (need>cap) {
+		free(buf);
+		buf=malloc(need);
+		cap=buf ? need : 0;
+		if (!buf) return NULL;
+	}
+	((int*)buf)[0]=size;
+	((int*)buf)[1]=size;
+
+	c=(screen_renderdist/2)+(screen_renderdist/2)*screen_renderdist;	// the player
+	x0=map[c].x-size/2;
+	y0=map[c].y-size/2;
+	for (i=0; i<size; i++) {
+		p=buf+8+i*size*4;
+		for (j=0; j<size; j++,p+=4) {
+			mx=x0+i; my=y0+j;
+			if (mx<0 || my<0 || mx>=MAPX_MAX || my>=MAPY_MAX || !(v=xmap[my+mx*MAPX_MAX])) {
+				p[0]=p[1]=p[2]=p[3]=0;
+				continue;
+			}
+			p[0]=(unsigned char)(((v>>11)&31)*255/31);
+			p[1]=(unsigned char)(((v>>5)&63)*255/63);
+			p[2]=(unsigned char)((v&31)*255/31);
+			p[3]=255;
+		}
+	}
+	return buf;
+}
+
+/* ------------------------------------------------------------ map: what is under the finger */
+
+// same tile math as mouse_mapbox() in inter.c; returns the map index or -1
+static int map_tile(int x,int y,int *tx,int *ty)
+{
+	int mx,my,dd=(screen_renderdist-screen_viewsize)/2;
+
+	x+=176-16; y+=8;
+	if (screen_windowed==1) { y+=4; x+=4; }
+
+	mx=2*y+x-(screen_tileyoff*2)-screen_tilexoff+((screen_renderdist-34)/2*32);
+	my=x-2*y+(screen_tileyoff*2)-screen_tilexoff+((screen_renderdist-34)/2*32);
+	if (mx<0 || my<0) return -1;
+	mx/=32; my/=32;
+
+	if (mx<dd+3 || mx>screen_renderdist-dd-view_subedges-3) return -1;
+	if (my<dd+view_subedges+3 || my>screen_renderdist-dd-3) return -1;
+	*tx=mx; *ty=my;
+	return mx+my*screen_renderdist;
+}
+
+// The playfield, the tiles map_tile() accepts, as a diamond on the game
+// screen: x/y of the top, right, bottom and left corners (map_tile() solved
+// for x and y). mobile.c blacks out the map beyond it.
+void mobile_view_diamond(float *x,float *y)
+{
+	int dd=(screen_renderdist-screen_viewsize)/2,w4=(screen_windowed==1) ? 4 : 0,i;
+	int a=dd+3,b=screen_renderdist-dd-view_subedges-3,c=dd+view_subedges+3,d=screen_renderdist-dd-3;
+	int p=(screen_renderdist-34)/2*32;
+	float mx[4]={32*a,32*(b+1),32*(b+1),32*a},my[4]={32*(d+1),32*(d+1),32*c,32*c};
+
+	for (i=0; i<4; i++) {
+		x[i]=(mx[i]+my[i])/2+screen_tilexoff-p-(176-16)-w4;
+		y[i]=(mx[i]-my[i])/4+screen_tileyoff-8-w4;
+	}
+}
+
+// the neighbour search order mouse_mapbox() uses to find a character / item near the click
+static const signed char nb[25][2]={
+	{0,0},{1,-1},{2,-2},{1,0},{0,1},{-1,0},{0,-1},{1,1},{-1,1},{-1,-1},{2,0},{0,2},{-2,0},
+	{0,-2},{1,2},{-1,2},{1,-2},{-1,-2},{2,1},{-2,1},{2,-1},{-2,-1},{2,2},{-2,2},{-2,-2}
+};
+
+static int find_near(int tx,int ty,unsigned int flag)
+{
+	int n,x,y;
+
+	for (n=0; n<25; n++) {
+		x=tx+nb[n][0]; y=ty+nb[n][1];
+		if (x<0 || y<0 || x>=screen_renderdist || y>=screen_renderdist) continue;
+		if (map[x+y*screen_renderdist].flags&flag) return x+y*screen_renderdist;
+	}
+	return -1;
+}
+
+/* ------------------------------------------------------------ the touch target: a box on the tile aimed at */
+
+// A finger hides what it is on, so a long press and an action button dragged
+// onto the map aim a little above the finger (mobile.c: TOUCH_LIFT), and a box
+// on the map shows the tile there, and who or what it reaches. When a long
+// press opens its menu the target is locked: the boxes stay on it while you
+// walk, and the menu's choice goes there (A_MAPLOCK), not to whatever is under
+// that spot of the screen by then.
+
+extern int xoff,yoff;		// engine.c: where the map is drawn, -176 in x (which the mouse math has) plus the scroll in a step you're taking
+// Where a tile is drawn, from the middle the mouse math gives it (tile_point):
+// the scroll in a step you're taking (xoff without its -176, which the mouse
+// math has too), and in windowed mode copysprite() draws 4 px lower (= +2, -1 on
+// the screen) where the mouse math moved 4, 4 the other way.
+#define SCROLL_X (xoff+176+(screen_windowed==1 ? 6 : 0))
+#define SCROLL_Y (yoff+(screen_windowed==1 ? 3 : 0))
+
+#define AIM_LOCK_MAX 15000	// ms: a lock nothing let go of (the menu went away some other way)
+
+static struct {
+	int on;			// 1 aiming (follows the finger), 2 locked
+	int tile;		// box on the tile: 0 none, 1 the target, 2 nothing to do there (a drag)
+	int wx,wy;		// the tile (world)
+	int item,iwx,iwy;	// an item in reach of it (as mouse_mapbox finds it), and where
+	int ch,ch_nr,ch_id;	// someone in reach of it, who
+	unsigned int t;		// locked when
+} aim;
+
+// the map index of a world tile in sight, -1 none
+static int find_world(int wx,int wy)
+{
+	int m;
+
+	if (!map) return -1;
+	for (m=0; m<screen_renderdist*screen_renderdist; m++) if (map[m].x==wx && map[m].y==wy) return m;
+	return -1;
+}
+
+static int find_char(int nr,int id)
+{
+	int m;
+
+	if (!map || !nr) return -1;
+	for (m=0; m<screen_renderdist*screen_renderdist; m++)
+		if ((map[m].flags&ISCHAR) && map[m].ch_nr==nr && map[m].ch_id==id) return m;
+	return -1;
+}
+
+// the middle of a map tile on the game screen as the mouse sees it (map_tile() solved for x and y)
+static void tile_point(int m,int *gx,int *gy)
+{
+	int tx=m%screen_renderdist,ty=m/screen_renderdist,w4=(screen_windowed==1) ? 4 : 0;
+	int p=(screen_renderdist-34)/2*32,mx=32*tx+16,my=32*ty+16;
+
+	*gx=(mx+my)/2+screen_tilexoff-p-(176-16)-w4;
+	*gy=(mx-my)/4+screen_tileyoff-8-w4;
+}
+
+// The tile drawn under a game screen point. The mouse math is a little off from
+// the drawing (SCROLL_X / SCROLL_Y); this isn't, so it's the tile you see there.
+static int tile_at(int gx,int gy,int *tx,int *ty)
+{
+	return map ? map_tile(gx-SCROLL_X,gy-SCROLL_Y,tx,ty) : -1;
+}
+
+static int self_tile(int m)
+{
+	return m==(screen_renderdist/2)+(screen_renderdist/2)*screen_renderdist;
+}
+
+void mobile_aim_off(void)
+{
+	aim.on=0;
+}
+
+// Aim at a window point (css px, already above the finger) for a long press:
+// the tile, and the character and item in reach of it. Returns 0 off the map.
+int mobile_aim(float x,float y)
+{
+	extern HWND desk_hwnd;
+	int gx,gy,m,tx,ty,c,i;
+
+	aim.on=0;
+	if (!mobile_map_point(x,y,&gx,&gy) || (m=tile_at(gx,gy,&tx,&ty))<0) return 0;
+
+	aim.on=1; aim.tile=1;
+	aim.wx=map[m].x; aim.wy=map[m].y;
+	c=find_near(tx,ty,ISCHAR);
+	aim.ch=c>=0;
+	if (c>=0) { aim.ch_nr=map[c].ch_nr; aim.ch_id=map[c].ch_id; }
+	i=find_near(tx,ty,ISITEM);
+	aim.item=i>=0;
+	if (i>=0) { aim.iwx=map[i].x; aim.iwy=map[i].y; }
+
+	tile_point(m,&gx,&gy);
+	MainWndProc(desk_hwnd,WM_MOUSEMOVE,0,MAKELPARAM(gx,gy));	// the game's own hover follows too
+	return 1;
+}
+
+// Boxes to draw on the map (mobile.c): the middle of each on the game screen as
+// drawn this frame, and what it is: 0 the tile, 1 locked tile, 2 someone,
+// 3 an item, 4 nothing to do there. Returns how many.
+int mobile_aim_boxes(float *gx,float *gy,int *kind,int max)
+{
+	int n=0,m,x,y;
+
+	if (aim.on==2 && GetTickCount()-aim.t>AIM_LOCK_MAX) aim.on=0;
+	if (!aim.on || !map) return 0;
+
+	if (aim.tile && (m=find_world(aim.wx,aim.wy))>=0 && n<max) {
+		tile_point(m,&x,&y);
+		gx[n]=x+SCROLL_X; gy[n]=y+SCROLL_Y; kind[n]=aim.tile==2 ? 4 : aim.on==2 ? 1 : 0; n++;
+	}
+	if (aim.item && (aim.iwx!=aim.wx || aim.iwy!=aim.wy || !aim.tile) && (m=find_world(aim.iwx,aim.iwy))>=0 && n<max) {
+		tile_point(m,&x,&y);
+		gx[n]=x+SCROLL_X; gy[n]=y+SCROLL_Y; kind[n]=3; n++;
+	}
+	if (aim.ch && (m=find_char(aim.ch_nr,aim.ch_id))>=0 && !self_tile(m) && n<max) {
+		tile_point(m,&x,&y);
+		gx[n]=x+SCROLL_X+map[m].obj_xoff; gy[n]=y+SCROLL_Y+map[m].obj_yoff; kind[n]=2; n++;
+	}
+	return n;
+}
+
+// long press on the map (mobile.c), held on the target mobile_aim() found:
+// lock it, and offer the actions that apply there. x/y: the finger (the menu goes around it).
+void mobile_map_longpress(float x,float y)
+{
+	int m,c=-1,i=-1,gx=0,gy=0;
+
+	if (!aim.on || !map) return;
+	m=find_world(aim.wx,aim.wy);
+	if (m<0) { aim.on=0; return; }
+	if (aim.ch) c=find_char(aim.ch_nr,aim.ch_id);
+	if (aim.item) i=find_world(aim.iwx,aim.iwy);
+	aim.on=2; aim.t=GetTickCount();
+	tile_point(m,&gx,&gy);
+
+	begin();
+	put("{\"tile\":1,\"wx\":%d,\"wy\":%d,\"holding\":%d",aim.wx,aim.wy,pl.citem!=0);
+	if (c>=0) {
+		put(",\"ch\":{\"name\":"); put_str(real_name(map[c].ch_nr,map[c].ch_id));
+		put(",\"nr\":%d,\"selected\":%d,\"self\":%d}",map[c].ch_nr,map[c].ch_nr==selected_char,self_tile(c));
+	}
+	if (i>=0 && (map[i].flags&ISITEM)) put(",\"item\":{\"usable\":%d,\"sprite\":%d}",(map[i].flags&ISUSABLE) ? 1 : 0,map[i].it_sprite);
+	put("}");
+	touch_map_menu(x,y,gx,gy,out);
+}
+
+// A_MAPLOCK: a choice from the long press menu, made on the locked target
+// wherever it is now: someone (Ctrl / Alt), the item (Shift) or the tile.
+// c<0 lets go of the lock without doing anything (the menu closed).
+// gx/gy: where the tile was when the menu opened, if nothing is locked any more.
+static void map_locked(int gx,int gy,int c)
+{
+	int m=-1,mods;
+
+	if (c<0) { if (aim.on==2) aim.on=0; return; }
+	mods=c&255;
+	if (aim.on==2) {
+		aim.on=0;
+		if (mods&(2|4)) m=aim.ch ? find_char(aim.ch_nr,aim.ch_id) : -1;
+		else if ((mods&1) && aim.item) m=find_world(aim.iwx,aim.iwy);
+		else m=find_world(aim.wx,aim.wy);
+		if (m<0) { tlog("Out of sight now.",0); return; }
+		tile_point(m,&gx,&gy);
+	}
+	mobile_click(gx,gy,c>>8,mods);
+}
+
+// map taps: apply the current mode chip
+int mobile_tap_mods(void)
+{
+	int m=ui_mode;
+
+	if (!ui_lock) ui_mode=0;
+	return m;
+}
+
+/* ------------------------------------------------------------ drag an action button onto the map */
+
+static int cursor_drag;	// an action button is being dragged over the map (ui_drag)
+
+// kind: 1 = Select (Alt-click), 2 = Use (Shift-click), 3 = Attack / Give (Ctrl-click)
+// phase: 0 = moving (the game highlights the target; returns what is there),
+//        1 = released (sends the click), 2 = cancelled
+// kind 1 Select, 2 Use, 3 Attack / Give, 4 Blast (the Attack button switched to
+// Blast: letting go on someone selects them, never unselects, and the app casts)
+EMSCRIPTEN_KEEPALIVE const char *ui_drag(int kind,float x,float y,int phase)
+{
+	extern HWND desk_hwnd;
+	int mods=kind==1 || kind==4 ? 4 : kind==2 ? 1 : 2;
+	int gx,gy,m=-1,tx,ty,c=-1,i=-1;
+
+	begin();
+	aim.on=0;
+	cursor_drag=phase==0;	// the cursor's box waits until the drag ends
+	if (phase==2 || !map) {
+		mobile_drag_mods=0;
+		put("{}");
+		return out;
+	}
+
+	// x/y is the finger: aim above it, where you can see (as a long press does)
+	y-=TOUCH_LIFT;
+	if (mobile_map_point(x,y,&gx,&gy)) m=tile_at(gx,gy,&tx,&ty);
+	if (m>=0) {
+		tile_point(m,&gx,&gy);	// the tile's middle: the game finds the same one there
+		if (kind!=2) c=find_near(tx,ty,ISCHAR);
+		else i=find_near(tx,ty,ISITEM);
+	}
+
+	if (phase==1) {
+		mobile_drag_mods=0;
+		if (kind==4) {
+			if (c>=0 && self_tile(c)) c=-1;	// not yourself
+			if (c>=0) selected_char=map[c].ch_nr;
+			put("{\"sent\":%d}",c>=0);
+		} else {
+			if (m>=0) ui_queue(1 /* A_MAP */,gx,gy,mods);
+			put("{\"sent\":%d}",m>=0);
+		}
+		return out;
+	}
+
+	// hover there with the modifier held: the game draws its own highlight,
+	// and a box shows what letting go would go for
+	mobile_drag_mods=m>=0 ? mods : 0;
+	if (m>=0) {
+		MainWndProc(desk_hwnd,WM_MOUSEMOVE,0,MAKELPARAM(gx,gy));
+		aim.on=1;
+		aim.wx=map[m].x; aim.wy=map[m].y;
+		aim.ch=c>=0 && !(kind!=1 && self_tile(c));
+		if (aim.ch) { aim.ch_nr=map[c].ch_nr; aim.ch_id=map[c].ch_id; }
+		aim.item=i>=0;
+		if (aim.item) { aim.iwx=map[i].x; aim.iwy=map[i].y; }
+		aim.tile=aim.ch || aim.item ? 0 : kind==2 && pl.citem ? 1 : 2;	// a drop goes on the tile itself
+	}
+
+	put("{\"map\":%d,\"holding\":%d,\"ax\":%.1f,\"ay\":%.1f",m>=0,pl.citem!=0,x,y);
+	if (c>=0) {
+		put(",\"ch\":{\"name\":"); put_str(real_name(map[c].ch_nr,map[c].ch_id));
+		put(",\"selected\":%d,\"self\":%d}",map[c].ch_nr==selected_char,self_tile(c));
+	}
+	if (i>=0) put(",\"item\":{\"usable\":%d,\"sprite\":%d}",(map[i].flags&ISUSABLE) ? 1 : 0,map[i].it_sprite);
+	put("}");
+	return out;
+}
+
+/* ------------------------------------------------------------ the iPad's touchpad: a cursor on the map */
+
+// An iPad held sideways can play like the desktop (the app's Settings): a
+// touchpad beside the map moves a cursor over it, a tap on the pad is a left
+// click there and a double tap a right click, with Shift / Ctrl / Alt from
+// buttons. The cursor is a window point (points); the box shows the tile under
+// it, and the game's own hover follows it with the modifiers held, as the
+// desktop's mouse does.
+
+static struct {
+	int on;
+	float x,y;	// window points
+	int mods;	// Shift 1, Ctrl 2, Alt 4 held
+} cursor;
+
+void mobile_window_point(int gx,int gy,float *x,float *y);
+
+// is this window point on the playfield (and not under a game window)?
+EMSCRIPTEN_KEEPALIVE int ui_cursor_ok(float x,float y)
+{
+	int gx,gy,tx,ty;
+
+	return map && mobile_map_point(x,y,&gx,&gy) && tile_at(gx,gy,&tx,&ty)>=0;
+}
+
+// where you stand, in the window: where the cursor starts
+EMSCRIPTEN_KEEPALIVE void ui_cursor_home(float *x,float *y)
+{
+	int gx,gy,c=screen_renderdist/2;
+
+	tile_point(c+c*screen_renderdist,&gx,&gy);
+	mobile_window_point(gx+SCROLL_X,gy+SCROLL_Y,x,y);
+}
+
+// every frame (mobile.c), unless a finger is on the map: the box and the
+// game's hover stay on what is under the cursor while the map moves under it
+void mobile_cursor_tick(void)
+{
+	if (!cursor.on || cursor_drag || aim.on==2) return;	// a drag, or a long press locked its target
+	mobile_drag_mods=cursor.mods;
+	mobile_aim(cursor.x,cursor.y);
+}
+
+// the cursor at x/y with these modifiers held; on=0 takes it away
+EMSCRIPTEN_KEEPALIVE void ui_cursor(int on,float x,float y,int mods)
+{
+	int was=cursor.on;
+
+	cursor.on=on; cursor.x=x; cursor.y=y; cursor.mods=mods;
+	if (on) mobile_cursor_tick();
+	else if (was) {
+		if (aim.on==1) aim.on=0;
+		mobile_drag_mods=0;
+	}
+}
+
+// a click where the cursor is (right: a right click) with these modifiers.
+// Returns 0 if the cursor isn't on the playfield.
+EMSCRIPTEN_KEEPALIVE int ui_cursor_click(int right,int mods)
+{
+	int gx,gy,tx,ty,m;
+
+	if (!cursor.on || !map || !mobile_map_point(cursor.x,cursor.y,&gx,&gy) || (m=tile_at(gx,gy,&tx,&ty))<0) return 0;
+	tile_point(m,&gx,&gy);	// the tile's middle: the game finds the same one there
+	ui_queue(1 /* A_MAP */,gx,gy,(right ? 256 : 0)|(mods&7));
+	return 1;
+}
+
+/* ------------------------------------------------------------ tap Select: the nearest enemy, then the next */
+
+// The server doesn't say who is hostile, so this guesses with what the map
+// packet carries: someone else on the playfield, not a player (orange name,
+// ch_fontcolor 5), not dying, and neither of you on a no-fight tile (towns,
+// shops: the server refuses the attack there anyway). Ghost Companions look
+// like any other monster to the client, so they count too.
+static int is_hostile(int m,int self)
+{
+	if (m==self) return 0;
+	if (!(map[m].flags&ISCHAR) || !map[m].ch_nr) return 0;
+	if (map[m].ch_fontcolor==5) return 0;
+	if (map[m].flags&DEATH) return 0;
+	if (map[m].flags2&MF_NOFIGHT) return 0;
+	return 1;
+}
+
+// the nearest one is_hostile() takes, not your companion: its character number, 0 none
+static int nearest_enemy(void)
+{
+	int x,y,m,d,dd,cx,self,best=0,bd=0;
+
+	if (!map) return 0;
+	cx=screen_renderdist/2;
+	self=cx+cx*screen_renderdist;
+	dd=(screen_renderdist-screen_viewsize)/2;
+	if (map[self].flags2&MF_NOFIGHT) return 0;
+	for (y=dd+view_subedges+3; y<=screen_renderdist-dd-3; y++) {
+		for (x=dd+3; x<=screen_renderdist-dd-view_subedges-3; x++) {
+			m=x+y*screen_renderdist;
+			if (!is_hostile(m,self) || is_gc(m)) continue;
+			d=(x-cx)*(x-cx)+(y-cx)*(y-cx);
+			if (!best || d<bd) { best=map[m].ch_nr; bd=d; }
+		}
+	}
+	return best;
+}
+
+#define TMAX 128
+
+static unsigned short tseen[TMAX];	// already picked in this round of taps
+static int tseen_n=0,tlast=0;
+
+static int was_seen(int nr)
+{
+	int n;
+
+	for (n=0; n<tseen_n; n++) if (tseen[n]==nr) return 1;
+	return 0;
+}
+
+static void mark_seen(int nr)
+{
+	if (tseen_n>=TMAX) tseen_n=0;
+	tseen[tseen_n++]=nr;
+}
+
+// Each tap selects the nearest enemy not picked yet in this round; when all
+// of them have been, the round starts over. Selecting someone else (drag,
+// map), or the target dying or leaving the screen, starts a new round too.
+// Returns {"count":enemies on screen,"rank":1 = the nearest,"name":...}.
+EMSCRIPTEN_KEEPALIVE const char *ui_target_next(void)
+{
+	int nr[TMAX],d2[TMAX],cnt=0;
+	int dd,x,y,m,n,best=-1,rank,pass,self,cx;
+
+	begin();
+	if (!map) { put("{\"count\":0}"); return out; }
+
+	cx=screen_renderdist/2;
+	self=cx+cx*screen_renderdist;
+	dd=(screen_renderdist-screen_viewsize)/2;
+
+	// standing on a no-fight tile: you can't attack anyone from here
+	if (!(map[self].flags2&MF_NOFIGHT)) {
+		// the tiles map_tile() accepts: the playfield, not the black beyond it
+		for (y=dd+view_subedges+3; y<=screen_renderdist-dd-3; y++) {
+			for (x=dd+3; x<=screen_renderdist-dd-view_subedges-3; x++) {
+				m=x+y*screen_renderdist;
+				if (!is_hostile(m,self) || is_gc(m) || cnt>=TMAX) continue;
+				nr[cnt]=map[m].ch_nr;
+				d2[cnt]=(x-cx)*(x-cx)+(y-cx)*(y-cx);
+				cnt++;
+			}
+		}
+	}
+
+	if (!cnt) { put("{\"count\":0}"); return out; }
+
+	if (!selected_char || selected_char!=tlast) {
+		// a new round: the nearest, but not the one already selected
+		tseen_n=0;
+		if (selected_char) mark_seen(selected_char);
+	}
+
+	for (pass=0; pass<2; pass++) {
+		best=-1;
+		for (n=0; n<cnt; n++) {
+			if (was_seen(nr[n])) continue;
+			if (best<0 || d2[n]<d2[best]) best=n;
+		}
+		if (best>=0) break;
+		// everyone picked: start over, after the current one
+		tseen_n=0;
+		if (selected_char && cnt>1) mark_seen(selected_char);
+	}
+	if (best<0) best=0;	// the only one there
+
+	selected_char=tlast=nr[best];
+	mark_seen(nr[best]);
+
+	for (rank=1,n=0; n<cnt; n++) if (d2[n]<d2[best]) rank++;
+
+	put("{\"count\":%d,\"rank\":%d,\"name\":",cnt,rank);
+	put_str(char_name(selected_char));
+	put("}");
+	return out;
+}
+
+/* ------------------------------------------------------------ actions */
+
+enum {
+	A_MAP=1,	// a=gx b=gy c=(right<<8)|mods
+	A_INV,		// a=slot b=action
+	A_WORN,		// a=slot b=action
+	A_GOLD,		// a=0..2 (10000/1000/100)
+	A_TRASH,
+	A_GEARSWAP,
+	A_STAT,		// a=row (0-4 attributes, 5 hp, 6 mana, 100+skill index) b=+1/-1 c=times
+	A_UPDATE,
+	A_SKILL,	// a=skill index b=0 use / 1 describe+select for shortcut / 2 use on whoever is selected, else your attack target (Blast)
+	A_XBUTTON,	// a=0..19 b=0 use / 1 assign or explain
+	A_BUTTON,	// a=button_command number (modes, toggles, exit, skill tree)
+	A_MODE,		// a=mode b=lock
+	A_UNTARGET,
+	A_ATTRINFO,	// a=row
+	A_KEY,		// a=VK code
+	A_SHOP,		// a=shop / grave slot b=0 buy or take (sells / drops what you hold) / 1 look / 2 buy ten
+	A_DEPOT,	// a=slot on the current depot page b=0 take or put down what you hold / 1 look
+	A_DEPOTPAGE,	// a=0..7
+	A_QSHOP,	// a=backpack slot: sell it to the shop / put it in the depot
+	A_SHOPCLOSE,
+	A_NOTE,		// a=0 close / 1 OK / 2 start the tutorial (new player notice) / 3 previous page / 4 next page
+	A_PENTS,	// ask for the pentagram solve count (the character panel opened)
+	A_XUSE,		// a=a spell button's skill number: use it (the app's extra buttons; as button_command() 16-35)
+	A_WPS,		// a=waypoint nr b=0 travel / 1 where it goes
+	A_WPSCLOSE,
+	A_SELECTGC,	// select your Ghost Companion
+	A_PENT,		// a=x b=y (world): use the pentagram there (ui_pent_next() queues it)
+	A_QUESTS,	// read the quest list again (the Quests tab opened)
+	A_MAPLOCK,	// as A_MAP, on what the long press locked (map_locked); c<0 lets go of the lock
+	A_META,		// ask the server for the meta stats' names and descriptions (the Combat tab opened)
+	A_LOOKCHAR,	// look at the selected character (the target pill's 🔍): by number, wherever they are
+};
+
+/* ------------------------------------------------------------ respell macros */
+
+// The app's macro buttons (ui_macro: the player sets each one's skills, their
+// order and who they're cast on) and the extra spell buttons set to a macro
+// (skill 300 + a number, the built-in ones below). A macro casts its skills one
+// after another. The
+// server keeps a single "skill to do next" per character, so a second cast sent
+// before the first is done would replace it: each step waits until the cast
+// went off (Skill Exhaustion shows up among your buffs) and the exhaustion has
+// worn off, then sends the next. A cast that fails (no mana, out of range)
+// leaves no exhaustion; after a while the macro moves on. One that lost its
+// focus ("You lost your focus!", the 5% fail) is cast again, up to MACRO_RETRIES times.
+// The companion macros select your Ghost Companion first (gc_select).
+
+#define MACRO_MAX	12	// skills in one macro
+
+#define SK_MSHIELD_	11
+#define SK_PROTECT_	17
+#define SK_ENHANCE_	18
+#define SK_BLESS_	21
+#define SK_HEAL_	26
+#define SK_REPAIR_	13
+#define SK_LIGHT_	50	// everyone can cast it, learned or not (Server/driver.c)
+#define SK_HASTE_	47
+#define BUF_SPR_EXHAUST_ 97
+#define BUF_SPR_PROTECT_ 86
+#define BUF_SPR_ENHANCE_ 87
+
+#define MACRO_TIMEOUT	2500	// ms to wait for a cast to go off
+#define MACRO_SETTLE	150	// ms after the exhaustion ends, before the next cast
+#define MACRO_RETRIES	3	// casts of one buff that lost focus, before moving on
+
+enum { MACRO_SELF, MACRO_OTHER, MACRO_GC, MACRO_GCHEAL, MACRO_COUNT };
+
+static const int macro_skills[MACRO_COUNT][MACRO_MAX+1]={
+	{ SK_BLESS_, SK_PROTECT_, SK_ENHANCE_, SK_HASTE_, SK_MSHIELD_, 0 },	// self: the self-only buffs too
+	{ SK_BLESS_, SK_PROTECT_, SK_ENHANCE_, 0 },				// on your target
+	{ SK_BLESS_, SK_PROTECT_, SK_ENHANCE_, 0 },				// on your Ghost Companion
+	{ SK_HEAL_, 0 },							// heal your Ghost Companion
+};
+
+static struct {
+	int on;
+	int list[MACRO_MAX],count;	// the skill numbers, in order
+	int target;		// character nr; 0 = yourself
+	int step;		// index into list
+	int sent;		// a cast is out, waiting for it
+	int saw_exhaust;	// ...and its exhaustion showed up
+	int retries;		// this step lost its focus and was sent again
+	unsigned int t;		// when the cast was sent / the exhaustion ended
+	int before[2];		// Protect / Enhance on you just before a Bless on yourself (buff_left)
+	int unselect;		// when it's done, select no one
+} mac;
+
+// The Book of the Bishop makes Bless cast Protect and Enhance as well. The
+// client can't tell the book from its sprite, so it watches: when a Bless on
+// yourself also refreshes your Protect or Enhance, you're wearing it, and the
+// macros leave those two out. Remembered until your gear changes.
+static int bishop=-1;			// -1 not known yet, 0 no, 1 yes
+static int bishop_worn[20];		// the gear it was found out with
+static char bishop_name[40];
+
+static int buff_left(int sprite)	// 0 not on you, else 1..16 = how much of it is left
+{
+	int n;
+
+	for (n=0; n<MAXBUFFS; n++) if (pl.spell[n]==sprite) return pl.active[n] ? pl.active[n] : 1;
+	return 0;
+}
+
+static int exhausted(void)
+{
+	return buff_left(BUF_SPR_EXHAUST_)!=0;
+}
+
+static void bishop_check_gear(void)
+{
+	if (memcmp(bishop_worn,pl.worn,sizeof(bishop_worn)) || strcmp(bishop_name,pl.name)) bishop=-1;
+}
+
+// the Bless on yourself just went off: did Protect or Enhance come with it?
+static void bishop_learn(void)
+{
+	int p=buff_left(BUF_SPR_PROTECT_),e=buff_left(BUF_SPR_ENHANCE_);
+
+	if ((p && p>mac.before[0]) || (e && e>mac.before[1])) bishop=1;
+	else if (mac.before[0]>=16 && mac.before[1]>=16) return;	// both were fresh already: can't tell
+	else bishop=0;
+	memcpy(bishop_worn,pl.worn,sizeof(bishop_worn));
+	strcpy(bishop_name,pl.name);
+}
+
+// cast these skills (server skill numbers) one after another on target (0 yourself)
+static void macro_begin(int target,const int *list,int count,int unselect)
+{
+	int n,known=0;
+
+	if (count>MACRO_MAX) count=MACRO_MAX;
+	for (n=0; n<count; n++) if (list[n]==SK_LIGHT_ || (list[n]>=0 && list[n]<MAXSKILL && pl.skill[list[n]][0])) known++;
+	if (!known) { xlog(0,"You don't know any of this macro's skills."); return; }
+	memset(&mac,0,sizeof(mac));
+	memcpy(mac.list,list,count*sizeof(int));
+	mac.count=count;
+	mac.on=1;
+	mac.target=target;
+	mac.unselect=unselect;
+	mac.t=GetTickCount();
+	bishop_check_gear();
+}
+
+// who it selects first: 0 yourself, 1 no one (your target as it is), 2 your Ghost
+// Companion, 3 the nearest enemy; unselect: select no one when it's done
+static void macro_run(int who,int unselect,const int *list,int count)
+{
+	int c;
+
+	if (count>MACRO_MAX) count=MACRO_MAX;
+	if (!count) return;
+	if (who==1 && !selected_char) { xlog(0,"You have no one selected."); return; }
+	if (who==2 || who==3) {
+		memcpy(pend.list,list,count*sizeof(int));
+		pend.n=count;
+		pend.unselect=unselect;
+		if (who==2) gc_select(1); else enemy_select(1);
+		return;
+	}
+	if (who==0) {
+		if (map) { c=screen_renderdist/2; selected_char=map[c+c*screen_renderdist].ch_nr; }
+		macro_begin(0,list,count,unselect);
+		return;
+	}
+	macro_begin(selected_char,list,count,unselect);
+}
+
+// the app's macro buttons: who and unselect (as macro_run), skills "21,17,18"
+// (server skill numbers, in order)
+EMSCRIPTEN_KEEPALIVE void ui_macro(int who,int unselect,const char *skills)
+{
+	int list[MACRO_MAX],n=0;
+	char *e;
+	long v;
+
+	while (skills && *skills && n<MACRO_MAX) {
+		v=strtol(skills,&e,10);
+		if (e==skills) { skills++; continue; }
+		list[n++]=(int)v;
+		skills=e;
+	}
+	macro_run(who,unselect,list,n);
+}
+
+// an extra spell button set to a built-in macro (300 + its number)
+static void macro_start(int macro)
+{
+	int n;
+
+	if (macro<0 || macro>=MACRO_COUNT) return;
+	for (n=0; macro_skills[macro][n]; n++) ;
+	macro_run(macro==MACRO_SELF ? 0 : macro==MACRO_OTHER ? 1 : 2,0,macro_skills[macro],n);
+}
+
+// leave a step out: a skill you don't know, or a buff the Bishop's Bless already cast
+static int macro_skip(int sk)
+{
+	if (sk==SK_LIGHT_) return 0;
+	if (sk<0 || sk>=MAXSKILL || pl.skill[sk][0]==0) return 1;
+	if (bishop==1 && (sk==SK_PROTECT_ || sk==SK_ENHANCE_)) return 1;
+	return 0;
+}
+
+static void macro_tick(void)
+{
+	unsigned int now=GetTickCount();
+	int sk;
+
+	if (!mac.on) return;
+
+	if (mac.sent) {
+		if (exhausted()) {
+			if (!mac.saw_exhaust && mac.target==0 && mac.list[mac.step]==SK_BLESS_) bishop_learn();
+			mac.saw_exhaust=1; mac.t=now;
+			return;
+		}
+		if (mac.saw_exhaust) {			// it went off and the exhaustion is over
+			if (now-mac.t<MACRO_SETTLE) return;
+		} else if (now-mac.t<MACRO_TIMEOUT) return;	// not gone off yet
+		mac.sent=0; mac.saw_exhaust=0;
+		mac.step++; mac.retries=0;
+	}
+
+	if (exhausted()) return;			// from something cast before the macro
+
+	// the next buff this character knows
+	while (mac.step<mac.count && macro_skip(mac.list[mac.step])) mac.step++;
+	if (mac.step>=mac.count) {
+		mac.on=0;
+		if (mac.unselect) selected_char=0;
+		return;
+	}
+	sk=mac.list[mac.step];
+
+	if (sk==SK_BLESS_ && mac.target==0) {
+		mac.before[0]=buff_left(BUF_SPR_PROTECT_);
+		mac.before[1]=buff_left(BUF_SPR_ENHANCE_);
+	}
+
+	cmd3(CL_CMD_SKILL,sk,mac.target,1);
+	mac.sent=1;
+	mac.t=now;
+}
+
+// the cast that's out lost its focus: no exhaustion comes, so send the same buff again
+static void macro_lost_focus(void)
+{
+	if (!mac.on || !mac.sent || mac.saw_exhaust) return;
+	if (mac.retries>=MACRO_RETRIES) return;	// let it time out and move on
+	mac.retries++;
+	mac.sent=0;	// macro_tick sends this step again
+}
+
+
+#define QMAX 32
+static int q[QMAX][4],qn=0;
+
+EMSCRIPTEN_KEEPALIVE void ui_queue(int op,int a,int b,int c)
+{
+	if (op==A_MODE) { ui_mode=a; ui_lock=b; return; }	// pure UI state, no need to wait
+	if (qn<QMAX) { q[qn][0]=op; q[qn][1]=a; q[qn][2]=b; q[qn][3]=c; qn++; }
+}
+
+/* ------------------------------------------------------------ the Pent button: the nearest unlit pentagram */
+
+// A pentagram's sprite on the map: the server sends sprite[I_A] while it is
+// lit and sprite[I_I] while not (svr_tick.c), from the driver 33 templates in
+// Source/Server/.dat/titem.dat. Returns 1 unlit, 2 lit, 0 not a pentagram.
+static int pent_sprite(int s)
+{
+	static const short unlit[]={644,650,653,656,664,666,668,673,677,681,685};
+	int n;
+
+	for (n=0; n<(int)(sizeof(unlit)/sizeof(unlit[0])); n++) {
+		if (s==unlit[n]) return 1;
+		if (s==unlit[n]-1) return 2;
+	}
+	if (s>=16674 && s<=16687) return (s&1) ? 2 : 1;
+	return 0;
+}
+
+// Pents a tap already went for while you stood still: the server gave up on
+// the walk (one behind a wall can be near by air but too far to walk), so the
+// next tap goes for the next one.
+#define PENT_TRIED	8
+static int pent_tried[PENT_TRIED][2],pent_ntried=0;
+static int pent_from_x=-1,pent_from_y=-1;	// where you stood for those taps
+static time_t pent_tap=0;
+
+static int pent_was_tried(int x,int y)
+{
+	int n;
+	for (n=0; n<pent_ntried; n++) if (pent_tried[n][0]==x && pent_tried[n][1]==y) return 1;
+	return 0;
+}
+
+// Finds the unlit pentagram nearest to you on the playfield and queues a use
+// of it (the server walks you there, as with a click on it). Tapping again
+// without having moved skips to the next nearest.
+// Returns {"unlit":n,"lit":n,"skip":n} for the pentagrams in sight
+// (skip: how many were passed over as tried; 0 again once all were).
+EMSCRIPTEN_KEEPALIVE const char *ui_pent_next(void)
+{
+	int x,y,m,d,dd,cx,k,best=-1,bd=0,unlit=0,lit=0,me,pass,skip=0;
+
+	begin();
+	if (map) {
+		cx=screen_renderdist/2;
+		me=cx+cx*screen_renderdist;
+		// moved, or a while since the last tap: start over from the nearest
+		if (map[me].x!=pent_from_x || map[me].y!=pent_from_y || time(NULL)-pent_tap>10) pent_ntried=0;
+		pent_from_x=map[me].x; pent_from_y=map[me].y; pent_tap=time(NULL);
+		dd=(screen_renderdist-screen_viewsize)/2;
+		// pass 0 leaves out the pents already tried; if that leaves none, pass 1 starts the round over
+		for (pass=0; pass<2 && best<0; pass++) {
+			if (pass==1) { if (!pent_ntried) break; pent_ntried=0; }
+			unlit=lit=skip=0;
+			// the tiles map_tile() accepts: the playfield, not the black beyond it
+			for (y=dd+view_subedges+3; y<=screen_renderdist-dd-3; y++) {
+				for (x=dd+3; x<=screen_renderdist-dd-view_subedges-3; x++) {
+					m=x+y*screen_renderdist;
+					if (!(map[m].flags&ISITEM) || !(k=pent_sprite(map[m].it_sprite))) continue;
+					if (k==2) { lit++; continue; }
+					unlit++;
+					if (pent_was_tried(map[m].x,map[m].y)) { skip++; continue; }
+					d=(x-cx)*(x-cx)+(y-cx)*(y-cx);
+					if (best<0 || d<bd) { best=m; bd=d; }
+				}
+			}
+		}
+		if (best>=0) {
+			ui_queue(A_PENT,map[best].x,map[best].y,0);
+			if (pent_ntried<PENT_TRIED) { pent_tried[pent_ntried][0]=map[best].x; pent_tried[pent_ntried][1]=map[best].y; pent_ntried++; }
+		}
+	}
+	put("{\"unlit\":%d,\"lit\":%d,\"skip\":%d}",unlit,lit,skip);
+	return out;
+}
+
+// actions on a backpack / equipment slot, mirroring mouse_inventory()
+enum { IA_USE, IA_TAKE, IA_LOOK, IA_SPLIT_SELL, IA_SHORTCUT, IA_DONATE };
+
+static void do_inv(int slot,int action)
+{
+	if (slot<0 || slot>=MAXITEMS) return;
+	switch (action) {
+		case IA_USE:  cmd3(CL_CMD_INV,6,slot,selected_char); break;
+		case IA_TAKE: cmd3(CL_CMD_INV,0,slot,selected_char); break;
+		case IA_LOOK: cmd3(CL_CMD_INV_LOOK,slot,0,selected_char); break;
+		case IA_SPLIT_SELL:
+			if (show_shop && show_shop!=110 && show_shop!=111 && show_shop<112) cmd3(CL_CMD_QSHOP,shop.nr,slot,dept_page);
+			else cmd3(CL_CMD_INV,3,slot,selected_char);
+			break;
+		case IA_SHORTCUT:
+			last_skill=100+slot;
+			xlog(6,"Inventory slot %d selected for a shortcut. Long-press a spell button and choose Assign.",slot);
+			break;
+		case IA_DONATE: {
+			// take it in hand (swapping with anything already held) and use
+			// the shrine with it, as the desktop does with the item on the cursor
+			int m=facing_shrine();
+			if (m<0 || !pl.item[slot]) break;
+			cmd3(CL_CMD_INV,0,slot,selected_char);
+			cmd(CL_CMD_USE,map[m].x,map[m].y);
+			break;
+		}
+	}
+}
+
+static void do_worn(int slot,int action)
+{
+	if (slot<0 || slot>=13) return;
+	switch (action) {
+		case IA_USE:  cmd3(CL_CMD_INV,5,slot,selected_char); break;
+		case IA_TAKE: cmd3(CL_CMD_INV,1,slot,selected_char); break;
+		case IA_LOOK: cmd3(CL_CMD_INV,7,slot,selected_char); break;
+		case IA_SHORTCUT:
+			last_skill=200+slot;
+			xlog(6,"Equipment slot selected for a shortcut. Long-press a spell button and choose Assign.");
+			break;
+	}
+}
+
+// raise/lower through the desktop stat box logic (it keeps the point bookkeeping)
+static void do_stat(int row,int dir,int times)
+{
+	int save_pos=skill_pos,save_hud=hudmode,y,n;
+
+	hudmode=0;
+	if (row>=100) {
+		skill_pos=row-100;
+		y=2+8*14+7;
+	} else y=2+row*14+7;
+	for (n=0; n<times && n<100; n++) mouse_statbox(dir>0 ? 165 : 180,y,MS_LB_UP);
+	skill_pos=save_pos;
+	hudmode=save_hud;
+}
+
+// the buttons of the notices, as mouse_motd() / mouse_book() in inter.c
+static void do_note(int what)
+{
+	switch (what) {
+		case 0:	// [X]: a closed new player notice skips the tutorials, a closed tutorial counts as done
+			if (show_newp) cmd1(CL_CMD_MOTD,16);
+			if (show_tuto) cmd1(CL_CMD_MOTD,show_tuto);
+			show_motd=show_newp=show_tuto=show_book=0;
+			noshop=QSIZE*3;
+			break;
+		case 1:	// OK
+			if (show_newp) { cmd1(CL_CMD_MOTD,16); show_newp=0; noshop=QSIZE*3; }
+			else if (show_motd) { show_motd=0; noshop=QSIZE*3; }
+			break;
+		case 2:	// the new player notice's Tutorial button
+			if (show_newp) {
+				show_newp=0;
+				show_tuto=1; tuto_page=1; tuto_max=3;
+				play_sound("sfx\\click.wav",CLICKVOL,0);
+			}
+			break;
+		case 3:
+		case 4:
+			if (!show_tuto && !show_book) break;
+			if (what==3 ? tuto_page>1 : tuto_page<tuto_max) {
+				tuto_page+=what==3 ? -1 : 1;
+				play_sound("sfx\\click.wav",CLICKVOL,0);
+			}
+			break;
+	}
+}
+
+static void run(int *c)
+{
+	int save_pos,save_hud;
+	extern HWND desk_hwnd;
+
+	switch (c[0]) {
+		case A_MAP:      aim.on=0; mobile_click(c[1],c[2],c[3]>>8,c[3]&255); break;
+		case A_MAPLOCK:  map_locked(c[1],c[2],c[3]); break;
+		case A_INV:      do_inv(c[1],c[2]); break;
+		case A_WORN:     do_worn(c[1],c[2]); break;
+		case A_GOLD:     cmd3(CL_CMD_INV,2,c[1]==0 ? 1000000 : c[1]==1 ? 100000 : 10000,selected_char); break;
+		case A_TRASH:    cmd3(CL_CMD_INV,9,0,selected_char); break;
+		case A_GEARSWAP: cmd3(CL_CMD_INV,9,1,selected_char); break;
+		case A_STAT:     do_stat(c[1],c[2],c[3]); break;
+		case A_UPDATE:
+			save_hud=hudmode; hudmode=0;
+			mouse_statbox(160,263,MS_LB_UP);	// the Update button
+			hudmode=save_hud;
+			break;
+		case A_SKILL:
+			if (c[1]<0 || c[1]>=MAXSKILL) break;
+			if (c[2]==0) cmd3(CL_CMD_SKILL,skilltab[c[1]].nr,selected_char,skilltab[c[1]].attrib[0]);
+			else if (c[2]==2) cmd3(CL_CMD_SKILL,skilltab[c[1]].nr,selected_char ? selected_char : pl.attack_cn,skilltab[c[1]].attrib[0]);
+			else {	// describe (and select for a shortcut), like right-clicking it
+				save_pos=skill_pos; save_hud=hudmode;
+				skill_pos=c[1]; hudmode=0;
+				mouse_statbox2(50,118+7,MS_RB_UP);
+				skill_pos=save_pos; hudmode=save_hud;
+			}
+			break;
+		case A_ATTRINFO:
+			save_hud=hudmode; hudmode=0;
+			mouse_statbox2(50,5+c[1]*14+7,MS_RB_UP);
+			hudmode=save_hud;
+			break;
+		case A_XBUTTON:
+			if (c[1]<0 || c[1]>=20) break;
+			if (c[2]==0) button_command(16+c[1]);
+			else button_help(16+c[1]);
+			break;
+		case A_BUTTON:   button_command(c[1]); break;
+		case A_UNTARGET: selected_char=0; break;
+		case A_LOOKCHAR: if (selected_char) { cmd1(CL_CMD_LOOK,selected_char); noshop=0; } break;	// as a right click on them (inter.c)
+		case A_SELECTGC: pend.n=0; gc_select(1); break;
+		case A_PENT:     cmd(CL_CMD_USE,c[1],c[2]); break;	// as a click on it (inter.c mouse_mapbox)
+		case A_KEY:      MainWndProc(desk_hwnd,WM_KEYDOWN,c[1],0); break;
+		// the shop / depot clicks of mouse_shop() and mouse_depot() in inter.c
+		case A_SHOP:
+			if (!show_shop || show_shop>105 || c[1]<0 || c[1]>=62) break;
+			if (c[2]==1) cmd(CL_CMD_SHOP,shop.nr,c[1]+62);
+			else if (c[2]==2 && show_shop<=101) cmd(CL_CMD_SHOP,shop.nr,c[1]+124);
+			else cmd(CL_CMD_SHOP,shop.nr,c[1]);
+			break;
+		case A_DEPOT:
+			if (show_shop!=112 || c[1]<0 || c[1]>=64 || dept_page>=8) break;
+			cmd(CL_CMD_SHOP,shop.nr,dept_page*64+c[1]+(c[2]==1 ? 8*64 : 0));
+			break;
+		case A_DEPOTPAGE:
+			if (c[1]>=0 && c[1]<8) dept_page=c[1];
+			break;
+		case A_QSHOP:
+			if (!show_shop || show_shop==110 || show_shop==111 || c[1]<0 || c[1]>=MAXITEMS) break;
+			cmd3(CL_CMD_QSHOP,shop.nr,c[1],dept_page);
+			break;
+		case A_SHOPCLOSE:
+			if (show_shop) { show_shop=0; noshop=QSIZE*3; }
+			break;
+		case A_NOTE:     do_note(c[1]); break;
+		case A_PENTS:    pents_request(); break;
+		case A_QUESTS:   quests_request(); break;
+		case A_META:     got_meta=1; cmd1s(CL_CMD_META,0); break;	// again each time: a card can rename some
+		// the clicks of mouse_wps() in inter.c
+		case A_WPS:
+			if (!show_wps || c[1]<0 || c[1]>=32) break;
+			if (c[2]==1) cmd1(CL_CMD_WPS,c[1]+32);
+			else {
+				cmd1(CL_CMD_WPS,c[1]);
+				if (pl.waypoints&(1u<<c[1])) { show_wps=0; noshop=QSIZE*3; }
+			}
+			break;
+		case A_WPSCLOSE:
+			if (show_wps) show_wps=0;
+			break;
+		case A_XUSE:
+			if (c[1]<0) break;
+			if (c[1]>=300) macro_start(c[1]-300);
+			else if (c[1]<60)       cmd3(CL_CMD_SKILL,c[1],selected_char,1);
+			else if (c[1]>=200) cmd3(CL_CMD_INV,5,c[1]-200,selected_char);
+			else if (c[1]>=100) cmd3(CL_CMD_INV,6,c[1]-100,selected_char);
+			break;
+	}
+}
+
+// from mobile_tick(), inside the game loop
+void mobile_ui_tick(void)
+{
+	int c[4];
+
+	macro_tick();
+
+	while (qn) {	// pop first: run() can pump events and get back here
+		memcpy(c,q[0],sizeof(c));
+		memmove(q,q+1,(qn-1)*sizeof(q[0]));
+		qn--;
+		run(c);
+	}
+}

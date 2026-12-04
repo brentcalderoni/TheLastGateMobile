@@ -1,0 +1,115 @@
+# XcodeGen spec for the native iOS app. TheLastGate.xcodeproj is generated from this:
+#   brew install xcodegen && xcodegen      (run in Source/Client/ios)
+# Run ./fetch-deps.sh once first (SDL2 and libpng).
+name: TheLastGate
+options:
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: false
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: ""   # set your team in Xcode (Signing & Capabilities) to run on a device
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: NO   # bundle-game.sh reads ../../Resources
+targets:
+  TheLastGate:
+    type: application
+    platform: iOS
+    sources:
+      - path: TheLastGate
+      # the game: the same C sources as the Linux and browser clients (see ../ios.c)
+      - path: ..
+        name: Game
+        includes:
+          - "ios.c"
+          - "sdl_main.c"
+          - "launcher.c"
+          - "sdl_sound.c"
+          - "main.c"
+          - "engine.c"
+          - "inter.c"
+          - "socket.c"
+          - "dd.c"
+          - "conv.c"
+          - "options.c"
+          - "mobile.c"
+          - "mobile_ui.c"
+          - "platform.h"
+          - "common.h"
+          - "inter.h"
+      - path: deps/libpng
+        name: libpng
+        includes:
+          - "png.c"
+          - "pngerror.c"
+          - "pngget.c"
+          - "pngmem.c"
+          - "pngpread.c"
+          - "pngread.c"
+          - "pngrio.c"
+          - "pngrtran.c"
+          - "pngrutil.c"
+          - "pngset.c"
+          - "pngtrans.c"
+          - "pngwio.c"
+          - "pngwrite.c"
+          - "pngwtran.c"
+          - "pngwutil.c"
+    dependencies:
+      - framework: deps/SDL2.xcframework
+        embed: true
+      - sdk: libz.tbd
+    settings:
+      base:
+        PRODUCT_NAME: TheLastGate
+        PRODUCT_BUNDLE_IDENTIFIER: com.thelastgate.client
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: TheLastGate/TheLastGate-Bridging-Header.h
+        GCC_C_LANGUAGE_STANDARD: gnu11
+        # 1: leave out keeping the explored map between runs (platform.h)
+        TLG_NO_MAP_EXTRAS: "0"
+        # graphics and sounds: server (Resources/Server Files, what the live server's client ships) or vanilla (Packaged Files)
+        TLG_GAME_DATA: server
+        GCC_PREPROCESSOR_DEFINITIONS: ["$(inherited)", "TLG_SDL=1", "TLG_IOS=1", "PNG_ARM_NEON_OPT=0",
+                                       "TLG_NO_MAP_EXTRAS=$(TLG_NO_MAP_EXTRAS)"]
+        HEADER_SEARCH_PATHS: ["$(SRCROOT)/deps/SDL2/include", "$(SRCROOT)/deps/libpng"]
+        # the game's C is old; same allowances as Makefile.linux / Makefile.web
+        GCC_WARN_INHIBIT_ALL_WARNINGS: YES
+        OTHER_CFLAGS: ["-fno-strict-aliasing", "-fwrapv", "-Wno-implicit-int", "-Wno-int-conversion",
+                       "-Wno-incompatible-pointer-types", "-Wno-incompatible-function-pointer-types",
+                       "-Wno-deprecated-non-prototype", "-Wno-return-type"]
+    postCompileScripts:
+      - name: Bundle game data
+        script: '"$SRCROOT/bundle-game.sh"'
+        basedOnDependencyAnalysis: false
+    info:
+      path: TheLastGate/Info.plist
+      properties:
+        CFBundleDisplayName: The Last Gate
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIStatusBarHidden: true
+        UIRequiresFullScreen: true
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+          - UIInterfaceOrientationPortrait
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+        # character files, so the Load picker can offer just those
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.thelastgate.character
+            UTTypeDescription: The Last Gate Character
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [moa]

@@ -1,0 +1,422 @@
+/*
+ * Bridge.swift - the native side of ios.c.
+ *
+ * SDL owns the app (UIApplication and its delegate) and runs the game loop on
+ * the main thread. Once its window exists, ios.c calls tlg_ui_attach() and
+ * the SwiftUI interface is laid over SDL's view. UIKit (and so this
+ * interface) runs whenever the game loop pumps SDL events, so everything here
+ * is on the main thread, between two steps of the game loop.
+ */
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+
+// MARK: - called from C (ios.c)
+
+@_cdecl("tlg_ui_attach")
+public func tlg_ui_attach(_ window: UnsafeMutableRawPointer?) {
+	guard let window else { return }
+	let w = Unmanaged<UIWindow>.fromOpaque(window).takeUnretainedValue()
+	MainActor.assumeIsolated { Overlay.attach(to: w) }
+}
+
+@_cdecl("tlg_ui_haptic")
+public func tlg_ui_haptic(_ ms: Int32) {
+	MainActor.assumeIsolated { Haptics.tap(ms >= 20 ? .medium : .light) }
+}
+
+@_cdecl("tlg_ui_map_menu")
+public func tlg_ui_map_menu(_ x: Float, _ y: Float, _ gx: Int32, _ gy: Int32, _ json: UnsafePointer<CChar>?) {
+	guard let json else { return }
+	let s = String(cString: json)
+	MainActor.assumeIsolated {
+		GameModel.shared.mapMenu(at: CGPoint(x: CGFloat(x), y: CGFloat(y)), gx: Int(gx), gy: Int(gy), json: s)
+	}
+}
+
+@_cdecl("tlg_ui_login_show")
+public func tlg_ui_login_show(_ on: Int32) {
+	MainActor.assumeIsolated { GameModel.shared.showLogin(on != 0) }
+}
+
+@_cdecl("tlg_ui_game_show")
+public func tlg_ui_game_show(_ on: Int32) {
+	MainActor.assumeIsolated { GameModel.shared.showGame(on != 0) }
+}
+
+@_cdecl("tlg_ui_pick_file")
+public func tlg_ui_pick_file(_ dest: UnsafePointer<CChar>?) {
+	guard let dest else { app_file_done(0); return }
+	let path = String(cString: dest)
+	MainActor.assumeIsolated { Files.shared.pick(to: URL(fileURLWithPath: path)) }
+}
+
+@_cdecl("tlg_ui_export_file")
+public func tlg_ui_export_file(_ path: UnsafePointer<CChar>?, _ name: UnsafePointer<CChar>?) {
+	guard let path, let name else { return }
+	let p = String(cString: path), n = String(cString: name)
+	MainActor.assumeIsolated { Files.shared.export(URL(fileURLWithPath: p), as: n) }
+}
+
+@_cdecl("tlg_ui_share_file")
+public func tlg_ui_share_file(_ path: UnsafePointer<CChar>?) {
+	guard let path else { return }
+	let p = String(cString: path)
+	MainActor.assumeIsolated { Files.shared.share(URL(fileURLWithPath: p)) }
+}
+
+// MARK: - the overlay
+
+@MainActor
+enum Overlay {
+	private(set) static var host: UIViewController?
+
+	static func attach(to window: UIWindow) {
+		guard host == nil, let root = window.rootViewController else { return }
+		let h = UIHostingController(rootView: RootView().environmentObject(GameModel.shared))
+		h.view.backgroundColor = .clear
+		h.view.isMultipleTouchEnabled = true
+		root.addChild(h)
+		h.view.frame = root.view.bounds
+		h.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+		root.view.addSubview(h.view)
+		h.didMove(toParent: root)
+		host = h
+		Background.shared.start()
+	}
+
+	/// where pickers and share sheets are presented from
+	static var presenter: UIViewController? {
+		var vc = host?.parent ?? host
+		while let p = vc?.presentedViewController, !p.isBeingDismissed { vc = p }
+		return vc
+	}
+}
+
+// MARK: - touches on the map -> mobile.c (as SDL finger events)
+
+struct TouchSurface: UIViewRepresentable {
+	func makeUIView(context: Context) -> TouchSurfaceView { TouchSurfaceView() }
+	func updateUIView(_ view: TouchSurfaceView, context: Context) {}
+}
+
+final class TouchSurfaceView: UIView {
+	// touches that began while a panel or menu was open: a tap only closes it
+	// (never a click on the map), but holding still opens the map's radial menu
+	private var quiet = Set<ObjectIdentifier>()
+	// touches that began on a control over the map (GameModel.mapBlockers): the map never hears of them
+	private var ignored = Set<ObjectIdentifier>()
+	// where each touch started (window coordinates) and when, for GameModel.mapClaims
+	private var starts: [ObjectIdentifier: (p: CGPoint, at: TimeInterval)] = [:]
+
+	/// a control over the map took this touch after all (GameModel.claimMapTouch)
+	private func claimed(_ t: UITouch) -> Bool {
+		guard let s = starts[ObjectIdentifier(t)] else { return false }
+		let claims = MainActor.assumeIsolated { GameModel.shared.mapClaims }
+		return claims.contains { $0.at >= s.at - 0.5 && $0.rect.insetBy(dx: -8, dy: -8).contains(s.p) }
+	}
+
+	override init(frame: CGRect) {
+		super.init(frame: frame)
+		isMultipleTouchEnabled = true
+		backgroundColor = .clear
+	}
+
+	required init?(coder: NSCoder) { fatalError() }
+
+	// a long press on the map opened a radial menu: the same finger picks from it
+	private func radial(_ touches: Set<UITouch>, ended: Bool) {
+		MainActor.assumeIsolated {
+			let m = GameModel.shared
+			guard m.radial?.owner == "map", let window, let t = touches.first else { return }
+			let p = t.location(in: window)
+			if ended { m.radialEnd(p) } else { m.radialMove(p) }
+		}
+	}
+
+	private func send(_ touches: Set<UITouch>, _ phase: Int32) {
+		guard let window else { return }
+		let size = window.bounds.size
+		guard size.width > 0, size.height > 0 else { return }
+		for t in touches {
+			let p = t.location(in: window)
+			let id = Int64(Int(bitPattern: Unmanaged.passUnretained(t).toOpaque()))	// the same UITouch for the whole gesture
+			app_touch(phase, id, Float(p.x / size.width), Float(p.y / size.height))
+		}
+	}
+
+	/// leave out the touches that belong to a control over the map
+	private func mine(_ touches: Set<UITouch>) -> Set<UITouch> {
+		touches.filter { !ignored.contains(ObjectIdentifier($0)) }
+	}
+
+	override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+		let blockers = MainActor.assumeIsolated { Array(GameModel.shared.mapBlockers.values) }
+		var touches = touches
+		if let window {
+			for t in touches {
+				let p = t.location(in: window)
+				if blockers.contains(where: { $0.insetBy(dx: -4, dy: -4).contains(p) }) {
+					ignored.insert(ObjectIdentifier(t))
+					touches.remove(t)
+				}
+			}
+		}
+		guard !touches.isEmpty else { return }
+		MainActor.assumeIsolated { GameModel.shared.mapTouched() }	// touch play: the touchpad's cursor steps aside
+		if let window {
+			for t in touches { starts[ObjectIdentifier(t)] = (t.location(in: window), t.timestamp) }
+		}
+		// While a panel or menu is open a tap elsewhere only closes it (the SwiftUI
+		// layer above does that), so such a touch ends without a click (below).
+		// It still goes to mobile.c: holding it opens the map's radial menu, which
+		// closes the panels first (GameModel.mapMenu).
+		let fresh = (event?.allTouches?.count ?? touches.count) == touches.count	// no other finger down
+		let blocked = MainActor.assumeIsolated { () -> Bool in
+			let m = GameModel.shared
+			// a radial menu with no finger on it any more (its touch was lost): don't let it stick
+			if fresh, m.radial != nil { m.radialCancel(owner: m.radial!.owner) }
+			return m.sheet != nil || m.drawerOpen || m.menu != nil || m.radial != nil || m.assign != nil
+		}
+		if blocked { for t in touches { quiet.insert(ObjectIdentifier(t)) } }
+		send(touches, 0)
+	}
+	override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+		let touches = mine(touches)
+		guard !touches.isEmpty else { return }
+		radial(touches, ended: false)
+		send(touches, 1)
+	}
+	override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+		let all = touches
+		let touches = mine(touches)
+		for t in all { ignored.remove(ObjectIdentifier(t)) }
+		guard !touches.isEmpty else { return }
+		radial(touches, ended: true)
+		let q = touches.filter { quiet.contains(ObjectIdentifier($0)) || claimed($0) }
+		for t in touches { quiet.remove(ObjectIdentifier(t)); starts[ObjectIdentifier(t)] = nil }
+		if !q.isEmpty { send(q, 3) }	// ends without a tap
+		let rest = touches.subtracting(q)
+		if !rest.isEmpty { send(rest, 2) }
+	}
+	override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+		// iOS took the touch away (e.g. the interface above recognized it): never a tap
+		let all = touches
+		let touches = mine(touches)
+		for t in all { ignored.remove(ObjectIdentifier(t)) }
+		guard !touches.isEmpty else { return }
+		for t in touches { quiet.remove(ObjectIdentifier(t)); starts[ObjectIdentifier(t)] = nil }
+		MainActor.assumeIsolated { GameModel.shared.radialCancel(owner: "map") }
+		send(touches, 3)
+	}
+}
+
+// MARK: - keeping the connection while in the background
+
+/// When the player swipes away, iOS suspends the app after a few seconds. Ask
+/// for background time instead (iOS grants about 30 seconds): the game loop
+/// keeps running, without drawing, so the game stays connected and nobody
+/// notices a short trip to another app. If it takes longer, the game logs in
+/// again when the app comes back (socket.c).
+@MainActor
+final class Background {
+	static let shared = Background()
+	private var task: UIBackgroundTaskIdentifier = .invalid
+	private var started = false
+
+	func start() {
+		guard !started else { return }
+		started = true
+		let nc = NotificationCenter.default
+		nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
+			MainActor.assumeIsolated { Background.shared.entered() }
+		}
+		nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
+			MainActor.assumeIsolated { Background.shared.returned() }
+		}
+	}
+
+	private func entered() {
+		app_note_background(1)
+		guard GameModel.shared.gameVisible, task == .invalid else { return }
+		task = UIApplication.shared.beginBackgroundTask(withName: "Stay connected") {
+			MainActor.assumeIsolated { Background.shared.end() }	// time's up: iOS suspends the app now
+		}
+	}
+
+	private func returned() {
+		app_note_background(0)
+		end()
+	}
+
+	private func end() {
+		if task != .invalid {
+			UIApplication.shared.endBackgroundTask(task)
+			task = .invalid
+		}
+	}
+}
+
+// MARK: - character files and screenshots
+
+/// Load and Save use the iOS Files pickers: character files (.moa) are read
+/// from and written to wherever the player chooses (iCloud Drive, On My
+/// iPhone, a USB drive...), not kept inside the app. They are the same files
+/// the Windows, Linux and browser clients use.
+@MainActor
+final class Files: NSObject, UIDocumentPickerDelegate {
+	static let shared = Files()
+	static let moaType = UTType(importedAs: "com.thelastgate.character")
+
+	private var done: (([URL]?) -> Void)?
+
+	func pick(to dest: URL) {
+		let types = [Self.moaType, UTType(filenameExtension: "moa")].compactMap { $0 }
+		let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
+		picker.allowsMultipleSelection = false
+		present(picker) { urls in
+			var ok = false
+			if let url = urls?.first {
+				let fm = FileManager.default
+				try? fm.removeItem(at: dest)
+				ok = (try? fm.copyItem(at: url, to: dest)) != nil
+				try? fm.removeItem(at: url)
+			}
+			app_file_done(ok ? 1 : 0)
+		}
+	}
+
+	func export(_ file: URL, as name: String) {
+		guard let copy = tempCopy(of: file, named: name) else { return }
+		let picker = UIDocumentPickerViewController(forExporting: [copy], asCopy: true)
+		present(picker) { _ in try? FileManager.default.removeItem(at: copy.deletingLastPathComponent()) }
+	}
+
+	func share(_ file: URL) {
+		guard let copy = tempCopy(of: file, named: file.lastPathComponent), let top = Overlay.presenter else { return }
+		let sheet = UIActivityViewController(activityItems: [copy], applicationActivities: nil)
+		sheet.completionWithItemsHandler = { _, _, _, _ in
+			try? FileManager.default.removeItem(at: copy.deletingLastPathComponent())
+		}
+		if let pop = sheet.popoverPresentationController {	// iPad
+			pop.sourceView = top.view
+			pop.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 1, height: 1)
+			pop.permittedArrowDirections = []
+		}
+		top.present(sheet, animated: true)
+	}
+
+	// the game deletes its file right after handing it over
+	private func tempCopy(of file: URL, named name: String) -> URL? {
+		let fm = FileManager.default
+		let dir = fm.temporaryDirectory.appendingPathComponent("out-\(UUID().uuidString)", isDirectory: true)
+		let safe = (name as NSString).lastPathComponent
+		let dest = dir.appendingPathComponent(safe.isEmpty ? file.lastPathComponent : safe)
+		do {
+			try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+			try fm.copyItem(at: file, to: dest)
+			return dest
+		} catch {
+			NSLog("[TLG] could not copy %@: %@", file.path, error.localizedDescription)
+			return nil
+		}
+	}
+
+	private func present(_ picker: UIDocumentPickerViewController, done: @escaping ([URL]?) -> Void) {
+		guard self.done == nil, let top = Overlay.presenter else { done(nil); return }
+		self.done = done
+		picker.delegate = self
+		top.present(picker, animated: true)
+	}
+
+	private func finish(_ urls: [URL]?) {
+		let d = done
+		done = nil
+		d?(urls)
+	}
+
+	nonisolated func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+		MainActor.assumeIsolated { finish(urls) }
+	}
+
+	nonisolated func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+		MainActor.assumeIsolated { finish(nil) }
+	}
+}
+
+// MARK: - small things
+
+@MainActor
+enum Haptics {
+	static func tap(_ style: UIImpactFeedbackGenerator.FeedbackStyle = .light) {
+		UIImpactFeedbackGenerator(style: style).impactOccurred()
+	}
+	static func select() {
+		UISelectionFeedbackGenerator().selectionChanged()
+	}
+}
+
+/// Game sprites (items, buffs) as images, from ui_sprite() in dd.c.
+@MainActor
+enum Sprites {
+	private static var cache: [Int: UIImage?] = [:]
+
+	static func image(_ nr: Int) -> UIImage? {
+		guard nr > 0 else { return nil }
+		if let c = cache[nr] { return c }
+		let img = ui_sprite(Int32(nr)).flatMap { rgbaImage($0) }
+		cache[nr] = img
+		return img
+	}
+
+	private static var trimmedCache: [Int: UIImage?] = [:]
+
+	/// The sprite cut down to its visible pixels. Buff icons are small pictures in the
+	/// top-left corner of a full tile, so they need this to sit centered.
+	static func trimmed(_ nr: Int) -> UIImage? {
+		if let c = trimmedCache[nr] { return c }
+		let img = image(nr).flatMap(trimTransparent)
+		trimmedCache[nr] = img
+		return img
+	}
+}
+
+/// The image cropped to the box around its non-transparent pixels (unchanged if it's all transparent).
+func trimTransparent(_ img: UIImage) -> UIImage? {
+	guard let cg = img.cgImage, let data = cg.dataProvider?.data, let p = CFDataGetBytePtr(data),
+	      cg.bitsPerPixel == 32 else { return img }
+	let w = cg.width, h = cg.height, row = cg.bytesPerRow
+	var minX = w, minY = h, maxX = -1, maxY = -1
+	for y in 0..<h {
+		for x in 0..<w where p[y * row + x * 4 + 3] != 0 {
+			minX = min(minX, x); maxX = max(maxX, x)
+			minY = min(minY, y); maxY = max(maxY, y)
+		}
+	}
+	guard maxX >= 0, let c = cg.cropping(to: CGRect(x: minX, y: minY, width: maxX - minX + 1, height: maxY - minY + 1)) else { return img }
+	return UIImage(cgImage: c)
+}
+
+/// An image from the game's RGBA buffers: two ints (width, height), then the pixels.
+func rgbaImage(_ p: UnsafeMutablePointer<UInt8>) -> UIImage? {
+	let (w, h) = p.withMemoryRebound(to: Int32.self, capacity: 2) { (Int($0[0]), Int($0[1])) }
+	guard w > 0, h > 0, let provider = CGDataProvider(data: Data(bytes: p + 8, count: w * h * 4) as CFData),
+	      let cg = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+			       space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),
+			       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { return nil }
+	return UIImage(cgImage: cg)
+}
+
+struct SpriteView: View {
+	let nr: Int
+	var size: CGFloat = 32
+	var trim = false	// crop to the visible pixels first (buff icons)
+
+	var body: some View {
+		if let img = trim ? Sprites.trimmed(nr) : Sprites.image(nr) {
+			Image(uiImage: img).interpolation(.none).resizable().scaledToFit().frame(width: size, height: size)
+		} else {
+			Color.clear.frame(width: size, height: size)
+		}
+	}
+}

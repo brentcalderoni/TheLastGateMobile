@@ -1,0 +1,1758 @@
+/*
+ * Sheets.kt - the panels that slide in from the right: Bag, Hero (attributes
+ * and skills), Chat, Map, Look, Shop (shops, graves, the depot) Notice (message of the day,
+ * tutorials, books), Waypoints and Settings. Mostly the same contents and actions as the sheets in
+ * web/mobile-ui.js.
+ *
+ * The Android port of Sheets.swift. The Gear Guide is in Guide.kt, Settings
+ * (and the macro editor) in SettingsSheet.kt.
+ */
+package com.thelastgate.client
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.TextAutoSize
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import kotlin.math.hypot
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/** SwiftUI's .easeOut curve */
+internal val sheetEaseOut = CubicBezierEasing(0f, 0f, 0.58f, 1f)
+
+@Composable
+fun SheetHost() {
+	val m = GameModel
+	val sheet = m.sheet
+	val st = m.st
+	// what was shown last, so the panel can slide out with its contents
+	val last = remember { arrayOfNulls<Any>(2) }
+	if (sheet != null && st != null) { last[0] = sheet; last[1] = st }
+	Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+		AnimatedVisibility(
+			visible = sheet != null && st != null,
+			enter = slideInHorizontally(tween(180, easing = sheetEaseOut)) { it },
+			exit = slideOutHorizontally(tween(180, easing = sheetEaseOut)) { it },
+		) {
+			val s = (sheet ?: last[0]) as? Sheet ?: return@AnimatedVisibility
+			val gs = (st ?: last[1]) as? GameState ?: return@AnimatedVisibility
+			Box(
+				Modifier
+					.fillMaxHeight()
+					// the shadow to the left of the panel (radius 12, x -6)
+					.drawBehind {
+						val w = 18.dp.toPx()
+						drawRect(
+							Brush.horizontalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.5f)), startX = -w, endX = 0f),
+							topLeft = Offset(-w, 0f), size = Size(w, size.height),
+						)
+					}
+					.background(hex(0x100e14))	// to the screen's edges
+					.drawWithContent {
+						drawContent()
+						drawRect(Theme.line, size = Size(1.dp.toPx(), size.height))
+					}
+					// touches on the panel never fall through to the map
+					.pointerInput(Unit) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false) } },
+			) {
+				Column(
+					Modifier
+						.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
+						.width(m.sheetWidth.dp)
+						.fillMaxHeight()
+						.padding(horizontal = 10.dp, vertical = 8.dp),
+					verticalArrangement = Arrangement.spacedBy(6.dp),
+				) {
+					Row(
+						Modifier
+							.fillMaxWidth()
+							// as tall as the ☰ button (46×42, top right) and clear of it, so nothing below sits under it;
+							// on a tablet held sideways, below the row of panel buttons instead
+							.padding(top = if (m.wide) (PANEL_BUTTONS_HEIGHT + 6).dp else 0.dp)
+							.height(42.dp)
+							.padding(end = if (m.wide) 0.dp else 50.dp),
+						verticalAlignment = Alignment.CenterVertically,
+					) {
+						Text(sheetTitle(s, gs), fontFamily = FontFamily.Serif, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+							color = Theme.accent, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+						Spacer(Modifier.weight(1f))
+						val shape = RoundedCornerShape(8.dp)
+						Text("✕", fontSize = 17.sp, color = Theme.text,
+							modifier = Modifier
+								.background(Theme.button, shape)
+								.border(1.dp, Theme.line, shape)
+								.clickable { m.toggleSheet(null) }
+								.padding(horizontal = 10.dp, vertical = 5.dp))
+					}
+					Box(Modifier.weight(1f).fillMaxWidth()) {
+						when (s) {
+							Sheet.BAG -> BagSheet(gs)
+							Sheet.HERO -> HeroSheet(gs)
+							Sheet.CHAT -> ChatSheet()
+							Sheet.MAP -> MapSheet()
+							Sheet.LOOK -> LookSheet(gs.lookInfo)
+							Sheet.SHOP -> gs.shopInfo?.let { ShopSheet(gs, it) }
+							Sheet.NOTE -> gs.noteInfo?.let { NoteSheet(it) }
+							Sheet.WPS -> gs.waypoints?.let { WaypointSheet(it) }
+							Sheet.SETTINGS -> SettingsSheet(gs)
+							Sheet.GUIDE -> GuideSheet(gs)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+private fun sheetTitle(s: Sheet, st: GameState): String = when (s) {
+	Sheet.SHOP -> {
+		val sh = st.shopInfo
+		when {
+			sh == null -> "Shop"
+			sh.name.isNotEmpty() -> sh.name
+			sh.kind == ShopInfo.Kind.DEPOT -> "Depot"
+			sh.kind == ShopInfo.Kind.LOOT -> "Loot"
+			else -> "Shop"
+		}
+	}
+	Sheet.BAG -> "Bag"
+	Sheet.HERO -> "Character"
+	Sheet.CHAT -> "Chat"
+	Sheet.MAP -> "Map"
+	Sheet.LOOK -> "Look"
+	Sheet.NOTE -> when (st.noteInfo?.kind) {
+		NoteInfo.Kind.NEW_PLAYER -> "Welcome"
+		NoteInfo.Kind.TUTORIAL -> "Tutorial"
+		NoteInfo.Kind.BOOK -> "Book"
+		else -> "News"
+	}
+	Sheet.WPS -> "Waypoints"
+	Sheet.SETTINGS -> "Settings"
+	Sheet.GUIDE -> "Gear Guide"
+}
+
+// ---------------------------------------------------------------- small pieces the panels share
+
+@Composable
+internal fun SectionTitle(text: String, modifier: Modifier = Modifier) {
+	Text(text.uppercase(), fontSize = 11.sp, letterSpacing = 0.6.sp, color = Theme.dim,
+		modifier = modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp))
+}
+
+/** Text with the panels' usual options; minScale is SwiftUI's minimumScaleFactor. */
+@Composable
+internal fun PanelText(
+	text: String,
+	size: Float,
+	modifier: Modifier = Modifier,
+	color: Color = Theme.text,
+	weight: FontWeight = FontWeight.Normal,
+	mono: Boolean = false,
+	italic: Boolean = false,
+	maxLines: Int = Int.MAX_VALUE,
+	minScale: Float? = null,
+	align: TextAlign? = null,
+	tracking: Float = 0f,
+	shadow: Boolean = false,
+	serif: Boolean = false,
+	tabular: Boolean = false,	// SwiftUI's monospacedDigit
+) {
+	Text(
+		text,
+		modifier = modifier,
+		color = color,
+		autoSize = minScale?.let { TextAutoSize.StepBased(minFontSize = (size * it).sp, maxFontSize = size.sp, stepSize = 0.25.sp) },
+		fontSize = size.sp,
+		fontWeight = weight,
+		fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
+		fontFamily = if (mono) FontFamily.Monospace else if (serif) FontFamily.Serif else null,
+		letterSpacing = tracking.sp,
+		textAlign = align,
+		maxLines = maxLines,
+		overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
+		style = TextStyle(shadow = if (shadow) Shadow(Color.Black, Offset.Zero, 3f) else null,
+			fontFeatureSettings = if (tabular) "tnum" else null),
+	)
+}
+
+/** A tap without a pressed look (SwiftUI's onTapGesture). */
+internal fun Modifier.plainTap(act: () -> Unit): Modifier = clickable(interactionSource = null, indication = null, onClick = act)
+
+/** SwiftUI's ProgressView (a small spinner). */
+@Composable
+internal fun Spinner(size: Dp = 16.dp, color: Color = Theme.accent) {
+	CircularProgressIndicator(Modifier.size(size), color = color, strokeWidth = 2.dp)
+}
+
+/** SwiftUI's ViewThatFits(in: .horizontal): the first option whose natural width fits, else the last. */
+@Composable
+internal fun ViewThatFits(modifier: Modifier = Modifier, slack: Dp = 0.dp, vararg options: @Composable () -> Unit) {
+	SubcomposeLayout(modifier) { c ->
+		val loose = c.copy(minWidth = 0, minHeight = 0)
+		var chosen: List<androidx.compose.ui.layout.Measurable> = emptyList()
+		for ((i, opt) in options.withIndex()) {
+			val ms = subcompose(i, opt)
+			chosen = ms
+			if (i == options.lastIndex) break
+			val need = ms.maxOfOrNull { it.maxIntrinsicWidth(Constraints.Infinity) } ?: 0
+			if (need + slack.roundToPx() <= c.maxWidth) break
+		}
+		val ps = chosen.map { it.measure(loose) }
+		val w = (ps.maxOfOrNull { it.width } ?: 0).coerceIn(c.minWidth, c.maxWidth)
+		val h = (ps.maxOfOrNull { it.height } ?: 0).coerceIn(c.minHeight, c.maxHeight)
+		layout(w, h) { ps.forEach { it.place(0, 0) } }
+	}
+}
+
+/** A grid of fixed-size cells, the columns centered (LazyVGrid with .fixed columns). Not lazy:
+ *  it sits inside the panel's scrolling column. */
+@Composable
+internal fun FixedGrid(count: Int, columns: Int, cell: Dp, hSpacing: Dp = 4.dp, vSpacing: Dp = 4.dp, content: @Composable (Int) -> Unit) {
+	Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(vSpacing), horizontalAlignment = Alignment.CenterHorizontally) {
+		val rows = (count + columns - 1) / columns
+		for (r in 0 until rows) {
+			Row(horizontalArrangement = Arrangement.spacedBy(hSpacing), verticalAlignment = Alignment.Top) {
+				for (c in 0 until columns) {
+					val i = r * columns + c
+					Box(Modifier.width(cell), contentAlignment = Alignment.TopCenter) { if (i < count) content(i) }
+				}
+			}
+		}
+	}
+}
+
+/** A grid of equal flexible columns (LazyVGrid with .flexible columns). */
+@Composable
+internal fun FlexGrid(count: Int, columns: Int, hSpacing: Dp, vSpacing: Dp, modifier: Modifier = Modifier,
+		      cellAlignment: Alignment = Alignment.Center, content: @Composable (Int) -> Unit) {
+	Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(vSpacing)) {
+		val rows = (count + columns - 1) / columns
+		for (r in 0 until rows) {
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(hSpacing), verticalAlignment = Alignment.CenterVertically) {
+				for (c in 0 until columns) {
+					val i = r * columns + c
+					Box(Modifier.weight(1f), contentAlignment = cellAlignment) { if (i < count) content(i) }
+				}
+			}
+		}
+	}
+}
+
+/** a game sprite as a picture (Sprites.image), scaled to fit without smoothing */
+@Composable
+private fun SpriteImage(nr: Int, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Fit) {
+	val img = remember(nr) { Sprites.image(nr) }
+	if (img != null) Image(img, contentDescription = null, modifier = modifier, contentScale = scale, filterQuality = FilterQuality.None)
+	else Box(modifier)
+}
+
+// slots fit five across the panel (narrow in portrait), at most 52pt
+private fun slotSize(): Float = min(52f, max(36f, floor((GameModel.sheetWidth - 20 - 4 * 4) / 5)))
+private fun slotColumns(size: Float): Int = max(5, ((GameModel.sheetWidth - 20 + 4) / (size + 4)).toInt())
+
+// ---------------------------------------------------------------- bag
+
+// equipment: [slot, label, column, row] (worn[] index as in the game)
+internal data class EquipSlot(val slot: Int, val label: String, val col: Int, val row: Int)
+
+internal val bagSlots = listOf(
+	EquipSlot(1, "Neck", 0, 0), EquipSlot(0, "Head", 2, 0), EquipSlot(5, "Charm", 3, 0), EquipSlot(12, "Charm 2", 4, 0),
+	EquipSlot(8, "Main hand", 0, 1), EquipSlot(3, "Arms", 1, 1), EquipSlot(2, "Body", 2, 1), EquipSlot(9, "Cloak", 3, 1), EquipSlot(7, "Off hand", 4, 1),
+	EquipSlot(11, "Ring", 0, 2), EquipSlot(4, "Belt", 2, 2), EquipSlot(10, "Ring", 4, 2), EquipSlot(6, "Feet", 2, 3),
+)
+
+@Composable
+private fun BagSheet(st: GameState) {
+	val m = GameModel
+	val size = slotSize()
+	val columns = slotColumns(size)
+	Column(
+		Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = m.radial == null),
+		verticalArrangement = Arrangement.spacedBy(4.dp),
+	) {
+		// one line if it fits, else the take-gold buttons go underneath
+		ViewThatFits(Modifier.fillMaxWidth(), slack = 4.dp,
+			{
+				Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+					BagGold(st)
+					Spacer(Modifier.weight(1f))
+					PanelText("Take", 13f, color = Theme.dim)
+					BagGoldButtons()
+				}
+			},
+			{
+				Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+					BagGold(st)
+					Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+						PanelText("Take", 13f, color = Theme.dim)
+						BagGoldButtons()
+					}
+				}
+			},
+		)
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+			SectionTitle("Equipment", Modifier.weight(1f))
+			SmallButton("📖 Guide") { m.toggleSheet(Sheet.GUIDE) }
+			SmallButton("⇄ Swap set") { m.q(Op.GEARSWAP) }
+		}
+		BagEquipment(st, size)
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+			SectionTitle(if (st.citem != 0) "Backpack — tap a slot to put down what you hold, hold to use it on an item"
+				else "Backpack — tap to use, hold to look, keep holding to pick up", Modifier.weight(1f))
+			SmallButton("↕ Sort") { m.sayAloud("/sort") }
+		}
+		FixedGrid(st.inv.size, columns, size.dp) { i -> InvSlot(st, i, size) }
+		if (st.citem != 0) {
+			SmallButton("🗑️ Destroy item in hand", modifier = Modifier.padding(top = 8.dp)) { confirmTrash() }
+		}
+	}
+}
+
+@Composable
+private fun BagGold(st: GameState) {
+	Text("💰 ${(st.gold / 100).formatted()}G ${st.gold % 100}S", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Theme.text,
+		softWrap = false, maxLines = 1)
+}
+
+@Composable
+private fun BagGoldButtons() {
+	val m = GameModel
+	Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+		SmallButton("100") { m.q(Op.GOLD, 2) }
+		SmallButton("1,000") { m.q(Op.GOLD, 1) }
+		SmallButton("10,000") { m.q(Op.GOLD, 0) }
+	}
+}
+
+@Composable
+private fun BagEquipment(st: GameState, size: Float) {
+	val m = GameModel
+	Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+		for (row in 0 until 4) {
+			Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+				for (col in 0 until 5) {
+					val s = bagSlots.firstOrNull { it.row == row && it.col == col }
+					if (s != null) {
+						WornSlot(st, s, size)
+					} else {
+						Spacer(Modifier.size(size.dp))
+					}
+				}
+			}
+		}
+	}
+}
+
+/** A backpack slot: tap uses it, or with something in hand puts that here (swapping);
+ *  hold: the look card, then pick it up (in hand: use the held item on it). */
+@Composable
+private fun InvSlot(st: GameState, i: Int, size: Float) {
+	val m = GameModel
+	val it = st.inv.getOrNull(i) ?: listOf(0, 0, 0)
+	val sprite = it.getOrNull(0) ?: 0
+	val full = sprite != 0
+	val holding = st.citem != 0
+	val act = { a: Int -> m.q(Op.INV, i, a) }
+	BagSlot(size, sprite = sprite, stack = it.getOrNull(1) ?: 0, locked = (it.getOrNull(2) ?: 0) != 0,
+		modifier = Modifier.itemPress(
+			enabled = full || holding,
+			tap = { act(if (holding) ItemAction.TAKE else ItemAction.USE) },
+			half = if (full) ({ m.lookItem(sprite, ItemSource.Inv(i)) { act(ItemAction.LOOK) } }) else null,
+			full = if (full) ({ act(if (holding) ItemAction.USE else ItemAction.TAKE) }) else null,
+		))
+}
+
+/** A gear slot: tap uses it, or wears what you hold (swapping); hold: the look card,
+ *  then take it off into your hand (in hand: use the held item on it). */
+@Composable
+private fun WornSlot(st: GameState, s: EquipSlot, size: Float) {
+	val m = GameModel
+	val it = st.worn.getOrNull(s.slot) ?: listOf(0, 0)
+	val sprite = it.getOrNull(0) ?: 0
+	val full = sprite != 0
+	val holding = st.citem != 0
+	val blocked = holding && (it.getOrNull(2) ?: 0) != 0	// the held item can't go here: nothing to do
+	val act = { a: Int -> m.q(Op.WORN, s.slot, a) }
+	BagSlot(size, sprite = sprite, stack = it.getOrNull(1) ?: 0, locked = false, label = s.label, blocked = blocked,
+		modifier = Modifier.itemPress(
+			enabled = (full || holding) && !blocked,
+			tap = { act(if (holding) ItemAction.TAKE else ItemAction.USE) },
+			half = if (full) ({ m.lookItem(sprite, ItemSource.Worn(s.slot)) { act(ItemAction.LOOK) } }) else null,
+			full = if (full) ({ act(if (holding) ItemAction.USE else ItemAction.TAKE) }) else null,
+		))
+}
+
+// ---------------------------------------------------------------- docked (a tablet held sideways)
+
+const val DOCK_SLOT = 39f	// big enough to tap easily
+const val DOCK_COLUMNS = 10	// as wide as fits left of the vitals
+const val DOCK_ROWS = 3		// rows shown at once; the backpack's 6 scroll
+/** the docked bag's width, padding included */
+const val DOCK_WIDTH = DOCK_COLUMNS * DOCK_SLOT + (DOCK_COLUMNS - 1) * 4 + 16
+
+/** the docked gear, worn[] slots by row: head, neck, body, arms, belt, feet, cloak;
+ *  main hand, off hand, rings; charms */
+private val gearRows = listOf(listOf(0, 1, 2, 3, 4, 6, 9), listOf(8, 7, 11, 10), listOf(5, 12))
+/** a row of n docked slots, padding included */
+private fun gearRowWidth(n: Int): Float = n * DOCK_SLOT + (n - 1) * 4 + 16
+private const val DOCK_HEADER = 25f	// a dock box's header row
+
+/** The backpack, always out in the top left corner (WideHUD): gold, Sort, take gold,
+ *  destroy what you hold; a few rows at a time, the rest a scroll away. Tap its
+ *  title to fold it away. */
+@Composable
+fun BagDock(st: GameState, modifier: Modifier = Modifier) {
+	val m = GameModel
+	var folded by remember { mutableStateOf(Prefs.p.getBoolean("bagDockPackFolded", false)) }
+	var takeOpen by remember { mutableStateOf(false) }
+	val shape = RoundedCornerShape(10.dp)
+	Column(
+		modifier
+			.width(DOCK_WIDTH.dp)
+			.background(Theme.chrome, shape)
+			.border(1.dp, Theme.line.copy(alpha = 0.55f), shape)
+			.padding(8.dp),
+		verticalArrangement = Arrangement.spacedBy(6.dp),
+	) {
+		Row(Modifier.height(DOCK_HEADER.dp), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+			DockFoldButton("🎒 Backpack", folded) { folded = !folded; Prefs.p.edit().putBoolean("bagDockPackFolded", folded).apply() }
+			Spacer(Modifier.weight(1f))
+			BagGold(st)
+			if (st.citem != 0) {	// in the header, so holding something doesn't make the bag taller
+				DockButton("🗑️", Modifier.semantics { contentDescription = "Destroy item in hand" }) { confirmTrash() }
+			}
+			DockButton("↕ Sort") { m.sayAloud("/sort") }
+			Box {
+				DockButton("💰 Take") { takeOpen = true }
+				DropdownMenu(takeOpen, onDismissRequest = { takeOpen = false }, containerColor = Theme.panel) {
+					listOf("Take 100" to 2, "Take 1,000" to 1, "Take 10,000" to 0).forEach { (label, a) ->
+						DropdownMenuItem(text = { Text(label, color = Theme.text, fontSize = 14.sp) }, onClick = { takeOpen = false; m.q(Op.GOLD, a) })
+					}
+				}
+			}
+		}
+		if (!folded) {
+			// a few rows at a time, the rest a scroll away (no scrolling while a hold menu is open)
+			Column(
+				Modifier
+					.height((DOCK_ROWS * (DOCK_SLOT + 4) - 4).dp)
+					.verticalScroll(rememberScrollState(), enabled = m.radial == null),
+			) {
+				FixedGrid(st.inv.size, DOCK_COLUMNS, DOCK_SLOT.dp) { i -> InvSlot(st, i, DOCK_SLOT) }
+			}
+		}
+	}
+}
+
+/** The gear as steps down the map's top left edge: a row of 7 under its
+ *  buttons, then weapons and rings (4), then the charms (2). */
+@Composable
+fun GearDock(st: GameState, modifier: Modifier = Modifier) {
+	val m = GameModel
+	var folded by remember { mutableStateOf(Prefs.p.getBoolean("bagDockGearFolded", false)) }
+	val gap = 4f
+	val steps = GearSteps(if (folded) emptyList() else gearRows.map { gearRowWidth(it.size) }, DOCK_SLOT)
+	Column(
+		modifier
+			.background(Theme.chrome, steps)
+			.border(1.dp, Theme.line.copy(alpha = 0.55f), steps)
+			.padding(8.dp),
+		verticalArrangement = Arrangement.spacedBy(gap.dp),
+	) {
+		// header (25), then 6 down to the first row, like the outline expects (GearSteps)
+		Row(
+			Modifier.width((gearRowWidth(gearRows[0].size) - 16).dp).height(DOCK_HEADER.dp),
+			horizontalArrangement = Arrangement.spacedBy(4.dp),
+			verticalAlignment = Alignment.CenterVertically,
+		) {
+			DockFoldButton("🛡️ Gear", folded) { folded = !folded; Prefs.p.edit().putBoolean("bagDockGearFolded", folded).apply() }
+			Spacer(Modifier.weight(1f))
+			DockButton("⇄ Swap") { m.q(Op.GEARSWAP) }
+			DockButton("📖 Guide") { m.toggleSheet(Sheet.GUIDE) }
+		}
+		if (!folded) {
+			gearRows.forEachIndexed { r, row ->
+				Row(Modifier.padding(top = if (r == 0) (6 - gap).dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(gap.dp)) {
+					row.forEach { n -> bagSlots.firstOrNull { it.slot == n }?.let { WornSlot(st, it, DOCK_SLOT) } }
+				}
+			}
+		}
+	}
+}
+
+/** a box's title; tapping it folds the box away (and back) */
+@Composable
+private fun DockFoldButton(label: String, folded: Boolean, toggle: () -> Unit) {
+	DockLabel(label + if (folded) " ▸" else "", on = !folded,
+		modifier = Modifier.clickable(onClick = toggle).semantics { contentDescription = if (folded) "Show $label" else "Fold away $label" })
+}
+
+@Composable
+private fun DockButton(label: String, modifier: Modifier = Modifier, act: () -> Unit) {
+	DockLabel(label, on = false, modifier = modifier.clickable(onClick = act))
+}
+
+@Composable
+private fun DockLabel(label: String, on: Boolean, modifier: Modifier = Modifier) {
+	val shape = RoundedCornerShape(7.dp)
+	Box(
+		Modifier
+			.height(DOCK_HEADER.dp)
+			.background(if (on) hex(0x5b4d2a) else Theme.button, shape)
+			.border(1.dp, if (on) Theme.accent else Theme.line, shape)
+			.clip(shape)
+			.then(modifier)
+			.padding(horizontal = 8.dp),
+		contentAlignment = Alignment.Center,
+	) {
+		Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Theme.text, maxLines = 1, softWrap = false)
+	}
+}
+
+/** The docked gear box's outline: the header and first row full width, then
+ *  each further row as wide as its slots (`rows`: each row's width, dp), stepping
+ *  in on the right. No rows: a plain box. */
+private class GearSteps(val rows: List<Float>, val slot: Float, val r: Float = 10f) : Shape {
+	override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
+		val d = density.density
+		val rad = r * d
+		if (rows.size < 2) return Outline.Rounded(RoundRect(0f, 0f, size.width, size.height, CornerRadius(rad)))
+		// where each row's part ends: header and first row (padding, header, spacing, row, half a gap), then a row each
+		val ys = ArrayList<Float>()
+		ys.add((8 + DOCK_HEADER + 6 + slot + 2) * d)
+		for (i in 1 until rows.size) ys.add(ys.last() + (slot + 4) * d)
+		ys[ys.size - 1] = size.height
+		// clockwise from the top left: across, then down the right side step by step, back along the bottom
+		val pts = ArrayList<Offset>()
+		pts.add(Offset(0f, 0f)); pts.add(Offset(rows[0] * d, 0f))
+		for (i in rows.indices) {
+			pts.add(Offset(rows[i] * d, ys[i]))
+			if (i + 1 < rows.size) pts.add(Offset(rows[i + 1] * d, ys[i]))
+		}
+		pts.add(Offset(0f, size.height))
+		// each corner rounded: cut back along both edges, a curve through the corner
+		val path = Path()
+		val n = pts.size
+		for (i in 0 until n) {
+			val prev = pts[(i + n - 1) % n]; val c = pts[i]; val next = pts[(i + 1) % n]
+			val a = toward(c, prev, rad); val b = toward(c, next, rad)
+			if (i == 0) path.moveTo(a.x, a.y) else path.lineTo(a.x, a.y)
+			path.quadraticTo(c.x, c.y, b.x, b.y)
+		}
+		path.close()
+		return Outline.Generic(path)
+	}
+
+	/** from c toward p, by r at most (half the edge, so two corners never overlap) */
+	private fun toward(c: Offset, p: Offset, r: Float): Offset {
+		val len = hypot(p.x - c.x, p.y - c.y)
+		if (len < 0.01f) return c
+		val t = min(r, len / 2) / len
+		return Offset(c.x + (p.x - c.x) * t, c.y + (p.y - c.y) * t)
+	}
+}
+
+@Composable
+private fun BagSlot(size: Float, sprite: Int, stack: Int, locked: Boolean, label: String? = null, blocked: Boolean = false, modifier: Modifier = Modifier) {
+	val shape = RoundedCornerShape(7.dp)
+	Box(
+		modifier
+			.size(size.dp)
+			.background(if (sprite != 0) hex(0x221f28) else hex(0x15131a), shape)
+			.drawWithContent {
+				drawContent()
+				if (blocked) {	// the held item can't be equipped here
+					val i = size.dp.toPx() * 0.2f
+					val e = size.dp.toPx() - i
+					val c = Theme.bad.copy(alpha = 0.85f)
+					val w = 3.dp.toPx()
+					drawLine(c, Offset(i, i), Offset(e, e), strokeWidth = w, cap = StrokeCap.Round)
+					drawLine(c, Offset(e, i), Offset(i, e), strokeWidth = w, cap = StrokeCap.Round)
+				}
+			}
+			.border(1.dp, if (locked) Theme.bad.copy(alpha = 0.7f) else hex(0x3a3426), shape),
+	) {
+		if (sprite != 0) {
+			SpriteView(sprite, size = (size * 0.77f).roundToInt().dp, modifier = Modifier.align(Alignment.Center))
+		} else if (label != null) {
+			Box(Modifier.fillMaxSize().padding(2.dp), contentAlignment = Alignment.Center) {
+				PanelText(label, 9f, color = Theme.dim, align = TextAlign.Center, minScale = 0.8f)
+			}
+		}
+		if (stack > 1) {
+			PanelText("$stack", 10f, weight = FontWeight.Bold, shadow = true,
+				modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = 3.dp))
+		}
+	}
+}
+
+// ---------------------------------------------------------------- waypoints
+
+/** The game's waypoint window: every waypoint, with its picture, lit for the
+ *  ones found (listed first). Tap one to travel there; ⓘ says where it goes.
+ *  Opens by itself when a waypoint is used. */
+@Composable
+private fun WaypointSheet(list: List<Waypoint>) {
+	val m = GameModel
+	Column(
+		Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = m.radial == null),
+		verticalArrangement = Arrangement.spacedBy(6.dp),
+	) {
+		PanelText("${list.count { it.known }} of ${list.size} found · tap to travel", 12f, color = Theme.dim, modifier = Modifier.fillMaxWidth())
+		// the ones found first (Pentagram Quest ones are far down the game's list)
+		for (w in list.filter { it.known } + list.filter { !it.known }) {
+			key(w.id) {
+				// a plain tap, no hold: the rows fill the panel, and a long press
+				// gesture on them kept the list from scrolling
+				WaypointRow(w, Modifier.plainTap { travel(w) })
+			}
+		}
+	}
+}
+
+@Composable
+private fun WaypointRow(w: Waypoint, modifier: Modifier) {
+	val m = GameModel
+	val shape = RoundedCornerShape(9.dp)
+	Row(
+		modifier
+			.fillMaxWidth()
+			.alpha(if (w.known) 1f else 0.6f)
+			.background(hex(if (w.known) 0x1d1a22 else 0x15131a), shape)
+			.border(1.dp, Theme.line.copy(alpha = if (w.known) 0.6f else 0.3f), shape)
+			.padding(6.dp),
+		horizontalArrangement = Arrangement.spacedBy(10.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		// the game's pictures are 70×33
+		val pic = RoundedCornerShape(5.dp)
+		SpriteImage(w.sprite, Modifier.size(84.dp, 40.dp).clip(pic).border(1.dp, hex(0x3a3426), pic))
+		Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+			PanelText(if (w.known) w.name else "Unknown Location", 14f, weight = FontWeight.SemiBold,
+				color = if (w.known) Theme.accent else Theme.dim, maxLines = 1, minScale = 0.8f)
+			PanelText(if (w.known) w.desc.trim('"') else "Not yet found", 12f, italic = true, color = Theme.dim, maxLines = 1, minScale = 0.8f)
+		}
+		if (w.known) {
+			// "This will send you to ..." in the chat
+			Box(Modifier.size(34.dp).plainTap { m.q(Op.WPS, w.nr, 1) }, contentAlignment = Alignment.Center) {
+				PanelText("ⓘ", 18f, color = Theme.dim)
+			}
+		}
+	}
+}
+
+private fun travel(w: Waypoint) {
+	val m = GameModel
+	if (!w.known) {
+		m.showHint("Find and use this waypoint in the world first")
+		return
+	}
+	m.q(Op.WPS, w.nr, 0)
+	Haptics.tap()
+}
+
+// ---------------------------------------------------------------- notices
+
+/** The game's notice window: the message of the day, the new player notice
+ *  (with its offer of the tutorial), the tutorials (three pages with a
+ *  picture each) and books (three pages). Opens by itself. */
+@Composable
+private fun NoteSheet(n: NoteInfo) {
+	Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+		key("${n.kind}${n.nr}-${n.page}") {	// a new page starts at the top
+			Column(
+				Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+				verticalArrangement = Arrangement.spacedBy(8.dp),
+			) {
+				if (n.kind == NoteInfo.Kind.TUTORIAL) {
+					val img = remember(n.image) { Sprites.image(n.image) }
+					if (img != null) {
+						val shape = RoundedCornerShape(8.dp)
+						Image(img, contentDescription = null, contentScale = ContentScale.Fit, filterQuality = FilterQuality.None,
+							modifier = Modifier.fillMaxWidth().aspectRatio(img.width.toFloat() / max(1, img.height))
+								.clip(shape).border(1.dp, hex(0x3a3426), shape))
+					}
+					PanelText(noteParagraphs(n), 15f)
+				} else {
+					// the game wraps these to its window: keep its lines and colors, like the chat
+					SelectionContainer {
+						Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+							for (l in n.lines) {
+								PanelText(l.second.ifEmpty { " " }, 13f, mono = true, color = Theme.logColor(l.first), modifier = Modifier.fillMaxWidth())
+							}
+						}
+					}
+				}
+			}
+		}
+		NoteButtons(n)
+	}
+}
+
+// the tutorial's short lines as paragraphs (blank lines separate them)
+private fun noteParagraphs(n: NoteInfo): String {
+	val out = ArrayList<String>()
+	var cur = ArrayList<String>()
+	for (l in n.lines) {
+		val t = l.second.trim(' ', '\t')
+		if (t.isEmpty()) { if (cur.isNotEmpty()) { out.add(cur.joinToString(" ")); cur = ArrayList() } }
+		else cur.add(t)
+	}
+	if (cur.isNotEmpty()) out.add(cur.joinToString(" "))
+	return out.joinToString("\n\n")
+}
+
+private fun notePress(b: Int) {
+	GameModel.q(Op.NOTE, b)
+	Haptics.tap()
+}
+
+@Composable
+private fun NoteButtons(n: NoteInfo) {
+	when (n.kind) {
+		NoteInfo.Kind.MOTD ->
+			Row(Modifier.fillMaxWidth()) { Spacer(Modifier.weight(1f)); SmallButton("OK", primary = true) { notePress(NoteButton.OK) } }
+		NoteInfo.Kind.NEW_PLAYER ->
+			Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+				Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+					SmallButton("📖 Tutorial", primary = true) { notePress(NoteButton.TUTORIAL) }
+					Spacer(Modifier.weight(1f))
+					SmallButton("Skip tutorials") { notePress(NoteButton.OK) }
+				}
+				PanelText("The tutorials describe the computer version's mouse controls. On touch: tap the ground to walk, and hold anything (the ground, someone, an item) for its choices.",
+					11f, color = Theme.dim)
+			}
+		NoteInfo.Kind.TUTORIAL, NoteInfo.Kind.BOOK -> {
+			val last = n.page >= n.pages
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+				SmallButton("‹ Back", enabled = n.page > 1) { notePress(NoteButton.PREVIOUS) }
+				Spacer(Modifier.weight(1f))
+				PanelText("${n.page} / ${n.pages}", 12f, color = Theme.dim)
+				Spacer(Modifier.weight(1f))
+				if (last) {
+					SmallButton(if (n.kind == NoteInfo.Kind.TUTORIAL) "Done" else "Close", primary = true) { notePress(NoteButton.CLOSE) }
+				} else {
+					SmallButton("Next ›", primary = true) { notePress(NoteButton.NEXT) }
+				}
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------- shop, grave, depot
+
+/** The game's shop window, natively: a merchant (buy, sell), a grave (take),
+ *  or the depot (take, put away; eight pages). Opens by itself when the game
+ *  opens the window and closes with it. */
+@Composable
+private fun ShopSheet(st: GameState, sh: ShopInfo) {
+	val m = GameModel
+	val size = slotSize()
+	val columns = slotColumns(size)
+	Column(
+		Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = m.radial == null),
+		verticalArrangement = Arrangement.spacedBy(6.dp),
+	) {
+		ShopHeader(sh)
+		when (sh.kind) {
+			ShopInfo.Kind.DEPOT -> ShopDepot(st, sh, size, columns)
+			ShopInfo.Kind.SHOP, ShopInfo.Kind.LOOT -> ShopWares(st, sh, size, columns)
+		}
+		if (sh.kind != ShopInfo.Kind.LOOT) ShopBackpack(st, sh, size, columns)
+	}
+}
+
+// who you're dealing with, and what you can spend
+@Composable
+private fun ShopHeader(sh: ShopInfo) {
+	Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+		if (sh.sprite != 0) {
+			val shape = RoundedCornerShape(8.dp)
+			Box(Modifier.size(46.dp).background(hex(0x15131a), shape).border(1.dp, hex(0x3a3426), shape), contentAlignment = Alignment.Center) {
+				SpriteView(sh.sprite, size = 40.dp)
+			}
+		}
+		Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+			when (sh.kind) {
+				ShopInfo.Kind.SHOP -> {
+					PanelText("Your " + listOf("money", "Stronghold points", "tokens", "contract points", "unspent exp")[sh.cur.coerceIn(0, 4)],
+						11f, color = Theme.dim)
+					PanelText((if (sh.cur == 0) "💰 " else "") + sh.price(sh.have), 14f, weight = FontWeight.SemiBold)
+				}
+				ShopInfo.Kind.LOOT ->
+					PanelText(if (sh.items.any { (it.getOrNull(0) ?: 0) != 0 }) "Tap to take · hold to look" else "Nothing left to take",
+						13f, color = Theme.dim)
+				ShopInfo.Kind.DEPOT ->
+					PanelText("${sh.pages.sum()} items stored", 13f, color = Theme.dim)
+			}
+		}
+	}
+}
+
+// -------- shop and grave
+
+@Composable
+private fun ShopWares(st: GameState, sh: ShopInfo, size: Float, columns: Int) {
+	val m = GameModel
+	val list = sh.items.withIndex().filter { (it.value.getOrNull(0) ?: 0) != 0 }
+	Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+		if (sh.kind == ShopInfo.Kind.SHOP && st.citem != 0) {
+			ShopSellHeld(st, sh)
+		}
+		SectionTitle(if (sh.kind == ShopInfo.Kind.LOOT) "Loot" else "For sale — tap to buy, hold to look")
+		if (list.isEmpty()) {
+			PanelText(if (sh.kind == ShopInfo.Kind.LOOT) "Empty." else "Nothing for sale.", 13f, color = Theme.dim)
+		} else {
+			FixedGrid(list.size, columns, size.dp, vSpacing = 6.dp) { n ->
+				val (i, it) = list[n]
+				val pr = it.getOrNull(1) ?: 0
+				Column(
+					// tap: buy / take; hold: the look card (Buy ten on it)
+					Modifier.itemPress(tap = { shopTake(st, sh, i) },
+						half = { m.lookItem(it.getOrNull(0) ?: 0, ItemSource.Ware(i)) { m.q(Op.SHOP, i, ShopAction.LOOK) } }),
+					verticalArrangement = Arrangement.spacedBy(1.dp),
+					horizontalAlignment = Alignment.CenterHorizontally,
+				) {
+					ItemTile(it.getOrNull(0) ?: 0, size, flags = it.getOrNull(2) ?: 0, catalyst = it.getOrNull(3) ?: 0)
+					if (sh.kind == ShopInfo.Kind.SHOP && pr > 0) {
+						PanelText(sh.price(pr, short = true), 9f, weight = FontWeight.SemiBold,
+							color = if (pr <= sh.have) Theme.accent else Theme.bad, maxLines = 1, minScale = 0.6f,
+							align = TextAlign.Center, modifier = Modifier.width(size.dp))
+					}
+				}
+			}
+		}
+	}
+}
+
+// holding something in a shop: what the shop pays for it
+@Composable
+private fun ShopSellHeld(st: GameState, sh: ShopInfo) {
+	val m = GameModel
+	val shape = RoundedCornerShape(9.dp)
+	Row(
+		Modifier
+			.fillMaxWidth()
+			.background(hex(0x1d1a22), shape)
+			.border(1.dp, Theme.line.copy(alpha = 0.6f), shape)
+			.padding(8.dp),
+		horizontalArrangement = Arrangement.spacedBy(8.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		SpriteView(st.citem, size = 30.dp)
+		if (sh.sell > 0) {
+			Text(buildAnnotatedString {
+				append("Sell for ")
+				withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Theme.accent)) { append(sh.price(sh.sell)) }
+			}, fontSize = 13.sp, color = Theme.text, modifier = Modifier.weight(1f))
+		} else {
+			PanelText("The shop won't pay for this", 13f, color = Theme.dim, modifier = Modifier.weight(1f))
+		}
+		SmallButton("💰 Sell", primary = true, enabled = sh.sell > 0) {
+			m.q(Op.SHOP, 0, ShopAction.TAKE)	// a click on the shop with something in hand sells it
+			Haptics.tap()
+		}
+	}
+}
+
+private fun shopTake(st: GameState, sh: ShopInfo, i: Int) {
+	val m = GameModel
+	if (sh.kind == ShopInfo.Kind.SHOP && st.citem != 0) {
+		m.showHint("Sell or put away what you hold first")
+		return
+	}
+	m.q(Op.SHOP, i, ShopAction.TAKE)
+}
+
+// -------- depot
+
+@Composable
+private fun ShopDepot(st: GameState, sh: ShopInfo, size: Float, columns: Int) {
+	val m = GameModel
+	Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+		// pages 1-8, with how many items each holds
+		FlexGrid(8, 4, 4.dp, 4.dp) { p ->
+			val on = p == sh.page
+			val shape = RoundedCornerShape(7.dp)
+			Column(
+				Modifier
+					.fillMaxWidth()
+					.background(if (on) hex(0x5b4d2a) else Theme.button, shape)
+					.border(1.dp, if (on) Theme.accent else Theme.line, shape)
+					.clickable { m.q(Op.DEPOT_PAGE, p) }
+					.padding(vertical = 4.dp),
+				horizontalAlignment = Alignment.CenterHorizontally,
+			) {
+				PanelText("Page ${p + 1}", 12f, weight = if (on) FontWeight.SemiBold else FontWeight.Normal)
+				PanelText("${sh.pages.getOrNull(p) ?: 0}/64", 9f, color = if (on) Theme.text else Theme.dim)
+			}
+		}
+		SectionTitle(if (st.citem != 0) "Tap a slot to put away what you hold" else "Tap to take · hold to look")
+		FixedGrid(sh.items.size, columns, size.dp) { i ->
+			val it = sh.items[i]
+			val full = (it.getOrNull(0) ?: 0) != 0
+			ItemTile(it.getOrNull(0) ?: 0, size, stack = it.getOrNull(1) ?: 0, flags = it.getOrNull(2) ?: 0, catalyst = it.getOrNull(3) ?: 0,
+				// tap: take it, or put away what you hold; hold: the look card
+				modifier = Modifier.itemPress(
+					enabled = full || st.citem != 0,
+					tap = { m.q(Op.DEPOT, i, 0) },
+					half = if (full) ({ m.lookItem(it.getOrNull(0) ?: 0, ItemSource.Depot(i)) { m.q(Op.DEPOT, i, 1) } }) else null,
+				))
+		}
+	}
+}
+
+// -------- your backpack: sell / put away
+
+@Composable
+private fun ShopBackpack(st: GameState, sh: ShopInfo, size: Float, columns: Int) {
+	val m = GameModel
+	Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+		SectionTitle(if (st.citem != 0) "Backpack — tap a slot to put down what you hold"
+			else if (sh.kind == ShopInfo.Kind.DEPOT) "Backpack — tap to put away, hold to look" else "Backpack — tap to see the price, hold to look (sell from there)")
+		FixedGrid(st.inv.size, columns, size.dp) { i ->
+			val it = st.inv[i]
+			val sprite = it.getOrNull(0) ?: 0
+			val full = sprite != 0
+			val holding = st.citem != 0
+			ItemTile(sprite, size, stack = it.getOrNull(1) ?: 0, locked = (it.getOrNull(2) ?: 0) != 0,
+				// hold: the look card (Sell / Store on it), then pick it up (in hand: use the held item on it)
+				modifier = Modifier.itemPress(
+					enabled = full || holding,
+					tap = {
+						if (holding) m.q(Op.INV, i, ItemAction.TAKE)	// put it (back) here
+						else if (sh.kind == ShopInfo.Kind.DEPOT) m.q(Op.QSHOP, i)	// straight into the depot
+						else m.q(Op.INV, i, ItemAction.TAKE)	// in hand: the shop names its price
+					},
+					half = if (full) ({ m.lookItem(sprite, ItemSource.ShopInv(i)) { m.q(Op.INV, i, ItemAction.LOOK) } }) else null,
+					full = if (full) ({ m.q(Op.INV, i, if (holding) ItemAction.USE else ItemAction.TAKE) }) else null,
+				))
+		}
+	}
+}
+
+/** An item slot: the sprite, the game's soulstone / enchanted / corrupted marks,
+ *  a catalyst's number and the stack size. */
+@Composable
+private fun ItemTile(
+	sprite: Int,
+	size: Float,
+	stack: Int = 0,
+	flags: Int = 0,	// 1 soulstone, 2 enchanted, 4 corrupted
+	catalyst: Int = 0,
+	locked: Boolean = false,
+	modifier: Modifier = Modifier,
+) {
+	val s = (size * 0.77f).roundToInt().dp
+	val shape = RoundedCornerShape(7.dp)
+	Box(
+		modifier
+			.size(size.dp)
+			.background(if (sprite != 0) hex(0x221f28) else hex(0x15131a), shape)
+			.border(1.dp, if (locked) Theme.bad.copy(alpha = 0.7f) else hex(0x3a3426), shape),
+	) {
+		if (sprite != 0) {
+			Box(Modifier.align(Alignment.Center)) {
+				SpriteView(sprite, size = s)
+				if (flags and 1 != 0) SpriteView(4496, size = s)
+				if (flags and 2 != 0) SpriteView(4497, size = s)
+				if (flags and 4 != 0) SpriteView(6881, size = s)
+				if (catalyst != 0 && sprite == 16971) SpriteView(6999 + catalyst, size = s)	// soul catalyst
+			}
+		}
+		if (sprite == 6880 && catalyst != 0) {	// corruptor
+			PanelText("x$catalyst", 10f, weight = FontWeight.Bold, shadow = true,
+				modifier = Modifier.align(Alignment.TopStart).padding(horizontal = 3.dp))
+		}
+		if (stack > 1) {
+			PanelText("$stack", 10f, weight = FontWeight.Bold, shadow = true,
+				modifier = Modifier.align(Alignment.BottomEnd).padding(horizontal = 3.dp))
+		}
+	}
+}
+
+// ---------------------------------------------------------------- character
+
+@Composable
+private fun HeroSheet(st: GameState) {
+	val m = GameModel
+	Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+		val shape = RoundedCornerShape(9.dp)
+		Row(Modifier.fillMaxWidth().clip(shape).border(1.dp, Theme.line, shape)) {
+			listOf("Stats", "Combat", "Quests").forEachIndexed { i, name ->
+				val on = m.heroTab == i
+				Box(
+					Modifier
+						.weight(1f)
+						.background(if (on) hex(0x5b4d2a) else Theme.button)
+						.clickable { m.heroTab = i }
+						.padding(vertical = 7.dp),
+					contentAlignment = Alignment.Center,
+				) {
+					PanelText(name, 14f, weight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) Theme.accent else Theme.text)
+				}
+			}
+		}
+		Box(Modifier.weight(1f).fillMaxWidth()) {
+			when (m.heroTab) {
+				1 -> CombatView(st)
+				2 -> QuestsView(st)
+				else -> HeroStats(st)
+			}
+		}
+	}
+}
+
+// rank badge and name, the exp still needed for the next rank and a bar
+@Composable
+private fun HeroRankRow(st: GameState) {
+	Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+		if (st.rankSprite != 0) SpriteView(st.rankSprite, size = 28.dp)
+		Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+			Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+				PanelText(st.rank, 14f, weight = FontWeight.SemiBold)
+				Spacer(Modifier.weight(1f))
+				PanelText(if (st.rankNext > 0) "${st.rankNext.formatted()} exp to next rank" else "Highest rank", 11f, color = Theme.dim)
+			}
+			if (st.rankNext > 0 && st.rankTo > st.rankFrom) {
+				val f = ((st.exp - st.rankFrom).toDouble() / (st.rankTo - st.rankFrom).toDouble()).coerceIn(0.0, 1.0).toFloat()
+				Box(Modifier.fillMaxWidth().height(5.dp).background(hex(0x2a2620), CircleShape)) {
+					Box(Modifier.fillMaxWidth(f).fillMaxHeight().background(Theme.accent, CircleShape))
+				}
+			}
+		}
+	}
+}
+
+@Composable
+private fun HeroStats(st: GameState) {
+	val m = GameModel
+	val changed = st.attrs.any { it.raised != 0 } || st.skills.any { it.raised != 0 }
+	Column(
+		Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = m.radial == null),
+		verticalArrangement = Arrangement.spacedBy(2.dp),
+	) {
+		Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+			Text(buildAnnotatedString {
+				append("Points to spend: ")
+				withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Theme.accent)) { append(st.avail.formatted()) }
+			}, fontSize = 14.sp, color = Theme.text)
+			Spacer(Modifier.weight(1f))
+			SmallButton("Apply", primary = true, enabled = changed) { m.q(Op.UPDATE) }
+		}
+		HeroRankRow(st)
+		if (st.inPents && st.pentNext > 0) {
+			PanelText("⭐ Pents: " + (if (st.pentActive >= 0) "${st.pentActive} of ${st.pentNext} lit" else "next solve at ${st.pentNext}"),
+				12f, color = Theme.dim)
+		}
+		Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+			PanelText("⚔️ Weapon ${st.weapon} · 🛡️ Armor ${st.armor} · ✦ Exp ${st.exp.formatted()}", 11f, color = Theme.dim, modifier = Modifier.weight(1f))
+			SmallButton("Skill tree") { m.q(Op.BUTTON, 47) }
+		}
+		SectionTitle("Attributes — tap a name for details, hold +/− for ×10")
+		if ((st.toggles.getOrNull(1) ?: 0) != 0) {
+			PanelText("Blue: base value (what you raised it to); white: with gear and buffs", 11f, color = Theme.dim)
+		}
+		for (a in st.attrs) {
+			key(a.id) {
+				HeroRow(st, a, Theme.text, tapName = {
+					m.q(Op.ATTRINFO, a.id)
+					m.showHint("Description added to the chat log")
+				})
+			}
+		}
+		SectionTitle("Skills & spells — tap a name to use it, hold for more")
+		for (s in st.skills) {
+			key(s.id) {
+				HeroRow(st, s, if (s.show == 4) hex(0xe07a6a) else if (s.show == 2) hex(0xffae5c) else Theme.text, raisable = s.show == 1,
+					tapName = { m.q(Op.SKILL, s.id - 100, 0) }, holdName = { skillItems(s) })
+			}
+		}
+		if (st.skills.isEmpty()) {
+			PanelText("No skills yet.", 14f, color = Theme.dim, modifier = Modifier.padding(vertical = 8.dp))
+		}
+	}
+}
+
+@Composable
+private fun HeroRow(st: GameState, r: StatRow, color: Color, raisable: Boolean = true, tapName: () -> Unit,
+		    holdName: (() -> List<RadialItem>)? = null) {
+	val m = GameModel
+	val canRaise = raisable && r.cost >= 0 && r.cost <= st.avail
+	Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+		val nameMod = Modifier.weight(1f)
+		val tapMod = if (holdName != null) Modifier.radialPress("skill${r.id}", tap = tapName, items = holdName) else Modifier.plainTap(tapName)
+		Box(nameMod.then(tapMod), contentAlignment = Alignment.CenterStart) {
+			PanelText(r.name, 14f, color = color, maxLines = 1, minScale = 0.85f)
+		}
+		if ((st.toggles.getOrNull(1) ?: 0) != 0) {	// Show base values: what you raised it to, before gear and buffs
+			PanelText("${r.base}", 12f, color = hex(0x8fb4ff), align = TextAlign.End, modifier = Modifier.width(30.dp))
+		}
+		PanelText("${r.value}", 14f, color = if (r.raised != 0) Theme.good else Theme.text, align = TextAlign.End, modifier = Modifier.width(36.dp))
+		PanelText(if (raisable && r.cost >= 0) r.cost.formatted() else "", 11f, color = Theme.dim, maxLines = 1, minScale = 0.8f,
+			align = TextAlign.End, modifier = Modifier.width(56.dp))
+		HeroStepper("−", enabled = r.raised != 0, one = { m.q(Op.STAT, r.id, -1, 1) }, ten = { m.q(Op.STAT, r.id, -1, 10) })
+		HeroStepper("+", enabled = canRaise, one = { m.q(Op.STAT, r.id, 1, 1) }, ten = { m.q(Op.STAT, r.id, 1, 10) })
+	}
+}
+
+@Composable
+private fun HeroStepper(label: String, enabled: Boolean, one: () -> Unit, ten: () -> Unit) {
+	val shape = RoundedCornerShape(7.dp)
+	Box(
+		Modifier
+			.size(34.dp, 28.dp)
+			.alpha(if (enabled) 1f else 0.35f)
+			.background(Theme.button, shape)
+			.border(1.dp, Theme.line, shape)
+			.tapOrHold(tap = { if (enabled) one() }, hold = { if (enabled) { Haptics.tap(); ten() } }),
+		contentAlignment = Alignment.Center,
+	) {
+		PanelText(label, 17f, weight = FontWeight.SemiBold)
+	}
+}
+
+private fun skillItems(s: StatRow): List<RadialItem> {
+	val m = GameModel
+	val idx = s.id - 100
+	return listOf(
+		RadialItem("✨") { m.q(Op.SKILL, idx, 0) },	// use (on the spell target)
+		RadialItem("📖") {				// describe, and assign to a spell button
+			m.q(Op.SKILL, idx, 1)
+			m.startAssign(s.name)
+		},
+	)
+}
+
+// ---------------------------------------------------------------- quests
+
+/** The Character panel's Combat tab: the server's stat page (cooldown, spell aptitude and
+ *  modifier, hit and parry, DPS, damage per hit, attack and cast speed, regeneration,
+ *  your skills' and spells' numbers), the desktop's Offense and Defense views on one page. */
+@Composable
+private fun CombatView(st: GameState) {
+	val m = GameModel
+	val groups = st.combatGroups
+	var open by remember { mutableStateOf<Int?>(null) }	// the stat whose description shows
+	LaunchedEffect(Unit) { m.q(Op.META) }	// names and descriptions (the values come by themselves)
+	Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+		if (groups.isEmpty()) {
+			Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+				Spinner(16.dp)
+				PanelText("Asking the gods…", 13f, color = Theme.dim)
+			}
+		} else {
+			PanelText("Tap a stat for what it means.", 11f, color = Theme.dim)
+		}
+		for (g in groups) {
+			SectionTitle(g.title)
+			for (s in g.rows) key(s.id) {
+				Column(
+					Modifier.fillMaxWidth()
+						.plainTap { open = if (open == s.id) null else s.id }
+						.padding(vertical = 4.dp),
+					verticalArrangement = Arrangement.spacedBy(2.dp),
+				) {
+					Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+						PanelText(s.name, 14f, Modifier.weight(1f), maxLines = 1, minScale = 0.85f)
+						PanelText(s.value, 14f, color = Theme.logColor(s.font), tabular = true)
+						PanelText(s.affix, 11f, Modifier.width(52.dp), color = Theme.dim, maxLines = 1)
+					}
+					if (open == s.id && s.desc.isNotEmpty()) PanelText(s.desc, 12f, color = Theme.dim)
+				}
+			}
+		}
+	}
+}
+
+/** The Character panel's Quests tab: the quests you haven't done (the server's
+ *  /quest listing, read quietly when the tab opens), by rank. */
+@Composable
+private fun QuestsView(st: GameState) {
+	val m = GameModel
+	val loading = st.questState == 1
+	val ql = m.quests
+	// by rank, in the server's order
+	val groups = ql.list.groupBy { it.rank }
+	val ranks = ql.list.map { it.rank }.distinct()
+	LaunchedEffect(Unit) { m.q(Op.QUESTS) }
+	Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+		Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+			if (ql.seq <= 0 || (loading && ql.list.isEmpty())) {
+				Spinner(16.dp)
+				PanelText("Asking the gods…", 13f, color = Theme.dim)
+			} else {
+				Text(buildAnnotatedString {
+					withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Theme.accent)) { append("${ql.list.size}") }
+					append(if (ql.list.size == 1) " quest left to do" else " quests left to do")
+				}, fontSize = 14.sp, color = Theme.text)
+			}
+			Spacer(Modifier.weight(1f))
+			if (loading && ql.list.isNotEmpty()) Spinner(14.dp)
+			SmallButton("↻ Refresh", enabled = !loading) { m.q(Op.QUESTS) }
+		}
+		if (st.questState == 3) {
+			PanelText("The server didn't answer. Try Refresh.", 12f, color = Theme.bad)
+		}
+		if (ql.seq > 0 && ql.list.isEmpty() && !loading && st.questState != 3) {
+			PanelText("🏆 Nothing left — you've done every quest open to you.", 13f, color = Theme.good, modifier = Modifier.padding(vertical = 12.dp))
+		}
+		for (r in ranks) {
+			val list = groups[r] ?: emptyList()
+			if (list.isEmpty()) continue
+			QuestRankHeader(list[0], above = r > ql.me, mine = r == ql.me)
+			for (q in list) key(q.id) { QuestRow(q, above = r > ql.me) }
+		}
+		if (ql.list.isNotEmpty()) {
+			PanelText("Exp is what the quest gives at most. Quests above your rank are dimmed.", 11f, color = Theme.dim,
+				modifier = Modifier.padding(top = 6.dp))
+		}
+	}
+}
+
+@Composable
+private fun QuestRankHeader(q: Quest, above: Boolean, mine: Boolean) {
+	Row(
+		Modifier.fillMaxWidth().padding(top = 10.dp).alpha(if (above) 0.6f else 1f),
+		horizontalArrangement = Arrangement.spacedBy(6.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		if (q.badge != 0) SpriteView(q.badge, size = 20.dp)
+		PanelText(q.rankName.uppercase(), 11f, weight = FontWeight.SemiBold, tracking = 0.6f, color = if (mine) Theme.accent else Theme.dim)
+		if (mine) {
+			PanelText("YOUR RANK", 9f, weight = FontWeight.Bold, color = hex(0x100e14),
+				modifier = Modifier.background(Theme.accent, CircleShape).padding(horizontal = 5.dp, vertical = 1.dp))
+		}
+		Box(Modifier.weight(1f).height(1.dp).background(Theme.line))
+	}
+}
+
+@Composable
+private fun QuestRow(q: Quest, above: Boolean) {
+	val unknown = q.kind == Quest.Kind.UNKNOWN
+	val shape = RoundedCornerShape(9.dp)
+	Column(
+		Modifier
+			.fillMaxWidth()
+			.alpha(if (above) 0.6f else 1f)
+			.background(hex(0x1a1720), shape)
+			.border(1.dp, if (q.repeatable) hex(0xffae5c).copy(alpha = 0.45f) else hex(0x2e2a22), shape)
+			.padding(horizontal = 10.dp, vertical = 7.dp),
+		verticalArrangement = Arrangement.spacedBy(4.dp),
+	) {
+		Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+			Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+				PanelText(if (unknown) "Undiscovered" else q.who, 14f, weight = FontWeight.SemiBold,
+					color = if (unknown) Theme.dim else Theme.text, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+				if (q.repeatable) QuestTag("REPEATABLE", hex(0xffae5c))
+			}
+			if (q.exp > 0) {
+				Spacer(Modifier.width(4.dp))
+				PanelText("${q.exp.formatted()} exp", 12f, weight = FontWeight.Medium, color = Theme.accent, maxLines = 1)
+			}
+		}
+		Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+			PanelText("📍 " + (if (unknown) "Somewhere in ${q.place}" else q.place), 12f, color = Theme.dim, maxLines = 1, minScale = 0.85f,
+				modifier = Modifier.weight(1f))
+			if (!unknown) QuestReward(q, Modifier.widthIn(max = (GameModel.sheetWidth * 0.6f).dp))
+		}
+	}
+}
+
+@Composable
+private fun QuestReward(q: Quest, modifier: Modifier = Modifier) {
+	val (icon, color) = when (q.kind) {
+		Quest.Kind.SKILL -> "📖" to hex(0x8fb4ff)
+		Quest.Kind.GOLD -> "🪙" to hex(0xe8c860)
+		Quest.Kind.SPECIAL -> "⭐" to hex(0xd08cff)
+		Quest.Kind.EXP_ONLY -> "✦" to Theme.dim
+		else -> "🎁" to Theme.good
+	}
+	val label = if (q.kind == Quest.Kind.EXP_ONLY) "Exp only" else if (q.kind == Quest.Kind.SKILL) "Learn ${q.reward}" else q.reward
+	PanelText("$icon $label", 11f, weight = FontWeight.Medium, color = color, maxLines = 1,
+		modifier = modifier
+			.background(color.copy(alpha = 0.12f), CircleShape)
+			.border(1.dp, color.copy(alpha = 0.35f), CircleShape)
+			.padding(horizontal = 7.dp, vertical = 2.dp))
+}
+
+@Composable
+private fun QuestTag(text: String, color: Color) {
+	PanelText(text, 9f, weight = FontWeight.Bold, color = color,
+		modifier = Modifier.border(1.dp, color.copy(alpha = 0.6f), CircleShape).padding(horizontal = 5.dp, vertical = 1.dp))
+}
+
+// ---------------------------------------------------------------- chat
+
+@Composable
+private fun ChatSheet() {
+	val m = GameModel
+	Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+		ChatTabs()
+		if (m.chatWho) {
+			Box(Modifier.weight(1f).fillMaxWidth()) { WhoList() }
+		} else {
+			Box(Modifier.weight(1f).fillMaxWidth()) { ChatLines() }
+			ChatInput()
+		}
+	}
+}
+
+private fun chatShown(): List<LogLine> {
+	val m = GameModel
+	val tab = m.chatTab
+	return m.log.filter { !m.quietLines.contains(it.id) && (tab == ChatTab.All || it.chan == tab) }
+}
+
+@Composable
+private fun ChatLines() {
+	val m = GameModel
+	val list = chatShown()
+	val state = rememberLazyListState()
+	val lastId = list.lastOrNull()?.id
+	// on opening, and on another tab: straight to the newest line
+	LaunchedEffect(m.chatTab) { if (list.isNotEmpty()) state.scrollToItem(list.lastIndex) }
+	// a new line: slide to it
+	LaunchedEffect(lastId) { if (list.isNotEmpty()) state.animateScrollToItem(list.lastIndex) }
+	SelectionContainer {
+		LazyColumn(Modifier.fillMaxSize(), state = state, verticalArrangement = Arrangement.spacedBy(1.dp)) {
+			items(list, key = { it.id }) { l ->
+				PanelText(l.text.ifEmpty { " " }, 13f, mono = true, color = Theme.logColor(l.font), modifier = Modifier.fillMaxWidth())
+			}
+			if (list.isEmpty()) {
+				item {
+					PanelText(chatEmpty(), 13f, color = Theme.dim, align = TextAlign.Center,
+						modifier = Modifier.fillMaxWidth().padding(top = 20.dp))
+				}
+			}
+		}
+	}
+}
+
+private fun chatEmpty(): String = when (val t = GameModel.chatTab) {
+	ChatTab.Shout -> "No shouts yet. Everyone online hears what you send here."
+	ChatTab.Local -> "Nothing said nearby yet."
+	ChatTab.Group -> "No group talk yet. Add players from 👥 Online."
+	is ChatTab.Dm -> "Nothing with ${t.name} yet."
+	ChatTab.All -> ""
+}
+
+private fun chatPlaceholder(): String = when (val t = GameModel.chatTab) {
+	ChatTab.All, ChatTab.Local -> "Say something… (/commands work too)"
+	ChatTab.Shout -> "Shout to everyone…"
+	ChatTab.Group -> "Tell your group…"
+	is ChatTab.Dm -> "Tell ${t.name}…"
+}
+
+@Composable
+private fun ChatInput() {
+	val m = GameModel
+	var text by remember { mutableStateOf("") }
+	var focused by remember { mutableStateOf(false) }
+	val focus = remember { FocusRequester() }
+	fun send() {
+		m.sendChat(text)
+		text = ""
+		try { focus.requestFocus() } catch (_: IllegalStateException) {}
+	}
+	Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+		val shape = RoundedCornerShape(8.dp)
+		Row(
+			Modifier
+				.weight(1f)
+				.background(Theme.field, shape)
+				.border(1.dp, if (focused) Theme.accent else hex(0x4a4230), shape)
+				.padding(horizontal = 10.dp, vertical = 8.dp),
+			horizontalArrangement = Arrangement.spacedBy(6.dp),
+			verticalAlignment = Alignment.CenterVertically,
+		) {
+			val p = m.chatTab.prefix.trim()
+			if (p.isNotEmpty() && !text.startsWith("/") && !text.startsWith("#")) {
+				val c = tabColor(m.chatTab)
+				PanelText(p, 12f, weight = FontWeight.SemiBold, mono = true, color = c, maxLines = 1,
+					modifier = Modifier.background(c.copy(alpha = 0.15f), RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 3.dp))
+			}
+			BasicTextField(
+				value = text,
+				onValueChange = { text = it },
+				modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { focused = it.isFocused },
+				textStyle = TextStyle(fontSize = 16.sp, color = Theme.text),
+				cursorBrush = SolidColor(Theme.accent),
+				singleLine = true,
+				keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Send),
+				keyboardActions = KeyboardActions(onSend = { send() }),
+				decorationBox = { inner ->
+					Box(contentAlignment = Alignment.CenterStart) {
+						if (text.isEmpty()) PanelText(chatPlaceholder(), 16f, color = Theme.dim, maxLines = 1)
+						inner()
+					}
+				},
+			)
+		}
+		SmallButton("Send", primary = true) { send() }
+	}
+}
+
+/** the color a channel's lines have in the chat (the game's font numbers) */
+fun tabColor(t: ChatTab): Color = when (t) {
+	ChatTab.All -> Theme.accent
+	ChatTab.Shout -> Theme.logColor(3)
+	ChatTab.Local -> Theme.logColor(1)
+	ChatTab.Group -> Theme.logColor(6)
+	is ChatTab.Dm -> Theme.logColor(7)
+}
+
+/** All, Shout, Local, Group, a tab per player you talked with (✕ to close it), and 👥 Online. */
+@Composable
+private fun ChatTabs() {
+	val m = GameModel
+	Row(
+		Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 1.dp),
+		horizontalArrangement = Arrangement.spacedBy(5.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		for (t in listOf(ChatTab.All, ChatTab.Shout, ChatTab.Local, ChatTab.Group)) ChatTabChip(t)
+		for (n in m.dmTabs) key(n) { ChatTabChip(ChatTab.Dm(n)) }
+		PanelText("👥 Online", 12f, weight = FontWeight.SemiBold,
+			modifier = Modifier
+				.background(if (m.chatWho) hex(0x5b4d2a) else Theme.button, CircleShape)
+				.border(1.dp, if (m.chatWho) Theme.accent else Theme.line.copy(alpha = 0.6f), CircleShape)
+				.clip(CircleShape)
+				.clickable { if (!m.chatWho) { m.chatWho = true; m.refreshWho() } else m.chatWho = false }
+				.padding(horizontal = 9.dp, vertical = 5.dp))
+	}
+}
+
+@Composable
+private fun ChatTabChip(t: ChatTab) {
+	val m = GameModel
+	val on = !m.chatWho && m.chatTab == t
+	val c = tabColor(t)
+	val fg = if (on) c else Theme.text
+	Row(
+		Modifier
+			.background(if (on) c.copy(alpha = 0.18f) else Theme.button, CircleShape)
+			.border(1.dp, if (on) c else Theme.line.copy(alpha = 0.6f), CircleShape)
+			.clip(CircleShape)
+			.plainTap { m.selectChatTab(t) }
+			.padding(horizontal = 9.dp, vertical = 5.dp),
+		horizontalArrangement = Arrangement.spacedBy(4.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		if (t.peer != null) PanelText("✉︎", 11f, color = fg)
+		PanelText(t.label, 12f, weight = FontWeight.SemiBold, color = fg, maxLines = 1)
+		if (m.unread.contains(t)) Box(Modifier.size(6.dp).background(c, CircleShape))
+		t.peer?.let { n ->
+			PanelText("✕", 10f, weight = FontWeight.Bold, color = Theme.dim,
+				modifier = Modifier.clickable { m.closeDM(n) }.padding(start = 2.dp))
+		}
+	}
+}
+
+/** Who is online (#who) and your group (#group): tell someone, add them to the group or take them out. */
+@Composable
+private fun WhoList() {
+	val m = GameModel
+	Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+		Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+			PanelText("YOUR GROUP", 11f, tracking = 0.6f, color = Theme.dim)
+			Spacer(Modifier.weight(1f))
+			SmallButton(if (m.whoBusy) "…" else "↻ Refresh", enabled = !m.whoBusy) { m.refreshWho() }
+		}
+		if (m.group.isEmpty()) {
+			PanelText("Nobody yet. Tap ➕ by a name to add them; they add you back to make it two-way.", 12f, color = Theme.dim,
+				modifier = Modifier.padding(vertical = 4.dp))
+		}
+		val rowShape = RoundedCornerShape(8.dp)
+		for (g in m.group) key(g.id) {
+			Row(
+				Modifier.fillMaxWidth().background(hex(0x1c1922), rowShape).padding(horizontal = 8.dp, vertical = 6.dp),
+				horizontalArrangement = Arrangement.spacedBy(8.dp),
+				verticalAlignment = Alignment.CenterVertically,
+			) {
+				Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+					PanelText(g.name, 14f, weight = FontWeight.SemiBold, maxLines = 1)
+					PanelText(if (g.acked) "${g.hp} HP · ${g.end} End · ${g.mana} Mana" else "hasn't added you back", 11f, mono = true,
+						color = if (g.acked) Theme.dim else Theme.bad, maxLines = 1)
+				}
+				WhoRowButton("✉︎") { m.openChat(ChatTab.Dm(g.name)) }
+				WhoRowButton("➖", danger = true) { m.toggleGroup(g.name) }
+			}
+		}
+		PanelText(if (m.who.isEmpty()) "ONLINE" else "ONLINE · ${m.whoTotal}", 11f, tracking = 0.6f, color = Theme.dim,
+			modifier = Modifier.padding(top = 10.dp))
+		if (m.who.isEmpty()) {
+			PanelText(if (m.whoBusy) "Asking the server…" else "Nobody listed. Tap ↻ Refresh.", 12f, color = Theme.dim,
+				modifier = Modifier.padding(vertical = 4.dp))
+		}
+		for (w in m.who) key(w.id) {
+			val myName = m.st?.name ?: ""
+			val me = w.name.equals(myName, ignoreCase = true) ||
+				(w.name.length == 10 && myName.lowercase().startsWith(w.name.lowercase()))
+			val member = m.inGroup(w.name) != null
+			Row(
+				Modifier.fillMaxWidth().background(hex(0x1c1922), rowShape).padding(horizontal = 8.dp, vertical = 5.dp),
+				horizontalArrangement = Arrangement.spacedBy(8.dp),
+				verticalAlignment = Alignment.CenterVertically,
+			) {
+				PanelText(w.rank, 11f, mono = true, color = Theme.dim, modifier = Modifier.width(44.dp))
+				Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+					Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+						PanelText(w.name, 14f, weight = FontWeight.SemiBold, color = if (w.staff) Theme.good else Theme.text, maxLines = 1,
+							modifier = Modifier.weight(1f, fill = false))
+						if (me) PanelText("you", 10f, color = Theme.dim)
+						if (member) {
+							PanelText("group", 9f, weight = FontWeight.Bold, color = Theme.logColor(6),
+								modifier = Modifier.border(1.dp, Theme.logColor(6).copy(alpha = 0.6f), CircleShape).padding(horizontal = 4.dp))
+						}
+					}
+					if (w.area.isNotEmpty()) {
+						PanelText(w.area, 11f, color = Theme.dim, maxLines = 1)
+					}
+				}
+				if (!me) {
+					WhoRowButton("✉︎") { m.openChat(ChatTab.Dm(w.name)) }
+					WhoRowButton(if (member) "➖" else "➕", danger = member) { m.toggleGroup(w.name) }
+				}
+			}
+		}
+	}
+}
+
+@Composable
+private fun WhoRowButton(label: String, danger: Boolean = false, act: () -> Unit) {
+	val shape = RoundedCornerShape(8.dp)
+	Box(
+		Modifier
+			.size(38.dp, 32.dp)
+			.background(Theme.button, shape)
+			.border(1.dp, if (danger) Theme.bad.copy(alpha = 0.6f) else Theme.line, shape)
+			.clickable(onClick = act),
+		contentAlignment = Alignment.Center,
+	) {
+		PanelText(label, 15f)
+	}
+}
+
+// ---------------------------------------------------------------- look
+
+/** The character you looked at: portrait, name, rank, vitals and gear, in place
+ *  of the game's look box. */
+@Composable
+private fun LookSheet(lk: LookInfo) {
+	Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+		Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+			val shape = RoundedCornerShape(10.dp)
+			Box(Modifier.size(72.dp).background(hex(0x15131a), shape).border(1.dp, hex(0x3a3426), shape), contentAlignment = Alignment.Center) {
+				SpriteView(lk.sprite, size = 64.dp)
+			}
+			Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+				PanelText(lk.name.ifEmpty { "Someone" }, 17f, weight = FontWeight.SemiBold, maxLines = 1)
+				Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+					if (lk.badge != 0) SpriteView(lk.badge, size = 22.dp)
+					PanelText(lk.rank, 13f, color = Theme.dim, maxLines = 1)
+				}
+			}
+		}
+		Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+			Bar("HP", lk.hp, listOf(hex(0xe0584a), hex(0xa8322a)))
+			Bar("End", lk.end, listOf(hex(0xd9c25a), hex(0xa08a2c)))
+			Bar("Mana", lk.mana, listOf(hex(0x5a8fe0), hex(0x2f5aa8)))
+		}
+		if (lk.worn.any { it != 0 }) {
+			PanelText("EQUIPMENT", 11f, tracking = 0.6f, color = Theme.dim)
+			LookGear(lk)
+		}
+	}
+}
+
+@Composable
+private fun LookGear(lk: LookInfo) {
+	Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+		for (row in 0 until 4) {
+			Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+				for (col in 0 until 5) {
+					val s = bagSlots.firstOrNull { it.row == row && it.col == col }
+					if (s != null) {
+						val nr = lk.worn.getOrNull(s.slot) ?: 0
+						val shape = RoundedCornerShape(7.dp)
+						Box(
+							Modifier.size(44.dp).background(if (nr != 0) hex(0x221f28) else hex(0x15131a), shape).border(1.dp, hex(0x3a3426), shape),
+							contentAlignment = Alignment.Center,
+						) {
+							if (nr != 0) SpriteView(nr, size = 34.dp)
+						}
+					} else {
+						Spacer(Modifier.size(44.dp))
+					}
+				}
+			}
+		}
+	}
+}
+
+// ---------------------------------------------------------------- map
+
+/** The explored map around the player (ui_minimap), refreshed while open. */
+@Composable
+private fun MapSheet() {
+	val m = GameModel
+	Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+		BoxWithConstraints(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+			val side = min(maxWidth.value, maxHeight.value).dp
+			val shape = RoundedCornerShape(8.dp)
+			Box(
+				Modifier
+					.size(side)
+					.clip(shape)
+					.background(Color.Black)
+					.border(1.dp, Theme.line, shape)
+					// pinch: in (bigger) shows less ground, out shows more
+					.pointerInput(Unit) {
+						awaitEachGesture {
+							awaitFirstDown(requireUnconsumed = false)
+							var scale = 1f
+							var pinched = false
+							while (true) {
+								val ev = awaitPointerEvent()
+								if (ev.changes.count { it.pressed } >= 2) { pinched = true; scale *= ev.calculateZoom() }
+								if (ev.changes.none { it.pressed }) break
+							}
+							if (pinched) {
+								if (scale > 1.15f) m.zoomMap(-1) else if (scale < 0.87f) m.zoomMap(1)
+							}
+						}
+					},
+				contentAlignment = Alignment.Center,
+			) {
+				val bmp = m.mapImage
+				if (bmp != null) {
+					val img = remember(bmp) { bmp.asImageBitmap() }
+					Image(img, contentDescription = null, modifier = Modifier.size(side), contentScale = ContentScale.FillBounds,
+						filterQuality = FilterQuality.None)
+				}
+				// you are here
+				Canvas(Modifier.size(14.dp)) {
+					drawCircle(Color.White, radius = 7.dp.toPx() - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
+					drawCircle(Theme.bad, radius = 3.dp.toPx())
+				}
+			}
+		}
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+			SmallButton("➖", enabled = m.mapSize < 448) { m.zoomMap(1) }
+			PanelText("${m.mapSize} × ${m.mapSize}", 12f, color = Theme.dim, align = TextAlign.Center, modifier = Modifier.widthIn(min = 80.dp))
+			SmallButton("➕", enabled = m.mapSize > 64) { m.zoomMap(-1) }
+		}
+	}
+}
+
+/** "**bold**" spans (SwiftUI's markdown in a Text literal) */
+internal fun boldMarkdown(s: String): AnnotatedString = buildAnnotatedString {
+	val parts = s.split("**")
+	parts.forEachIndexed { i, p ->
+		if (i % 2 == 1) withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(p) } else append(p)
+	}
+}

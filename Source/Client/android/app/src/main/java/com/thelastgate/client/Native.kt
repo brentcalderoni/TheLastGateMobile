@@ -1,0 +1,98 @@
+/*
+ * Native.kt - the Kotlin side of android.c (the Android counterpart of the iOS
+ * app's Bridge.swift and bridging header).
+ *
+ * SDL runs the game loop on its own thread. The functions below marked
+ * "external" call into the game; android.c makes each one wait for the game
+ * loop's turn (app_lock), so like on iOS they run between two steps of it.
+ * The @JvmStatic functions are called by the game (on SDL's thread, holding
+ * that lock): they only post work to the main thread, never call back in.
+ */
+package com.thelastgate.client
+
+import android.os.Handler
+import android.os.Looper
+import java.io.File
+
+object Native {
+	private val main = Handler(Looper.getMainLooper())
+	private fun ui(block: () -> Unit) { main.post(block) }
+
+	// ---------------------------------------------------------------- the game (android.c)
+
+	@JvmStatic external fun setPaths(game: String, data: String, temp: String, density: Float)
+
+	/* mobile_ui.c: state as JSON, and actions (queued, run by the game loop).
+	   The polling ones return null when the game is busy for a moment. */
+	@JvmStatic external fun uiState(): String?
+	@JvmStatic external fun uiLog(since: Int): String?
+	@JvmStatic external fun uiQueue(op: Int, a: Int, b: Int, c: Int)
+	@JvmStatic external fun uiDrag(kind: Int, x: Float, y: Float, phase: Int): String?
+	@JvmStatic external fun uiTargetNext(): String?
+	@JvmStatic external fun uiPentNext(): String?
+	@JvmStatic external fun uiQuests(): String?
+	@JvmStatic external fun uiSay(text: String)
+	@JvmStatic external fun uiMacro(who: Int, unselect: Int, skills: String)
+
+	/** the explored map around the player / a sprite: [width, height, ARGB pixels...] */
+	@JvmStatic external fun uiMinimap(size: Int): IntArray?
+	@JvmStatic external fun uiSprite(nr: Int): IntArray?
+
+	/* mobile_ui.c: a tablet held sideways, the touchpad's cursor on the map (window dp);
+	   mobile.c: the map's playfield corners, top, right, bottom, left as x/y pairs (null: busy) */
+	@JvmStatic external fun uiCursorOk(x: Float, y: Float): Boolean
+	@JvmStatic external fun uiCursorHome(): FloatArray
+	@JvmStatic external fun uiCursor(on: Int, x: Float, y: Float, mods: Int)
+	@JvmStatic external fun uiCursorClick(right: Int, mods: Int): Int
+	@JvmStatic external fun uiViewDiamond(): FloatArray?
+
+	/* mobile.c: panels, zoom, keys; chat text; the area the interface covers (dp) */
+	@JvmStatic external fun mobileCmd(cmd: Int)
+	@JvmStatic external fun mobileType(text: String)
+	@JvmStatic external fun mobileState(): Int
+	@JvmStatic external fun mobileSetInset(right: Int, bottom: Int)
+	@JvmStatic external fun mobileSetInsetLeft(left: Int)
+
+	/** sdl_sound.c: the volume slider (Settings), 0..100 */
+	@JvmStatic external fun soundSetVolume(pct: Int)
+
+	/* launcher.c: the login screen */
+	@JvmStatic external fun webLoginClick(id: Int)
+	@JvmStatic external fun webLoginSet(f: Int, text: String)
+	@JvmStatic external fun webLoginState(): String?
+
+	/* android.c */
+	/** a touch on the map: phase 0 down, 1 moved, 2 up, 3 cancelled (no tap); x, y 0..1 across the window */
+	@JvmStatic external fun appTouch(phase: Int, finger: Long, x: Float, y: Float)
+	@JvmStatic external fun appFileDone(ok: Boolean)
+	@JvmStatic external fun appNoteBackground(on: Boolean)
+	@JvmStatic external fun appLeaveGame()
+
+	// ---------------------------------------------------------------- called by the game (tlg_ui_* on iOS)
+
+	@JvmStatic fun uiAttach() = ui { MainActivity.instance?.attachUi() }
+
+	@JvmStatic fun haptic(ms: Int) = ui { Haptics.tap(if (ms >= 20) Haptics.MEDIUM else Haptics.LIGHT) }
+
+	/** x, y: dp across the window (mobile.c works in dp) */
+	@JvmStatic fun mapMenu(x: Float, y: Float, gx: Int, gy: Int, json: String) =
+		ui { GameModel.mapMenu(x, y, gx, gy, json) }
+
+	@JvmStatic fun loginShow(on: Boolean) = ui { GameModel.showLogin(on) }
+
+	@JvmStatic fun gameShow(on: Boolean) = ui { GameModel.showGame(on) }
+
+	@JvmStatic fun pickFile(dest: String) = ui { Files.pick(File(dest)) }
+
+	/** the game deletes its file right after: copy it now, on the game's thread */
+	@JvmStatic fun exportFile(path: String, name: String) {
+		val copy = Files.tempCopy(File(path), name) ?: return
+		ui { Files.export(copy) }
+	}
+
+	@JvmStatic fun shareFile(path: String) {
+		val f = File(path)
+		val copy = Files.tempCopy(f, f.name) ?: return
+		ui { Files.share(copy) }
+	}
+}

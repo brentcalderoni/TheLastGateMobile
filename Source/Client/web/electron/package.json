@@ -1,0 +1,80 @@
+{
+  "name": "thelastgate-desktop",
+  "productName": "The Last Gate",
+  "version": "1.0.0",
+  "description": "The Last Gate desktop client: the browser client in its own window",
+  "private": true,
+  "main": "main.js",
+  "scripts": {
+    "web": "make -C ../.. -f Makefile.web OBJDIR=obj-electron DIST=web/electron/dist EXTRA_CFLAGS='-DTLG_NO_MAP_EXTRAS=1'",
+    "start": "electron .",
+    "dist:mac": "electron-builder --mac",
+    "dist:win": "electron-builder --win",
+    "dist:linux": "electron-builder --linux",
+    "dist": "electron-builder --mac --win --linux"
+  },
+  "build": {
+    "appId": "com.thelastgate.desktop",
+    "productName": "The Last Gate",
+    "directories": {
+      "output": "out"
+    },
+    "files": [
+      "main.js",
+      "package.json",
+      "dist/index.html",
+      "dist/*.gz",
+      {
+        "from": "..",
+        "to": ".",
+        "filter": [
+          "server.js"
+        ]
+      }
+    ],
+    "icon": "../../ios/TheLastGate/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
+    "mac": {
+      "category": "public.app-category.role-playing-games",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "identity": "-",
+      "hardenedRuntime": false
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    },
+    "linux": {
+      "category": "Game",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    }
+  },
+  "devDependencies": {
+    "electron": "^41.7.1",
+    "electron-builder": "^26.18.0"
+  }
+}

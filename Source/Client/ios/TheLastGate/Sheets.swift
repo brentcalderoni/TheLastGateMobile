@@ -1,0 +1,1968 @@
+/*
+ * Sheets.swift - the panels that slide in from the right: Bag, Hero (attributes
+ * and skills), Chat, Map, Look, Shop (shops, graves, the depot) Notice (message of the day,
+ * tutorials, books), Waypoints and Settings. Mostly the same contents and actions as the sheets in
+ * web/mobile-ui.js.
+ */
+import SwiftUI
+
+struct SheetHost: View {
+	@EnvironmentObject var m: GameModel
+
+	var body: some View {
+		ZStack(alignment: .trailing) {
+			if let sheet = m.sheet, let st = m.st {
+				VStack(spacing: 6) {
+					HStack {
+						Text(title(sheet, st)).font(.custom("Georgia", size: 16).weight(.semibold)).foregroundColor(Theme.accent)
+						Spacer()
+						Button { m.toggleSheet(nil) } label: {
+							Text("✕").padding(.horizontal, 10).padding(.vertical, 5)
+								.background(RoundedRectangle(cornerRadius: 8).fill(Theme.button))
+								.overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
+						}
+					}
+					// as tall as the ☰ button (46×42, top right) and clear of it, so nothing below sits under it;
+					// on an iPad held sideways, below the row of panel buttons instead
+					.frame(height: 42)
+					.padding(.trailing, m.wide ? 0 : 50)
+					.padding(.top, m.wide ? PanelButtons.height + 6 : 0)
+					switch sheet {
+					case .bag: BagSheet(st: st).scrollDisabled(m.radial != nil)
+					case .hero: HeroSheet(st: st).scrollDisabled(m.radial != nil)
+					case .chat: ChatSheet()
+					case .map: MapSheet()
+					case .look: LookSheet(lk: st.lookInfo)
+					case .shop:
+						if let sh = st.shopInfo { ShopSheet(st: st, sh: sh).scrollDisabled(m.radial != nil) }
+						else { Spacer() }
+					case .note:
+						if let n = st.noteInfo { NoteSheet(n: n) } else { Spacer() }
+					case .wps:
+						if let w = st.waypoints { WaypointSheet(list: w).scrollDisabled(m.radial != nil) } else { Spacer() }
+					case .settings: SettingsSheet(st: st)
+					case .guide: GuideSheet(st: st)
+					}
+				}
+				.padding(.horizontal, 10).padding(.vertical, 8)
+				.frame(width: m.sheetWidth)
+				.frame(maxHeight: .infinity)
+				.background(Color(hex: 0x100e14).ignoresSafeArea())
+				.overlay(Rectangle().fill(Theme.line).frame(width: 1).ignoresSafeArea(), alignment: .leading)
+				.shadow(color: .black.opacity(0.5), radius: 12, x: -6)
+				.transition(.move(edge: .trailing))
+			}
+		}
+		.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+		.animation(.easeOut(duration: 0.18), value: m.sheet)
+	}
+
+	private func title(_ s: Sheet, _ st: GameState) -> String {
+		switch s {
+		case .shop:
+			guard let sh = st.shopInfo else { return "Shop" }
+			if !sh.name.isEmpty { return sh.name }
+			return sh.kind == .depot ? "Depot" : sh.kind == .loot ? "Loot" : "Shop"
+		case .bag: return "Bag"
+		case .hero: return "Character"
+		case .chat: return "Chat"
+		case .map: return "Map"
+		case .look: return "Look"
+		case .note:
+			switch st.noteInfo?.kind {
+			case .newPlayer: return "Welcome"
+			case .tutorial: return "Tutorial"
+			case .book: return "Book"
+			default: return "News"
+			}
+		case .wps: return "Waypoints"
+		case .settings: return "Settings"
+		case .guide: return "Gear Guide"
+		}
+	}
+}
+
+private struct SectionTitle: View {
+	let text: String
+	var body: some View {
+		Text(text.uppercased()).font(.system(size: 11)).tracking(0.6).foregroundColor(Theme.dim)
+			.frame(maxWidth: .infinity, alignment: .leading).padding(.top, 10).padding(.bottom, 2)
+	}
+}
+
+struct SmallButton: View {
+	let label: String
+	var primary = false
+	var enabled = true
+	let act: () -> Void
+
+	var body: some View {
+		Button(action: act) {
+			Text(label).font(.system(size: 13, weight: .semibold))
+				.padding(.horizontal, 10).padding(.vertical, 6)
+				.background(RoundedRectangle(cornerRadius: 8).fill(primary ? Color(hex: 0x5b4d2a) : Theme.button))
+				.overlay(RoundedRectangle(cornerRadius: 8).stroke(primary ? Theme.accent : Theme.line))
+		}
+		.disabled(!enabled)
+		.opacity(enabled ? 1 : 0.45)
+	}
+}
+
+// MARK: - bag
+
+struct BagSheet: View {
+	@EnvironmentObject var m: GameModel
+	let st: GameState
+	/// Docked in the top left corner of an iPad held sideways (WideHUD) instead of a panel:
+	/// the backpack, or (dockGear) the equipment in a box of its own below it
+	var docked = false
+	var dockGear = false
+	@AppStorage("bagDockPackFolded") private var packFolded = false
+	@AppStorage("bagDockGearFolded") private var gearFolded = false
+
+	// equipment: [slot, label, column, row] (worn[] index as in the game)
+	static let slots: [(slot: Int, label: String, col: Int, row: Int)] = [
+		(1, "Neck", 0, 0), (0, "Head", 2, 0), (5, "Charm", 3, 0), (12, "Charm 2", 4, 0),
+		(8, "Main hand", 0, 1), (3, "Arms", 1, 1), (2, "Body", 2, 1), (9, "Cloak", 3, 1), (7, "Off hand", 4, 1),
+		(11, "Ring", 0, 2), (4, "Belt", 2, 2), (10, "Ring", 4, 2), (6, "Feet", 2, 3),
+	]
+
+	// slots fit five across the panel (narrow in portrait), at most 52pt; docked: twelve across
+	private var size: CGFloat { docked ? Self.dockSlot : min(52, max(36, ((m.sheetWidth - 20 - 4 * 4) / 5).rounded(.down))) }
+	private var columns: Int { docked ? Self.dockColumns : max(5, Int((m.sheetWidth - 20 + 4) / (size + 4))) }
+	static let dockSlot: CGFloat = 39	// big enough to tap easily
+	static let dockColumns = 10	// as wide as fits left of the vitals
+	static let dockRows = 3		// rows shown at once; the backpack's 6 scroll
+	/// the docked bag's width, padding included
+	static var dockWidth: CGFloat { CGFloat(dockColumns) * dockSlot + CGFloat(dockColumns - 1) * 4 + 16 }
+
+	var body: some View {
+		if docked { dockBody } else { sheetBody }
+	}
+
+	// MARK: docked (iPad, sideways)
+
+	@ViewBuilder private var dockBody: some View {
+		if dockGear {
+			gearDock
+		} else {
+			VStack(alignment: .leading, spacing: 6) { packDock }
+				.padding(8)
+				.frame(width: Self.dockWidth, alignment: .leading)
+				.background(RoundedRectangle(cornerRadius: 10).fill(Theme.chrome))
+				.overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line.opacity(0.55)))
+		}
+	}
+
+	@ViewBuilder private var packDock: some View {
+		HStack(spacing: 4) {
+			foldButton("🎒 Backpack", folded: $packFolded)
+			Spacer(minLength: 4)
+			gold
+			if st.citem != 0 {	// in the header, so holding something doesn't make the bag taller
+				dockButton("🗑️") { confirmTrash(m) }.accessibilityLabel("Destroy item in hand")
+			}
+			dockButton("↕ Sort") { m.sayAloud("/sort") }
+			Menu {
+				Button("Take 100") { m.q(.gold, 2) }
+				Button("Take 1,000") { m.q(.gold, 1) }
+				Button("Take 10,000") { m.q(.gold, 0) }
+			} label: {
+				dockLabel("💰 Take", on: false)
+			}
+		}
+		if !packFolded {
+			// a few rows at a time, the rest a scroll away (no scrolling while a hold menu is open)
+			ScrollView { backpack }
+				.scrollDisabled(m.radial != nil)
+				.frame(height: CGFloat(Self.dockRows) * (size + 4) - 4)
+		}
+	}
+
+	/// The gear as steps down the map's top left edge: a row of 7 under its
+	/// buttons, then weapons and rings (4), then the charms (2).
+	private var gearDock: some View {
+		let pad: CGFloat = 8, gap: CGFloat = 4
+		return VStack(alignment: .leading, spacing: gap) {
+			HStack(spacing: 4) {
+				foldButton("🛡️ Gear", folded: $gearFolded)
+				Spacer(minLength: 4)
+				dockButton("⇄ Swap") { m.q(.gearswap) }
+				dockButton("📖 Guide") { m.toggleSheet(.guide) }
+			}
+			.frame(width: Self.rowWidth(Self.gearRows[0].count) - 2 * pad)
+			.padding(.bottom, 6 - gap)
+			if !gearFolded {
+				ForEach(Self.gearRows, id: \.self) { row in
+					HStack(spacing: gap) { ForEach(row, id: \.self) { gearSlot($0) } }
+				}
+			}
+		}
+		.padding(pad)
+		.background(GearSteps(rows: gearFolded ? [] : Self.gearRows.map { Self.rowWidth($0.count) }, slot: size).fill(Theme.chrome))
+		.overlay(GearSteps(rows: gearFolded ? [] : Self.gearRows.map { Self.rowWidth($0.count) }, slot: size).stroke(Theme.line.opacity(0.55)))
+	}
+
+	@ViewBuilder private func gearSlot(_ n: Int) -> some View {
+		if let s = Self.slots.first(where: { $0.slot == n }) { wornSlot(s) }
+	}
+
+	/// the docked gear, worn[] slots by row: head, neck, body, arms, belt, feet, cloak;
+	/// main hand, off hand, rings; charms
+	static let gearRows: [[Int]] = [[0, 1, 2, 3, 4, 6, 9], [8, 7, 11, 10], [5, 12]]
+	/// a row of n docked slots, padding included
+	static func rowWidth(_ n: Int) -> CGFloat { CGFloat(n) * dockSlot + CGFloat(n - 1) * 4 + 16 }
+
+	/// a box's title; tapping it folds the box away (and back)
+	private func foldButton(_ label: String, folded: Binding<Bool>) -> some View {
+		Button { folded.wrappedValue.toggle() } label: {
+			dockLabel(label + (folded.wrappedValue ? " ▸" : ""), on: !folded.wrappedValue)
+		}
+		.accessibilityLabel(folded.wrappedValue ? "Show \(label)" : "Fold away \(label)")
+	}
+
+	private func dockButton(_ label: String, _ act: @escaping () -> Void) -> some View {
+		Button(action: act) { dockLabel(label, on: false) }
+	}
+
+	private func dockLabel(_ label: String, on: Bool) -> some View {
+		Text(label).font(.system(size: 12, weight: .semibold)).lineLimit(1).fixedSize()
+			.padding(.horizontal, 8).padding(.vertical, 5)
+			.background(RoundedRectangle(cornerRadius: 7).fill(on ? Color(hex: 0x5b4d2a) : Theme.button))
+			.overlay(RoundedRectangle(cornerRadius: 7).stroke(on ? Theme.accent : Theme.line))
+	}
+
+	// MARK: panel
+
+	private var sheetBody: some View {
+		ScrollView {
+			VStack(alignment: .leading, spacing: 4) {
+				// one line if it fits, else the take-gold buttons go underneath
+				ViewThatFits(in: .horizontal) {
+					HStack(spacing: 6) {
+						gold
+						Spacer(minLength: 4)
+						Text("Take").font(.system(size: 13)).foregroundColor(Theme.dim)
+						goldButtons
+					}
+					VStack(alignment: .leading, spacing: 6) {
+						gold
+						HStack(spacing: 6) {
+							Text("Take").font(.system(size: 13)).foregroundColor(Theme.dim)
+							goldButtons
+						}
+					}
+				}
+				HStack {
+					SectionTitle(text: "Equipment")
+					SmallButton(label: "📖 Guide") { m.toggleSheet(.guide) }
+					SmallButton(label: "⇄ Swap set") { m.q(.gearswap) }
+				}
+				equipment
+				HStack {
+					SectionTitle(text: st.citem != 0 ? "Backpack — tap a slot to put down what you hold, hold to use it on an item" : "Backpack — tap to use, hold to look, keep holding to pick up")
+					SmallButton(label: "↕ Sort") { m.sayAloud("/sort") }
+				}
+				backpack
+				if st.citem != 0 {
+					SmallButton(label: "🗑️ Destroy item in hand") { confirmTrash(m) }.padding(.top, 8)
+				}
+			}
+		}
+	}
+
+	private var backpack: some View {
+		LazyVGrid(columns: Array(repeating: GridItem(.fixed(size), spacing: 4), count: columns), spacing: 4) {
+			ForEach(Array(st.inv.enumerated()), id: \.offset) { i, it in
+				let sprite = it[safe: 0] ?? 0, full = sprite != 0, holding = st.citem != 0
+				let act = { (a: ItemAction) in m.q(.inv, i, a.rawValue) }
+				slot(sprite: sprite, stack: it[safe: 1] ?? 0, locked: (it[safe: 2] ?? 0) != 0)
+					// tap: use it, or with something in hand put that here (swapping);
+					// hold: the look card, then pick it up (in hand: use the held item on it)
+					.itemPress(enabled: full || holding,
+						   tap: { act(holding ? .take : .use) },
+						   half: full ? { m.lookItem(sprite: sprite, source: .inv(i)) { act(.look) } } : nil,
+						   full: full ? { act(holding ? .use : .take) } : nil)
+			}
+		}
+	}
+
+	private var gold: some View {
+		Text("💰 \((st.gold / 100).formatted())G \(st.gold % 100)S").font(.system(size: 14, weight: .semibold)).fixedSize()
+	}
+
+	private var goldButtons: some View {
+		HStack(spacing: 6) {
+			SmallButton(label: "100") { m.q(.gold, 2) }
+			SmallButton(label: "1,000") { m.q(.gold, 1) }
+			SmallButton(label: "10,000") { m.q(.gold, 0) }
+		}
+		.fixedSize()
+	}
+
+	private var equipment: some View {
+		VStack(spacing: 4) {
+			ForEach(0..<4, id: \.self) { row in
+				HStack(spacing: 4) {
+					ForEach(0..<5, id: \.self) { col in
+						if let s = Self.slots.first(where: { $0.row == row && $0.col == col }) {
+							wornSlot(s)
+						} else {
+							Color.clear.frame(width: size, height: size)
+						}
+					}
+				}
+			}
+		}
+		.frame(maxWidth: .infinity)
+	}
+
+	private func wornSlot(_ s: (slot: Int, label: String, col: Int, row: Int)) -> some View {
+		let it = st.worn[safe: s.slot] ?? [0, 0]
+		let sprite = it[safe: 0] ?? 0, full = sprite != 0, holding = st.citem != 0
+		let blocked = holding && (it[safe: 2] ?? 0) != 0	// the held item can't go here: nothing to do
+		let act = { (a: ItemAction) in m.q(.worn, s.slot, a.rawValue) }
+		return slot(sprite: sprite, stack: it[safe: 1] ?? 0, locked: false, label: s.label, blocked: blocked)
+			// tap: use it, or wear what you hold (swapping); hold: the look card, then
+			// take it off into your hand (in hand: use the held item on it)
+			.itemPress(enabled: (full || holding) && !blocked,
+				   tap: { act(holding ? .take : .use) },
+				   half: full ? { m.lookItem(sprite: sprite, source: .worn(s.slot)) { act(.look) } } : nil,
+				   full: full ? { act(holding ? .use : .take) } : nil)
+	}
+
+	private func slot(sprite: Int, stack: Int, locked: Bool, label: String? = nil, blocked: Bool = false) -> some View {
+		ZStack(alignment: .bottomTrailing) {
+			RoundedRectangle(cornerRadius: 7).fill(sprite != 0 ? Color(hex: 0x221f28) : Color(hex: 0x15131a))
+			if sprite != 0 {
+				SpriteView(nr: sprite, size: (size * 0.77).rounded()).frame(maxWidth: .infinity, maxHeight: .infinity)
+			} else if let label {
+				Text(label).font(.system(size: 9)).foregroundColor(Theme.dim).multilineTextAlignment(.center)
+					.minimumScaleFactor(0.8).padding(2)
+					.frame(maxWidth: .infinity, maxHeight: .infinity)
+			}
+			if stack > 1 {
+				Text("\(stack)").font(.system(size: 10, weight: .bold)).padding(.horizontal, 3)
+					.shadow(color: .black, radius: 1)
+			}
+		}
+		.frame(width: size, height: size)
+		.overlay {
+			if blocked {	// the held item can't be equipped here
+				Path { p in
+					let i = size * 0.2, e = size - i
+					p.move(to: CGPoint(x: i, y: i)); p.addLine(to: CGPoint(x: e, y: e))
+					p.move(to: CGPoint(x: e, y: i)); p.addLine(to: CGPoint(x: i, y: e))
+				}
+				.stroke(Theme.bad.opacity(0.85), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+				.allowsHitTesting(false)
+			}
+		}
+		.overlay(RoundedRectangle(cornerRadius: 7).stroke(locked ? Theme.bad.opacity(0.7) : Color(hex: 0x3a3426)))
+		.contentShape(Rectangle())
+	}
+}
+
+/// The docked gear box's outline: the header and first row full width, then
+/// each further row as wide as its slots (`rows`: each row's width), stepping in
+/// on the right. No rows: a plain box.
+private struct GearSteps: Shape {
+	var rows: [CGFloat]
+	var slot: CGFloat
+	var r: CGFloat = 10
+
+	func path(in rect: CGRect) -> Path {
+		guard rows.count > 1 else { return Path(roundedRect: rect, cornerRadius: r) }
+		// where each row's part ends: header and first row (padding, header, spacing, row, half a gap), then a row each
+		let top: CGFloat = 8 + 25 + 6 + slot + 2
+		var ys = [top]
+		for _ in 1..<rows.count { ys.append(ys.last! + slot + 4) }
+		ys[ys.count - 1] = rect.height
+		// clockwise from the top left: across, then down the right side step by step, back along the bottom
+		var pts = [CGPoint(x: 0, y: 0), CGPoint(x: rows[0], y: 0)]
+		for i in 0..<rows.count {
+			pts.append(CGPoint(x: rows[i], y: ys[i]))
+			if i + 1 < rows.count { pts.append(CGPoint(x: rows[i + 1], y: ys[i])) }
+		}
+		pts.append(CGPoint(x: 0, y: rect.height))
+		var p = Path()
+		let n = pts.count
+		p.move(to: CGPoint(x: (pts[0].x + pts[1].x) / 2, y: 0))
+		for i in 1...n {
+			let a = pts[i % n], b = pts[(i + 1) % n]
+			p.addArc(tangent1End: a, tangent2End: b, radius: r)
+		}
+		p.closeSubpath()
+		return p
+	}
+}
+
+// MARK: - waypoints
+
+/// The game's waypoint window: every waypoint, with its picture, lit for the
+/// ones found (listed first). Tap one to travel there; ⓘ says where it goes.
+/// Opens by itself when a waypoint is used.
+struct WaypointSheet: View {
+	@EnvironmentObject var m: GameModel
+	let list: [Waypoint]
+
+	var body: some View {
+		ScrollView {
+			VStack(alignment: .leading, spacing: 6) {
+				Text("\(list.filter(\.known).count) of \(list.count) found · tap to travel")
+					.font(.system(size: 12)).foregroundColor(Theme.dim)
+					.frame(maxWidth: .infinity, alignment: .leading)
+				// the ones found first (Pentagram Quest ones are far down the game's list)
+				ForEach(list.filter(\.known) + list.filter { !$0.known }) { w in
+					// a plain tap, no hold: the rows fill the panel, and a long press
+					// gesture on them kept the list from scrolling
+					row(w).onTapGesture { travel(w) }
+				}
+			}
+		}
+	}
+
+	private func row(_ w: Waypoint) -> some View {
+		HStack(spacing: 10) {
+			// the game's pictures are 70×33
+			Group {
+				if let img = Sprites.image(w.sprite) {
+					Image(uiImage: img).interpolation(.none).resizable().scaledToFit()
+				} else { Color.clear }
+			}
+			.frame(width: 84, height: 40)
+			.clipShape(RoundedRectangle(cornerRadius: 5))
+			.overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(hex: 0x3a3426)))
+			VStack(alignment: .leading, spacing: 2) {
+				Text(w.known ? w.name : "Unknown Location")
+					.font(.system(size: 14, weight: .semibold))
+					.foregroundColor(w.known ? Theme.accent : Theme.dim)
+				Text(w.known ? w.desc.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) : "Not yet found")
+					.font(.system(size: 12).italic()).foregroundColor(Theme.dim)
+			}
+			.lineLimit(1).minimumScaleFactor(0.8)
+			Spacer(minLength: 0)
+			if w.known {
+				// "This will send you to ..." in the chat
+				Button { m.q(.wps, w.nr, 1) } label: {
+					Text("ⓘ").font(.system(size: 18)).foregroundColor(Theme.dim)
+						.frame(width: 34, height: 34).contentShape(Rectangle())
+				}
+				.buttonStyle(.plain)
+			}
+		}
+		.padding(6)
+		.background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: w.known ? 0x1d1a22 : 0x15131a)))
+		.overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.line.opacity(w.known ? 0.6 : 0.3)))
+		.opacity(w.known ? 1 : 0.6)
+		.contentShape(Rectangle())
+	}
+
+	private func travel(_ w: Waypoint) {
+		guard w.known else {
+			m.showHint("Find and use this waypoint in the world first")
+			return
+		}
+		m.q(.wps, w.nr, 0)
+		Haptics.tap()
+	}
+}
+
+// MARK: - notices
+
+/// The game's notice window: the message of the day, the new player notice
+/// (with its offer of the tutorial), the tutorials (three pages with a
+/// picture each) and books (three pages). Opens by itself.
+struct NoteSheet: View {
+	@EnvironmentObject var m: GameModel
+	let n: NoteInfo
+
+	var body: some View {
+		VStack(spacing: 8) {
+			ScrollView {
+				VStack(alignment: .leading, spacing: 8) {
+					if n.kind == .tutorial {
+						if let img = Sprites.image(n.image) {
+							Image(uiImage: img).interpolation(.none).resizable().scaledToFit()
+								.frame(maxWidth: .infinity)
+								.clipShape(RoundedRectangle(cornerRadius: 8))
+								.overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: 0x3a3426)))
+						}
+						Text(paragraphs).font(.system(size: 15)).fixedSize(horizontal: false, vertical: true)
+					} else {
+						// the game wraps these to its window: keep its lines and colors, like the chat
+						VStack(alignment: .leading, spacing: 1) {
+							ForEach(Array(n.lines.enumerated()), id: \.offset) { _, l in
+								Text(l.text.isEmpty ? " " : l.text).foregroundColor(Theme.logColor(l.font))
+									.frame(maxWidth: .infinity, alignment: .leading)
+							}
+						}
+						.font(.system(size: 13, design: .monospaced))
+						.textSelection(.enabled)
+					}
+				}
+				.frame(maxWidth: .infinity, alignment: .leading)
+			}
+			.id("\(n.kind)\(n.nr)-\(n.page)")	// a new page starts at the top
+			buttons
+		}
+	}
+
+	// the tutorial's short lines as paragraphs (blank lines separate them)
+	private var paragraphs: String {
+		var out: [String] = [], cur: [String] = []
+		for l in n.lines {
+			let t = l.text.trimmingCharacters(in: .whitespaces)
+			if t.isEmpty { if !cur.isEmpty { out.append(cur.joined(separator: " ")); cur = [] } }
+			else { cur.append(t) }
+		}
+		if !cur.isEmpty { out.append(cur.joined(separator: " ")) }
+		return out.joined(separator: "\n\n")
+	}
+
+	private func press(_ b: NoteButton) {
+		m.q(.note, b.rawValue)
+		Haptics.tap()
+	}
+
+	@ViewBuilder private var buttons: some View {
+		switch n.kind {
+		case .motd:
+			HStack { Spacer(); SmallButton(label: "OK", primary: true) { press(.ok) } }
+		case .newPlayer:
+			VStack(alignment: .leading, spacing: 6) {
+				HStack(spacing: 8) {
+					SmallButton(label: "📖 Tutorial", primary: true) { press(.tutorial) }
+					Spacer()
+					SmallButton(label: "Skip tutorials") { press(.ok) }
+				}
+				Text("The tutorials describe the computer version's mouse controls. On touch: tap the ground to walk, and hold anything (the ground, someone, an item) for its choices.")
+					.font(.system(size: 11)).foregroundColor(Theme.dim)
+			}
+		case .tutorial, .book:
+			let last = n.page >= n.pages
+			HStack(spacing: 8) {
+				SmallButton(label: "‹ Back", enabled: n.page > 1) { press(.previous) }
+				Spacer()
+				Text("\(n.page) / \(n.pages)").font(.system(size: 12)).foregroundColor(Theme.dim)
+				Spacer()
+				if last {
+					SmallButton(label: n.kind == .tutorial ? "Done" : "Close", primary: true) { press(.close) }
+				} else {
+					SmallButton(label: "Next ›", primary: true) { press(.next) }
+				}
+			}
+		}
+	}
+}
+
+// MARK: - shop, grave, depot
+
+/// The game's shop window, natively: a merchant (buy, sell), a grave (take),
+/// or the depot (take, put away; eight pages). Opens by itself when the game
+/// opens the window and closes with it.
+struct ShopSheet: View {
+	@EnvironmentObject var m: GameModel
+	let st: GameState
+	let sh: ShopInfo
+
+	private var size: CGFloat { min(52, max(36, ((m.sheetWidth - 20 - 4 * 4) / 5).rounded(.down))) }
+	private var columns: Int { max(5, Int((m.sheetWidth - 20 + 4) / (size + 4))) }
+	private var grid: [GridItem] { Array(repeating: GridItem(.fixed(size), spacing: 4), count: columns) }
+
+	var body: some View {
+		ScrollView {
+			VStack(alignment: .leading, spacing: 6) {
+				header
+				switch sh.kind {
+				case .depot: depot
+				case .shop, .loot: wares
+				}
+				if sh.kind != .loot { backpack }
+			}
+		}
+	}
+
+	// who you're dealing with, and what you can spend
+	private var header: some View {
+		HStack(spacing: 10) {
+			if sh.sprite != 0 {
+				SpriteView(nr: sh.sprite, size: 40)
+					.frame(width: 46, height: 46)
+					.background(RoundedRectangle(cornerRadius: 8).fill(Color(hex: 0x15131a)))
+					.overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: 0x3a3426)))
+			}
+			VStack(alignment: .leading, spacing: 2) {
+				switch sh.kind {
+				case .shop:
+					Text("Your " + ["money", "Stronghold points", "tokens", "contract points", "unspent exp"][min(max(sh.cur, 0), 4)])
+						.font(.system(size: 11)).foregroundColor(Theme.dim)
+					Text((sh.cur == 0 ? "💰 " : "") + sh.price(sh.have)).font(.system(size: 14, weight: .semibold))
+				case .loot:
+					Text(sh.items.contains { ($0[safe: 0] ?? 0) != 0 } ? "Tap to take · hold to look" : "Nothing left to take")
+						.font(.system(size: 13)).foregroundColor(Theme.dim)
+				case .depot:
+					Text("\(sh.pages.reduce(0, +)) items stored").font(.system(size: 13)).foregroundColor(Theme.dim)
+				}
+			}
+			Spacer(minLength: 0)
+		}
+	}
+
+	// MARK: shop and grave
+
+	private var wares: some View {
+		let list = sh.items.enumerated().filter { ($0.element[safe: 0] ?? 0) != 0 }
+		return VStack(alignment: .leading, spacing: 6) {
+			if sh.kind == .shop && st.citem != 0 {
+				sellHeld
+			}
+			SectionTitle(text: sh.kind == .loot ? "Loot" : "For sale — tap to buy, hold to look")
+			if list.isEmpty {
+				Text(sh.kind == .loot ? "Empty." : "Nothing for sale.").font(.system(size: 13)).foregroundColor(Theme.dim)
+			} else {
+				LazyVGrid(columns: grid, spacing: 6) {
+					ForEach(list, id: \.offset) { i, it in
+						let pr = it[safe: 1] ?? 0
+						VStack(spacing: 1) {
+							ItemTile(sprite: it[safe: 0] ?? 0, size: size, flags: it[safe: 2] ?? 0, catalyst: it[safe: 3] ?? 0)
+							if sh.kind == .shop && pr > 0 {
+								Text(sh.price(pr, short: true)).font(.system(size: 9, weight: .semibold))
+									.foregroundColor(pr <= sh.have ? Theme.accent : Theme.bad)
+									.lineLimit(1).minimumScaleFactor(0.6)
+									.frame(width: size)
+							}
+						}
+						// tap: buy / take; hold: the look card (Buy ten on it)
+						.itemPress(tap: { take(i) },
+							   half: { m.lookItem(sprite: it[safe: 0] ?? 0, source: .ware(i)) { m.q(.shop, i, ShopAction.look.rawValue) } })
+					}
+				}
+			}
+		}
+	}
+
+	// holding something in a shop: what the shop pays for it
+	private var sellHeld: some View {
+		HStack(spacing: 8) {
+			SpriteView(nr: st.citem, size: 30)
+			if sh.sell > 0 {
+				Text("Sell for ") + Text(sh.price(sh.sell)).bold().foregroundColor(Theme.accent)
+			} else {
+				Text("The shop won't pay for this").foregroundColor(Theme.dim)
+			}
+			Spacer(minLength: 4)
+			SmallButton(label: "💰 Sell", primary: true, enabled: sh.sell > 0) {
+				m.q(.shop, 0, ShopAction.take.rawValue)	// a click on the shop with something in hand sells it
+				Haptics.tap()
+			}
+		}
+		.font(.system(size: 13))
+		.padding(8)
+		.background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0x1d1a22)))
+		.overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.line.opacity(0.6)))
+	}
+
+	private func take(_ i: Int) {
+		if sh.kind == .shop && st.citem != 0 {
+			m.showHint("Sell or put away what you hold first")
+			return
+		}
+		m.q(.shop, i, ShopAction.take.rawValue)
+	}
+
+	// MARK: depot
+
+	private var depot: some View {
+		VStack(alignment: .leading, spacing: 6) {
+			// pages 1-8, with how many items each holds
+			LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
+				ForEach(0..<8, id: \.self) { p in
+					let on = p == sh.page
+					Button { m.q(.depotPage, p) } label: {
+						VStack(spacing: 0) {
+							Text("Page \(p + 1)").font(.system(size: 12, weight: on ? .semibold : .regular))
+							Text("\(sh.pages[safe: p] ?? 0)/64").font(.system(size: 9)).foregroundColor(on ? Theme.text : Theme.dim)
+						}
+						.frame(maxWidth: .infinity).padding(.vertical, 4)
+						.background(RoundedRectangle(cornerRadius: 7).fill(on ? Color(hex: 0x5b4d2a) : Theme.button))
+						.overlay(RoundedRectangle(cornerRadius: 7).stroke(on ? Theme.accent : Theme.line))
+					}
+				}
+			}
+			SectionTitle(text: st.citem != 0 ? "Tap a slot to put away what you hold" : "Tap to take · hold to look")
+			LazyVGrid(columns: grid, spacing: 4) {
+				ForEach(Array(sh.items.enumerated()), id: \.offset) { i, it in
+					let full = (it[safe: 0] ?? 0) != 0
+					ItemTile(sprite: it[safe: 0] ?? 0, size: size, stack: it[safe: 1] ?? 0, flags: it[safe: 2] ?? 0,
+						 catalyst: it[safe: 3] ?? 0)
+						// tap: take it, or put away what you hold; hold: the look card
+						.itemPress(enabled: full || st.citem != 0,
+							   tap: { m.q(.depot, i, 0) },
+							   half: full ? { m.lookItem(sprite: it[safe: 0] ?? 0, source: .depot(i)) { m.q(.depot, i, 1) } } : nil)
+				}
+			}
+		}
+	}
+
+	// MARK: your backpack: sell / put away
+
+	private var backpack: some View {
+		VStack(alignment: .leading, spacing: 4) {
+			SectionTitle(text: st.citem != 0 ? "Backpack — tap a slot to put down what you hold"
+				     : sh.kind == .depot ? "Backpack — tap to put away, hold to look" : "Backpack — tap to see the price, hold to look (sell from there)")
+			LazyVGrid(columns: grid, spacing: 4) {
+				ForEach(Array(st.inv.enumerated()), id: \.offset) { i, it in
+					let sprite = it[safe: 0] ?? 0, full = sprite != 0, holding = st.citem != 0
+					ItemTile(sprite: sprite, size: size, stack: it[safe: 1] ?? 0, locked: (it[safe: 2] ?? 0) != 0)
+						// hold: the look card (Sell / Store on it), then pick it up (in hand: use the held item on it)
+						.itemPress(enabled: full || holding,
+							   tap: {
+								if holding { m.q(.inv, i, ItemAction.take.rawValue) }	// put it (back) here
+								else if sh.kind == .depot { m.q(.qshop, i) }	// straight into the depot
+								else { m.q(.inv, i, ItemAction.take.rawValue) }	// in hand: the shop names its price
+							   },
+							   half: full ? { m.lookItem(sprite: sprite, source: .shopInv(i)) { m.q(.inv, i, ItemAction.look.rawValue) } } : nil,
+							   full: full ? { m.q(.inv, i, (holding ? ItemAction.use : .take).rawValue) } : nil)
+				}
+			}
+		}
+	}
+}
+
+/// An item slot: the sprite, the game's soulstone / enchanted / corrupted marks,
+/// a catalyst's number and the stack size.
+struct ItemTile: View {
+	let sprite: Int
+	let size: CGFloat
+	var stack = 0
+	var flags = 0	// 1 soulstone, 2 enchanted, 4 corrupted
+	var catalyst = 0
+	var locked = false
+
+	var body: some View {
+		let s = (size * 0.77).rounded()
+		ZStack(alignment: .bottomTrailing) {
+			RoundedRectangle(cornerRadius: 7).fill(sprite != 0 ? Color(hex: 0x221f28) : Color(hex: 0x15131a))
+			if sprite != 0 {
+				ZStack {
+					SpriteView(nr: sprite, size: s)
+					if flags & 1 != 0 { SpriteView(nr: 4496, size: s) }
+					if flags & 2 != 0 { SpriteView(nr: 4497, size: s) }
+					if flags & 4 != 0 { SpriteView(nr: 6881, size: s) }
+					if catalyst != 0 && sprite == 16971 { SpriteView(nr: 6999 + catalyst, size: s) }	// soul catalyst
+				}
+				.frame(maxWidth: .infinity, maxHeight: .infinity)
+			}
+			if sprite == 6880 && catalyst != 0 {	// corruptor
+				Text("x\(catalyst)").font(.system(size: 10, weight: .bold)).padding(.horizontal, 3)
+					.shadow(color: .black, radius: 1)
+					.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+			}
+			if stack > 1 {
+				Text("\(stack)").font(.system(size: 10, weight: .bold)).padding(.horizontal, 3)
+					.shadow(color: .black, radius: 1)
+			}
+		}
+		.frame(width: size, height: size)
+		.overlay(RoundedRectangle(cornerRadius: 7).stroke(locked ? Theme.bad.opacity(0.7) : Color(hex: 0x3a3426)))
+		.contentShape(Rectangle())
+	}
+}
+
+// MARK: - character
+
+struct HeroSheet: View {
+	@EnvironmentObject var m: GameModel
+	let st: GameState
+
+	// rank badge and name, the exp still needed for the next rank and a bar
+	private var rankRow: some View {
+		HStack(spacing: 8) {
+			if st.rankSprite != 0 { SpriteView(nr: st.rankSprite, size: 28) }
+			VStack(alignment: .leading, spacing: 3) {
+				HStack {
+					Text(st.rank).font(.system(size: 14, weight: .semibold))
+					Spacer()
+					Text(st.rankNext > 0 ? "\(st.rankNext.formatted()) exp to next rank" : "Highest rank")
+						.font(.system(size: 11)).foregroundColor(Theme.dim)
+				}
+				if st.rankNext > 0 && st.rankTo > st.rankFrom {
+					let f = min(max(Double(st.exp - st.rankFrom) / Double(st.rankTo - st.rankFrom), 0), 1)
+					GeometryReader { g in
+						ZStack(alignment: .leading) {
+							Capsule().fill(Color(hex: 0x2a2620))
+							Capsule().fill(Theme.accent).frame(width: g.size.width * f)
+						}
+					}
+					.frame(height: 5)
+				}
+			}
+		}
+		.padding(.vertical, 4)
+	}
+
+	var body: some View {
+		VStack(spacing: 8) {
+			HStack(spacing: 0) {
+				ForEach(Array(["Stats", "Combat", "Quests"].enumerated()), id: \.offset) { i, name in
+					Button { m.heroTab = i } label: {
+						Text(name).font(.system(size: 14, weight: m.heroTab == i ? .semibold : .regular))
+							.foregroundColor(m.heroTab == i ? Theme.accent : Theme.text)
+							.frame(maxWidth: .infinity).padding(.vertical, 7)
+							.background(m.heroTab == i ? Color(hex: 0x5b4d2a) : Theme.button)
+					}
+				}
+			}
+			.clipShape(RoundedRectangle(cornerRadius: 9))
+			.overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.line))
+			switch m.heroTab {
+			case 1: CombatView(st: st)
+			case 2: QuestsView(st: st)
+			default: stats
+			}
+		}
+	}
+
+	private var stats: some View {
+		let changed = st.attrs.contains { $0.raised != 0 } || st.skills.contains { $0.raised != 0 }
+		return ScrollView {
+			VStack(alignment: .leading, spacing: 2) {
+				HStack {
+					Text("Points to spend: ") + Text(st.avail.formatted()).bold().foregroundColor(Theme.accent)
+					Spacer()
+					SmallButton(label: "Apply", primary: true, enabled: changed) { m.q(.update) }
+				}
+				.font(.system(size: 14))
+				rankRow
+				if st.inPents && st.pentNext > 0 {
+					Text("⭐ Pents: " + (st.pentActive >= 0 ? "\(st.pentActive) of \(st.pentNext) lit" : "next solve at \(st.pentNext)"))
+						.font(.system(size: 12)).foregroundColor(Theme.dim)
+				}
+				HStack {
+					Text("⚔️ Weapon \(st.weapon) · 🛡️ Armor \(st.armor) · ✦ Exp \(st.exp.formatted())")
+						.font(.system(size: 11)).foregroundColor(Theme.dim)
+					Spacer()
+					SmallButton(label: "Skill tree") { m.q(.button, 47) }
+				}
+				SectionTitle(text: "Attributes — tap a name for details, hold +/− for ×10")
+				if (st.toggles[safe: 1] ?? 0) != 0 {
+					Text("Blue: base value (what you raised it to); white: with gear and buffs")
+						.font(.system(size: 11)).foregroundColor(Theme.dim)
+				}
+				ForEach(st.attrs) { a in
+					row(a, color: Theme.text, tapName: {
+						m.q(.attrinfo, a.id)
+						m.showHint("Description added to the chat log")
+					})
+				}
+				SectionTitle(text: "Skills & spells — tap a name to use it, hold for more")
+				ForEach(st.skills) { s in
+					row(s, color: s.show == 4 ? Color(hex: 0xe07a6a) : s.show == 2 ? Color(hex: 0xffae5c) : Theme.text, raisable: s.show == 1,
+					    tapName: { m.q(.skill, s.id - 100, 0) }, holdName: { skillItems(s) })
+				}
+				if st.skills.isEmpty {
+					Text("No skills yet.").foregroundColor(Theme.dim).padding(.vertical, 8)
+				}
+			}
+		}
+	}
+
+	private func row(_ r: StatRow, color: Color, raisable: Bool = true, tapName: @escaping () -> Void,
+			 holdName: (() -> [RadialItem])? = nil) -> some View {
+		let canRaise = raisable && r.cost >= 0 && r.cost <= st.avail
+		let name = Text(r.name).foregroundColor(color).lineLimit(1).minimumScaleFactor(0.85)
+			.frame(maxWidth: .infinity, alignment: .leading)
+			.contentShape(Rectangle())
+		return HStack(spacing: 6) {
+			if let holdName {
+				name.radialPress("skill\(r.id)", tap: tapName, items: holdName)
+			} else {
+				name.onTapGesture(perform: tapName)
+			}
+			if (st.toggles[safe: 1] ?? 0) != 0 {	// Show base values: what you raised it to, before gear and buffs
+				Text("\(r.base)").font(.system(size: 12)).foregroundColor(Color(hex: 0x8fb4ff)).frame(width: 30, alignment: .trailing)
+			}
+			Text("\(r.value)").foregroundColor(r.raised != 0 ? Theme.good : Theme.text).frame(width: 36, alignment: .trailing)
+			Text(raisable && r.cost >= 0 ? r.cost.formatted() : "").font(.system(size: 11)).foregroundColor(Theme.dim)
+				.lineLimit(1).minimumScaleFactor(0.8)
+				.frame(width: 56, alignment: .trailing)
+			stepper("−", enabled: r.raised != 0, one: { m.q(.stat, r.id, -1, 1) }, ten: { m.q(.stat, r.id, -1, 10) })
+			stepper("+", enabled: canRaise, one: { m.q(.stat, r.id, 1, 1) }, ten: { m.q(.stat, r.id, 1, 10) })
+		}
+		.font(.system(size: 14))
+		.padding(.vertical, 3)
+	}
+
+	private func stepper(_ label: String, enabled: Bool, one: @escaping () -> Void, ten: @escaping () -> Void) -> some View {
+		Text(label).font(.system(size: 17, weight: .semibold))
+			.frame(width: 34, height: 28)
+			.background(RoundedRectangle(cornerRadius: 7).fill(Theme.button))
+			.overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.line))
+			.opacity(enabled ? 1 : 0.35)
+			.tapOrHold(tap: { if enabled { one() } }, hold: { if enabled { Haptics.tap(); ten() } })
+	}
+
+	private func skillItems(_ s: StatRow) -> [RadialItem] {
+		let idx = s.id - 100
+		return [
+			RadialItem(icon: "✨") { m.q(.skill, idx, 0) },	// use (on the spell target)
+			RadialItem(icon: "📖") {				// describe, and assign to a spell button
+				m.q(.skill, idx, 1)
+				m.startAssign(s.name)
+			},
+		]
+	}
+}
+
+// MARK: - combat stats
+
+/// The Character panel's Combat tab: the server's stat page (cooldown, spell aptitude and
+/// modifier, hit and parry, DPS, damage per hit, attack and cast speed, regeneration,
+/// your skills' and spells' numbers), the desktop's Offense and Defense views on one page.
+struct CombatView: View {
+	@EnvironmentObject var m: GameModel
+	let st: GameState
+	@State private var open: Int?	// the stat whose description shows
+
+	var body: some View {
+		let groups = st.combatGroups
+		ScrollView {
+			VStack(alignment: .leading, spacing: 0) {
+				if groups.isEmpty {
+					HStack {
+						ProgressView().tint(Theme.accent).scaleEffect(0.8)
+						Text("Asking the gods…").font(.system(size: 13)).foregroundColor(Theme.dim)
+					}
+					.padding(.vertical, 8)
+				} else {
+					Text("Tap a stat for what it means.").font(.system(size: 11)).foregroundColor(Theme.dim)
+				}
+				ForEach(groups, id: \.title) { g in
+					SectionTitle(text: g.title)
+					ForEach(g.rows) { row($0) }
+				}
+			}
+		}
+		.onAppear { m.q(.meta) }	// names and descriptions (the values come by themselves)
+	}
+
+	private func row(_ s: MetaStat) -> some View {
+		VStack(alignment: .leading, spacing: 2) {
+			HStack(spacing: 6) {
+				Text(s.name).foregroundColor(Theme.text).lineLimit(1).minimumScaleFactor(0.85)
+				Spacer(minLength: 4)
+				Text(s.value).foregroundColor(Theme.logColor(s.font)).monospacedDigit()
+				Text(s.affix).font(.system(size: 11)).foregroundColor(Theme.dim).lineLimit(1)
+					.frame(width: 52, alignment: .leading)
+			}
+			.font(.system(size: 14))
+			if open == s.id && !s.desc.isEmpty {
+				Text(s.desc).font(.system(size: 12)).foregroundColor(Theme.dim)
+					.fixedSize(horizontal: false, vertical: true)
+			}
+		}
+		.padding(.vertical, 4)
+		.contentShape(Rectangle())
+		.onTapGesture { open = open == s.id ? nil : s.id }
+	}
+}
+
+// MARK: - quests
+
+/// The Character panel's Quests tab: the quests you haven't done (the server's
+/// /quest listing, read quietly when the tab opens), by rank.
+struct QuestsView: View {
+	@EnvironmentObject var m: GameModel
+	let st: GameState
+
+	private var loading: Bool { st.questState == 1 }
+
+	var body: some View {
+		let ql = m.quests
+		// by rank, in the server's order
+		let groups = Dictionary(grouping: ql.list, by: { $0.rank })
+		let ranks = ql.list.map(\.rank).reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }
+		ScrollView {
+			VStack(alignment: .leading, spacing: 6) {
+				HStack {
+					if ql.seq <= 0 || (loading && ql.list.isEmpty) {
+						ProgressView().tint(Theme.accent).scaleEffect(0.8)
+						Text("Asking the gods…").font(.system(size: 13)).foregroundColor(Theme.dim)
+					} else {
+						Text("\(ql.list.count)").bold().foregroundColor(Theme.accent).font(.system(size: 14))
+							+ Text(ql.list.count == 1 ? " quest left to do" : " quests left to do").font(.system(size: 14))
+					}
+					Spacer()
+					if loading && !ql.list.isEmpty { ProgressView().tint(Theme.accent).scaleEffect(0.7) }
+					SmallButton(label: "↻ Refresh", enabled: !loading) { m.q(.quests) }
+				}
+				if st.questState == 3 {
+					Text("The server didn't answer. Try Refresh.").font(.system(size: 12)).foregroundColor(Theme.bad)
+				}
+				if ql.seq > 0 && ql.list.isEmpty && !loading && st.questState != 3 {
+					Text("🏆 Nothing left — you've done every quest open to you.")
+						.font(.system(size: 13)).foregroundColor(Theme.good).padding(.vertical, 12)
+				}
+				ForEach(ranks, id: \.self) { r in
+					let list = groups[r] ?? []
+					rankHeader(list[0], above: r > ql.me, mine: r == ql.me)
+					ForEach(list) { row($0, above: r > ql.me) }
+				}
+				if !ql.list.isEmpty {
+					Text("Exp is what the quest gives at most. Quests above your rank are dimmed.")
+						.font(.system(size: 11)).foregroundColor(Theme.dim).padding(.top, 6)
+				}
+			}
+		}
+		.onAppear { m.q(.quests) }
+	}
+
+	private func rankHeader(_ q: Quest, above: Bool, mine: Bool) -> some View {
+		HStack(spacing: 6) {
+			if q.badge != 0 { SpriteView(nr: q.badge, size: 20) }
+			Text(q.rankName.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.6)
+				.foregroundColor(mine ? Theme.accent : Theme.dim)
+			if mine {
+				Text("YOUR RANK").font(.system(size: 9, weight: .bold)).foregroundColor(Color(hex: 0x100e14))
+					.padding(.horizontal, 5).padding(.vertical, 1)
+					.background(Capsule().fill(Theme.accent))
+			}
+			Rectangle().fill(Theme.line).frame(height: 1)
+		}
+		.padding(.top, 10)
+		.opacity(above ? 0.6 : 1)
+	}
+
+	private func row(_ q: Quest, above: Bool) -> some View {
+		let unknown = q.kind == .unknown
+		return VStack(alignment: .leading, spacing: 4) {
+			HStack(alignment: .firstTextBaseline, spacing: 6) {
+				Text(unknown ? "Undiscovered" : q.who).font(.system(size: 14, weight: .semibold))
+					.foregroundColor(unknown ? Theme.dim : Theme.text).lineLimit(1)
+				if q.repeatable { tag("REPEATABLE", Color(hex: 0xffae5c)) }
+				Spacer(minLength: 4)
+				if q.exp > 0 {
+					Text("\(q.exp.formatted()) exp").font(.system(size: 12, weight: .medium)).foregroundColor(Theme.accent)
+						.lineLimit(1)
+				}
+			}
+			HStack(spacing: 6) {
+				Text("📍 " + (unknown ? "Somewhere in \(q.place)" : q.place)).font(.system(size: 12)).foregroundColor(Theme.dim)
+					.lineLimit(1).minimumScaleFactor(0.85)
+				Spacer(minLength: 4)
+				if !unknown { reward(q) }
+			}
+		}
+		.padding(.horizontal, 10).padding(.vertical, 7)
+		.background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0x1a1720)))
+		.overlay(RoundedRectangle(cornerRadius: 9).stroke(q.repeatable ? Color(hex: 0xffae5c).opacity(0.45) : Color(hex: 0x2e2a22)))
+		.opacity(above ? 0.6 : 1)
+	}
+
+	private func reward(_ q: Quest) -> some View {
+		let (icon, color): (String, Color) = {
+			switch q.kind {
+			case .skill: return ("📖", Color(hex: 0x8fb4ff))
+			case .gold: return ("🪙", Color(hex: 0xe8c860))
+			case .special: return ("⭐", Color(hex: 0xd08cff))
+			case .expOnly: return ("✦", Theme.dim)
+			default: return ("🎁", Theme.good)
+			}
+		}()
+		let label = q.kind == .expOnly ? "Exp only" : q.kind == .skill ? "Learn \(q.reward)" : q.reward
+		return Text("\(icon) \(label)").font(.system(size: 11, weight: .medium)).foregroundColor(color).lineLimit(1)
+			.padding(.horizontal, 7).padding(.vertical, 2)
+			.background(Capsule().fill(color.opacity(0.12)))
+			.overlay(Capsule().stroke(color.opacity(0.35)))
+	}
+
+	private func tag(_ text: String, _ color: Color) -> some View {
+		Text(text).font(.system(size: 9, weight: .bold)).foregroundColor(color)
+			.padding(.horizontal, 5).padding(.vertical, 1)
+			.overlay(Capsule().stroke(color.opacity(0.6)))
+	}
+}
+
+// MARK: - chat
+
+struct ChatSheet: View {
+	@EnvironmentObject var m: GameModel
+	@State private var text = ""
+	@FocusState private var focused: Bool
+
+	var body: some View {
+		VStack(spacing: 6) {
+			ChatTabs()
+			if m.chatWho {
+				WhoList()
+			} else {
+				lines
+				input
+			}
+		}
+	}
+
+	private var shown: [LogLine] {
+		let tab = m.chatTab
+		return m.log.filter { !m.quietLines.contains($0.id) && (tab == .all || $0.chan == tab) }
+	}
+
+	private var lines: some View {
+		ScrollViewReader { proxy in
+			let list = shown
+			ScrollView {
+				LazyVStack(alignment: .leading, spacing: 1) {
+					ForEach(list) { l in
+						Text(l.text.isEmpty ? " " : l.text).foregroundColor(Theme.logColor(l.font))
+							.frame(maxWidth: .infinity, alignment: .leading)
+							.id(l.id)
+					}
+					if list.isEmpty {
+						Text(empty).font(.system(size: 13)).foregroundColor(Theme.dim)
+							.frame(maxWidth: .infinity, alignment: .center).padding(.top, 20)
+					}
+				}
+				.font(.system(size: 13, design: .monospaced))
+				.textSelection(.enabled)
+			}
+			.onAppear { if let last = list.last { proxy.scrollTo(last.id, anchor: .bottom) } }
+			.onChange(of: list.last?.id) { id in
+				if let id { withAnimation { proxy.scrollTo(id, anchor: .bottom) } }
+			}
+			.onChange(of: m.chatTab) { _ in
+				if let last = shown.last { proxy.scrollTo(last.id, anchor: .bottom) }
+			}
+		}
+	}
+
+	private var empty: String {
+		switch m.chatTab {
+		case .shout: return "No shouts yet. Everyone online hears what you send here."
+		case .local: return "Nothing said nearby yet."
+		case .group: return "No group talk yet. Add players from 👥 Online."
+		case .dm(let n): return "Nothing with \(n) yet."
+		case .all: return ""
+		}
+	}
+
+	private var placeholder: String {
+		switch m.chatTab {
+		case .all, .local: return "Say something… (/commands work too)"
+		case .shout: return "Shout to everyone…"
+		case .group: return "Tell your group…"
+		case .dm(let n): return "Tell \(n)…"
+		}
+	}
+
+	private var input: some View {
+		HStack(spacing: 6) {
+			HStack(spacing: 6) {
+				let p = m.chatTab.prefix.trimmingCharacters(in: .whitespaces)
+				if !p.isEmpty && !text.hasPrefix("/") && !text.hasPrefix("#") {
+					Text(p).font(.system(size: 12, weight: .semibold, design: .monospaced))
+						.foregroundColor(tabColor(m.chatTab)).lineLimit(1)
+						.padding(.horizontal, 6).padding(.vertical, 3)
+						.background(RoundedRectangle(cornerRadius: 5).fill(tabColor(m.chatTab).opacity(0.15)))
+				}
+				TextField(placeholder, text: $text)
+					.textFieldStyle(.plain)
+					.font(.system(size: 16))
+					.focused($focused)
+					.submitLabel(.send)
+					.autocorrectionDisabled()
+					.textInputAutocapitalization(.never)
+					.onSubmit(send)
+			}
+			.padding(.horizontal, 10).padding(.vertical, 8)
+			.background(RoundedRectangle(cornerRadius: 8).fill(Theme.field))
+			.overlay(RoundedRectangle(cornerRadius: 8).stroke(focused ? Theme.accent : Color(hex: 0x4a4230)))
+			SmallButton(label: "Send", primary: true, act: send)
+		}
+	}
+
+	private func send() {
+		m.sendChat(text)
+		text = ""
+		focused = true
+	}
+}
+
+/// the color a channel's lines have in the chat (the game's font numbers)
+func tabColor(_ t: ChatTab) -> Color {
+	switch t {
+	case .all: return Theme.accent
+	case .shout: return Theme.logColor(3)
+	case .local: return Theme.logColor(1)
+	case .group: return Theme.logColor(6)
+	case .dm: return Theme.logColor(7)
+	}
+}
+
+/// All, Shout, Local, Group, a tab per player you talked with (✕ to close it), and 👥 Online.
+struct ChatTabs: View {
+	@EnvironmentObject var m: GameModel
+
+	var body: some View {
+		ScrollView(.horizontal, showsIndicators: false) {
+			HStack(spacing: 5) {
+				ForEach([ChatTab.all, .shout, .local, .group], id: \.self) { tab($0) }
+				ForEach(m.dmTabs, id: \.self) { tab(.dm($0)) }
+				Button { if !m.chatWho { m.chatWho = true; m.refreshWho() } else { m.chatWho = false } } label: {
+					Text("👥 Online").font(.system(size: 12, weight: .semibold))
+						.padding(.horizontal, 9).padding(.vertical, 5)
+						.background(Capsule().fill(m.chatWho ? Color(hex: 0x5b4d2a) : Theme.button))
+						.overlay(Capsule().stroke(m.chatWho ? Theme.accent : Theme.line.opacity(0.6)))
+				}
+			}
+			.padding(.vertical, 1)
+		}
+	}
+
+	private func tab(_ t: ChatTab) -> some View {
+		let on = !m.chatWho && m.chatTab == t
+		let c = tabColor(t)
+		return HStack(spacing: 4) {
+			if t.peer != nil { Text("✉︎").font(.system(size: 11)) }
+			Text(t.label).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+			if m.unread.contains(t) { Circle().fill(c).frame(width: 6, height: 6) }
+			if let n = t.peer {
+				Button { m.closeDM(n) } label: {
+					Text("✕").font(.system(size: 10, weight: .bold)).foregroundColor(Theme.dim)
+						.padding(.leading, 2).contentShape(Rectangle())
+				}
+			}
+		}
+		.foregroundColor(on ? c : Theme.text)
+		.padding(.horizontal, 9).padding(.vertical, 5)
+		.background(Capsule().fill(on ? c.opacity(0.18) : Theme.button))
+		.overlay(Capsule().stroke(on ? c : Theme.line.opacity(0.6)))
+		.contentShape(Capsule())
+		.onTapGesture { m.selectChatTab(t) }
+	}
+}
+
+/// Who is online (#who) and your group (#group): tell someone, add them to the group or take them out.
+struct WhoList: View {
+	@EnvironmentObject var m: GameModel
+
+	var body: some View {
+		ScrollView {
+			VStack(alignment: .leading, spacing: 4) {
+				HStack {
+					Text("YOUR GROUP").font(.system(size: 11)).tracking(0.6).foregroundColor(Theme.dim)
+					Spacer()
+					SmallButton(label: m.whoBusy ? "…" : "↻ Refresh", enabled: !m.whoBusy) { m.refreshWho() }
+				}
+				if m.group.isEmpty {
+					Text("Nobody yet. Tap ➕ by a name to add them; they add you back to make it two-way.")
+						.font(.system(size: 12)).foregroundColor(Theme.dim).padding(.vertical, 4)
+				}
+				ForEach(m.group) { g in
+					HStack(spacing: 8) {
+						VStack(alignment: .leading, spacing: 1) {
+							Text(g.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+							Text(g.acked ? "\(g.hp) HP · \(g.end) End · \(g.mana) Mana" : "hasn't added you back")
+								.font(.system(size: 11, design: .monospaced))
+								.foregroundColor(g.acked ? Theme.dim : Theme.bad).lineLimit(1)
+						}
+						Spacer()
+						rowButton("✉︎") { m.openChat(.dm(g.name)) }
+						rowButton("➖", danger: true) { m.toggleGroup(g.name) }
+					}
+					.padding(.horizontal, 8).padding(.vertical, 6)
+					.background(RoundedRectangle(cornerRadius: 8).fill(Color(hex: 0x1c1922)))
+				}
+				Text(m.who.isEmpty ? "ONLINE" : "ONLINE · \(m.whoTotal)").font(.system(size: 11)).tracking(0.6)
+					.foregroundColor(Theme.dim).padding(.top, 10)
+				if m.who.isEmpty {
+					Text(m.whoBusy ? "Asking the server…" : "Nobody listed. Tap ↻ Refresh.")
+						.font(.system(size: 12)).foregroundColor(Theme.dim).padding(.vertical, 4)
+				}
+				ForEach(m.who) { w in
+					let me = w.name.caseInsensitiveCompare(m.st?.name ?? "") == .orderedSame
+						|| (w.name.count == 10 && (m.st?.name ?? "").lowercased().hasPrefix(w.name.lowercased()))
+					let member = m.inGroup(w.name) != nil
+					HStack(spacing: 8) {
+						Text(w.rank).font(.system(size: 11, design: .monospaced)).foregroundColor(Theme.dim)
+							.frame(width: 44, alignment: .leading)
+						VStack(alignment: .leading, spacing: 1) {
+							HStack(spacing: 4) {
+								Text(w.name).font(.system(size: 14, weight: .semibold))
+									.foregroundColor(w.staff ? Theme.good : Theme.text).lineLimit(1)
+								if me { Text("you").font(.system(size: 10)).foregroundColor(Theme.dim) }
+								if member { Text("group").font(.system(size: 9, weight: .bold)).foregroundColor(Theme.logColor(6))
+									.padding(.horizontal, 4).overlay(Capsule().stroke(Theme.logColor(6).opacity(0.6))) }
+							}
+							if !w.area.isEmpty {
+								Text(w.area).font(.system(size: 11)).foregroundColor(Theme.dim).lineLimit(1)
+							}
+						}
+						Spacer()
+						if !me {
+							rowButton("✉︎") { m.openChat(.dm(w.name)) }
+							rowButton(member ? "➖" : "➕", danger: member) { m.toggleGroup(w.name) }
+						}
+					}
+					.padding(.horizontal, 8).padding(.vertical, 5)
+					.background(RoundedRectangle(cornerRadius: 8).fill(Color(hex: 0x1c1922)))
+				}
+			}
+		}
+	}
+
+	private func rowButton(_ label: String, danger: Bool = false, act: @escaping () -> Void) -> some View {
+		Button(action: act) {
+			Text(label).font(.system(size: 15))
+				.frame(width: 38, height: 32)
+				.background(RoundedRectangle(cornerRadius: 8).fill(Theme.button))
+				.overlay(RoundedRectangle(cornerRadius: 8).stroke(danger ? Theme.bad.opacity(0.6) : Theme.line))
+		}
+	}
+}
+
+// MARK: - gear guide
+
+/// What the server's list commands say about gear (#weapon, #armor, #belt, #ring, #tarot),
+/// drawn as tables; requirements you meet (base values, as the server checks) are green.
+struct GuideSheet: View {
+	@EnvironmentObject var m: GameModel
+	let st: GameState
+
+	var body: some View {
+		let topic = m.guideTopic
+		VStack(alignment: .leading, spacing: 6) {
+			HStack(spacing: 6) {
+				SmallButton(label: "‹ Bag") { m.toggleSheet(.bag) }
+				Spacer()
+				if m.guideBusy != nil { ProgressView().scaleEffect(0.7) }
+				SmallButton(label: "↻", enabled: m.guideBusy == nil) { m.loadGuide(topic.cmd, force: true) }
+			}
+			chips(GuideCategory.allCases.map { ($0.rawValue, $0.rawValue) }, on: m.guideCat.rawValue) {
+				m.guideCat = GuideCategory(rawValue: $0) ?? .weapons
+			}
+			let topics = m.guideCat.topics
+			if topics.count > 1 {
+				chips(topics.map { ($0.cmd, $0.label) }, on: topic.cmd, small: true) { m.guidePick[m.guideCat] = $0 }
+			}
+			ScrollView {
+				VStack(alignment: .leading, spacing: 6) {
+					if let lines = m.guide[topic.cmd] {
+						GuidePage(lines: lines, topic: topic, st: st)
+					} else {
+						Text(m.guideBusy != nil ? "Asking the server…" : "Nothing yet. Tap ↻ to ask the server.")
+							.font(.system(size: 13)).foregroundColor(Theme.dim)
+							.frame(maxWidth: .infinity).padding(.top, 24)
+					}
+				}
+				.frame(maxWidth: .infinity, alignment: .leading)
+			}
+		}
+		.onAppear { m.loadGuide(topic.cmd) }
+		.onChange(of: topic.cmd) { m.loadGuide($0) }
+	}
+
+	private func chips(_ items: [(id: String, label: String)], on: String, small: Bool = false, pick: @escaping (String) -> Void) -> some View {
+		ScrollViewReader { proxy in
+			ScrollView(.horizontal, showsIndicators: false) {
+				HStack(spacing: 5) {
+					ForEach(items, id: \.id) { it in
+						let sel = it.id == on
+						Text(it.label).font(.system(size: small ? 11.5 : 12.5, weight: .semibold)).lineLimit(1)
+							.foregroundColor(sel ? Theme.accent : Theme.text)
+							.padding(.horizontal, small ? 8 : 10).padding(.vertical, small ? 4 : 5)
+							.background(Capsule().fill(sel ? Color(hex: 0x5b4d2a) : Theme.button))
+							.overlay(Capsule().stroke(sel ? Theme.accent : Theme.line.opacity(0.6)))
+							.contentShape(Capsule())
+							.onTapGesture { pick(it.id) }
+							.id(it.id)
+					}
+				}
+				.padding(.vertical, 1)
+			}
+			.onAppear { proxy.scrollTo(on, anchor: .center) }
+		}
+	}
+}
+
+/// One reply: tables (lines with |), notes ("* ...") and text (a tarot card's name and meaning).
+struct GuidePage: View {
+	let lines: [LogLine]
+	let topic: GuideTopic
+	let st: GameState
+
+	enum Block { case table(GuideTable), text(Int, String, Bool) }	// font, text, a heading
+
+	var body: some View {
+		let blocks = Self.blocks(lines)
+		VStack(alignment: .leading, spacing: 8) {
+			ForEach(blocks.indices, id: \.self) { i in
+				switch blocks[i] {
+				case .table(let t): GuideTableView(table: t, topic: topic, st: st)
+				case .text(let font, let text, let head):
+					Text(text)
+						.font(.system(size: head ? 14 : 12, weight: head ? .semibold : .regular))
+						.foregroundColor(head ? Theme.accent : Theme.logColor(font))
+						.fixedSize(horizontal: false, vertical: true)
+						.padding(.top, head ? 6 : 0)
+				}
+			}
+			if blocks.contains(where: { if case .table = $0 { return true }; return false }) {
+				Text("Green: you meet it (base values, as the server checks). Red: not yet.")
+					.font(.system(size: 11)).foregroundColor(Theme.dim).padding(.top, 4)
+			}
+		}
+	}
+
+	static func blocks(_ lines: [LogLine]) -> [Block] {
+		var out: [Block] = []
+		var table: [String] = []
+		var para: (font: Int, text: String, last: Int)?
+		func flushPara() { if let p = para { out.append(.text(p.font, p.text, false)) }; para = nil }
+		func flushTable() { if !table.isEmpty { out.append(.table(GuideTable(table))) }; table = [] }
+		for l in lines {
+			let raw = l.text
+			let t = raw.trimmingCharacters(in: .whitespaces)
+			if raw.contains("|") || (!table.isEmpty && t.allSatisfy({ $0 == "-" || $0 == "+" }) && !t.isEmpty) {
+				flushPara(); table.append(raw); continue
+			}
+			flushTable()
+			if t.isEmpty { flushPara(); continue }
+			if t.hasPrefix("Now listing") { continue }
+			if t.hasSuffix(":") && !t.hasPrefix("*") { flushPara(); out.append(.text(l.font, String(t.dropLast()), true)); continue }
+			// the game wraps long lines at 48 letters: a long line went on in the next
+			if var p = para, p.font == l.font, !t.hasPrefix("*"), p.last >= 38 {
+				p.text += " " + t; p.last = raw.count; para = p; continue
+			}
+			flushPara()
+			para = (l.font, t, raw.count)
+		}
+		flushPara(); flushTable()
+		return out
+	}
+}
+
+/// A table as the server lays it out: header rows above a ---+--- line, data rows below
+/// (more ---+--- lines split sections). Cells keep the server's widths, so the
+/// group headers ("Requirements:", "Gives:") sit over their columns.
+struct GuideTable {
+	var groups: [[(text: String, cols: Range<Int>)]] = []	// header rows above the column names
+	var names: [String] = []	// the column names (the header row right above the line)
+	var rawNames: [String] = []	// the same, spaced as the server sent them
+	var widths: [Int] = []	// in letters
+	var rows: [[String]?] = []	// nil: a section line
+	var req = Set<Int>()	// columns that are requirements
+
+	init(_ lines: [String]) {
+		let cells = { (l: String) in l.split(separator: "|", omittingEmptySubsequences: false).map(String.init) }
+		let isLine = { (l: String) in let t = l.trimmingCharacters(in: .whitespaces); return !t.isEmpty && t.allSatisfy { $0 == "-" || $0 == "+" } }
+		var header: [String] = []
+		var i = 0
+		while i < lines.count, !isLine(lines[i]) { header.append(lines[i]); i += 1 }
+		if i == lines.count { header = []; i = 0 }	// no line under a header: all data
+		for l in lines[i...] { rows.append(isLine(l) ? nil : cells(l)) }
+		if rows.first.flatMap({ $0 }) == nil, !rows.isEmpty { rows.removeFirst() }
+		let nameRow = header.last.map(cells) ?? []
+		rawNames = nameRow
+		names = nameRow.map { $0.trimmingCharacters(in: .whitespaces) }
+		let n = max(nameRow.count, rows.compactMap { $0?.count }.max() ?? 0)
+		widths = (0..<n).map { c in max(nameRow[safe: c]?.count ?? 0, rows.compactMap { $0?[safe: c]?.count }.max() ?? 0) }
+		// where each column starts, in letters (a | between columns)
+		var starts: [Int] = [], at = 0
+		for w in widths { starts.append(at); at += w + 1 }
+		for h in header.dropLast() {
+			var row: [(String, Range<Int>)] = [], pos = 0
+			for c in cells(h) {
+				let s = pos, e = pos + c.count
+				let cols = starts.indices.filter { starts[$0] >= s && starts[$0] < e }
+				if let a = cols.first, let b = cols.last { row.append((c.trimmingCharacters(in: .whitespaces), a..<(b + 1))) }
+				pos = e + 1
+			}
+			groups.append(row)
+			for g in row where g.0.hasPrefix("Requ") || g.0.hasPrefix("Need") { req.formUnion(g.1) }
+		}
+	}
+}
+
+struct GuideTableView: View {
+	let table: GuideTable
+	let topic: GuideTopic
+	let st: GameState
+
+	private static let size: CGFloat = 11.5
+	private static let charW: CGFloat = ("0" as NSString).size(withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: size, weight: .regular)]).width
+
+	var body: some View {
+		ScrollView(.horizontal, showsIndicators: false) {
+			VStack(alignment: .leading, spacing: 0) {
+				ForEach(table.groups.indices, id: \.self) { g in
+					HStack(spacing: 0) {
+						ForEach(table.groups[g].indices, id: \.self) { i in
+							let grp = table.groups[g][i]
+							let isReq = table.req.contains(grp.cols.lowerBound) && grp.cols.lowerBound > 0
+							Text(grp.text.replacingOccurrences(of: ":", with: ""))
+								.font(.system(size: 10, weight: .bold)).tracking(0.4).lineLimit(1).minimumScaleFactor(0.6)
+								.foregroundColor(grp.cols.lowerBound == 0 ? Theme.dim : isReq ? Color(hex: 0xe0a86a) : Theme.good)
+								.frame(width: width(grp.cols), alignment: grp.cols.lowerBound == 0 ? .leading : .center)
+								.padding(.vertical, 2)
+								.background(grp.cols.lowerBound == 0 ? Color.clear : (isReq ? Color(hex: 0xe0a86a) : Theme.good).opacity(0.1))
+								.overlay(Rectangle().fill(Color(hex: 0x100e14)).frame(width: 2), alignment: .trailing)
+						}
+					}
+				}
+				if !table.names.isEmpty {
+					HStack(spacing: 0) {
+						ForEach(table.names.indices, id: \.self) { c in
+							cell(table.names[c], c).font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+								.foregroundColor(Theme.dim)
+						}
+					}
+					.padding(.vertical, 3)
+					.overlay(Rectangle().fill(Theme.line.opacity(0.5)).frame(height: 1), alignment: .bottom)
+				}
+				ForEach(table.rows.indices, id: \.self) { r in
+					if let row = table.rows[r] {
+						let met = rowMet(row)
+						HStack(spacing: 0) {
+							ForEach(row.indices, id: \.self) { c in
+								let ok = table.req.contains(c) ? meets(row[c], c) : nil
+								cell(row[c], c)
+									.font(.system(size: Self.size, weight: c == 0 ? .semibold : .regular, design: .monospaced))
+									.foregroundColor(ok == true ? Theme.good : ok == false ? Theme.bad : c == 0 ? Theme.text : Color(hex: 0xd8d0b4))
+							}
+						}
+						.padding(.vertical, 3)
+						.background(met == true ? Theme.good.opacity(0.1) : r % 2 == 0 ? Color.white.opacity(0.03) : Color.clear)
+						.overlay(alignment: .leading) { if met == true { Rectangle().fill(Theme.good).frame(width: 2) } }
+					} else {
+						Rectangle().fill(Theme.line.opacity(0.5)).frame(height: 1).padding(.vertical, 2)
+					}
+				}
+			}
+			.padding(6)
+			.background(RoundedRectangle(cornerRadius: 8).fill(Color(hex: 0x1a1720)))
+			.overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line.opacity(0.35)))
+		}
+	}
+
+	private func width(_ cols: Range<Int>) -> CGFloat {
+		CGFloat(cols.reduce(0) { $0 + letters($1) }) * Self.charW + CGFloat(cols.count) * 8
+	}
+
+	/// a column's width in letters: compound columns as the server spaced them, the rest as wide as their widest value
+	private func letters(_ c: Int) -> Int {
+		let name = table.names[safe: c] ?? ""
+		if name.contains("/") || name.contains(",") { return table.widths[safe: c] ?? 0 }
+		let vals = table.rows.compactMap { $0?[safe: c]?.trimmingCharacters(in: .whitespaces).count }
+		return max(name.count, vals.max() ?? 0)
+	}
+
+	/// a cell: compound columns ("AGL/STR", "SB,WIL,Res") keep the server's spacing, the rest are centered
+	private func cell(_ text: String, _ c: Int) -> some View {
+		let name = table.names[safe: c] ?? ""
+		let keep = name.contains("/") || name.contains(",")
+		let shown = keep ? text : text.trimmingCharacters(in: .whitespaces)
+		return Text(shown).lineLimit(1)
+			.frame(width: width(c..<(c + 1)), alignment: c == 0 || keep ? .leading : .center)
+	}
+
+	// MARK: requirements
+
+	private static let ranks = ["Pvt", "PFC", "LCp", "Cpl", "Sgt", "SSg", "MSg", "1Sg", "SgM", "2Lieu", "1Lieu", "Captn",
+	                            "Major", "LtCol", "Colnl", "BrGen", "MaGen", "LtGen", "Genrl", "FDMAR", "KNIGT", "BARON", "EARL", "MARQS", "WARLD"]
+	private static let rankNames = ["Private", "Private First Class", "Lance Corporal", "Corporal", "Sergeant", "Staff Sergeant",
+	                                "Master Sergeant", "First Sergeant", "Sergeant Major", "Second Lieutenant", "First Lieutenant",
+	                                "Captain", "Major", "Lieutenant Colonel", "Colonel", "Brigadier General", "Major General",
+	                                "Lieutenant General", "General", "Field Marshal", "Knight of Astonia", "Baron of Astonia",
+	                                "Earl of Astonia", "Marquess of Astonia", "Warlord of Astonia"]
+	private static let attrs = ["BR": "Braveness", "WI": "Willpower", "IN": "Intuition", "AG": "Agility", "ST": "Strength"]
+
+	private func base(attr key: String) -> Int? {
+		guard let name = Self.attrs[String(key.prefix(2)).uppercased()] else { return nil }
+		return st.attrs.first { $0.name == name }?.base
+	}
+
+	/// whether you meet a requirement cell: nil when there is nothing to check
+	private func meets(_ cell: String, _ c: Int) -> Bool? {
+		let name = table.names[safe: c] ?? ""
+		let t = cell.trimmingCharacters(in: .whitespaces)
+		if t.isEmpty { return nil }
+		if name.hasPrefix("Rank") {
+			guard let need = Self.ranks.firstIndex(where: { $0.caseInsensitiveCompare(t) == .orderedSame }),
+			      let have = Self.rankNames.firstIndex(of: st.rank) else { return nil }
+			return have >= need
+		}
+		if name.hasPrefix("Sk") {
+			guard let v = Int(t), !topic.skills.isEmpty else { return nil }
+			return topic.skills.allSatisfy { sk in (st.skills.first { $0.name == sk }?.base ?? 0) >= v }
+		}
+		if name.contains("/") {
+			// each number sits under its attribute's letters: "AGL/STR" over "  12  12"
+			let keys = name.split(separator: "/").map(String.init)
+			var ranges: [(String, Range<Int>)] = [], pos = 0
+			let padded = table.rawNames[safe: c] ?? name
+			for k in keys {
+				if let r = padded.range(of: k, range: padded.index(padded.startIndex, offsetBy: pos)..<padded.endIndex) {
+					let a = padded.distance(from: padded.startIndex, to: r.lowerBound)
+					ranges.append((k, a..<(a + k.count)))
+					pos = a + k.count
+				}
+			}
+			var ok: Bool?
+			for (range, v) in numbers(cell) {
+				guard let k = ranges.first(where: { $0.1.overlaps(range) })?.0 ?? ranges.min(by: { abs($0.1.lowerBound - range.lowerBound) < abs($1.1.lowerBound - range.lowerBound) })?.0,
+				      let have = base(attr: k) else { continue }
+				ok = (ok ?? true) && have >= v
+			}
+			return ok
+		}
+		guard let v = Int(t), let have = base(attr: name) else { return nil }
+		return have >= v
+	}
+
+	private func numbers(_ s: String) -> [(Range<Int>, Int)] {
+		var out: [(Range<Int>, Int)] = []
+		let ch = Array(s)
+		var i = 0
+		while i < ch.count {
+			if ch[i].isNumber || (ch[i] == "-" && i + 1 < ch.count && ch[i + 1].isNumber) {
+				let a = i
+				i += 1
+				while i < ch.count, ch[i].isNumber { i += 1 }
+				if let v = Int(String(ch[a..<i])) { out.append((a..<i, v)) }
+			} else { i += 1 }
+		}
+		return out
+	}
+
+	/// a row you can wear: every requirement in it met (nil: nothing to check)
+	private func rowMet(_ row: [String]) -> Bool? {
+		var any = false
+		for c in table.req where c > 0 && c < row.count {
+			guard let ok = meets(row[c], c) else { continue }
+			if !ok { return false }
+			any = true
+		}
+		return any ? true : nil
+	}
+}
+
+// MARK: - look
+
+/// The character you looked at: portrait, name, rank, vitals and gear, in place
+/// of the game's look box.
+struct LookSheet: View {
+	let lk: LookInfo
+
+	var body: some View {
+		ScrollView {
+			VStack(alignment: .leading, spacing: 10) {
+				HStack(alignment: .center, spacing: 12) {
+					SpriteView(nr: lk.sprite, size: 64)
+						.frame(width: 72, height: 72)
+						.background(RoundedRectangle(cornerRadius: 10).fill(Color(hex: 0x15131a)))
+						.overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: 0x3a3426)))
+					VStack(alignment: .leading, spacing: 4) {
+						Text(lk.name.isEmpty ? "Someone" : lk.name).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+						HStack(spacing: 6) {
+							if lk.badge != 0 { SpriteView(nr: lk.badge, size: 22) }
+							Text(lk.rank).font(.system(size: 13)).foregroundColor(Theme.dim).lineLimit(1)
+						}
+					}
+				}
+				VStack(spacing: 4) {
+					Bar(label: "HP", v: lk.hp, colors: [Color(hex: 0xe0584a), Color(hex: 0xa8322a)])
+					Bar(label: "End", v: lk.end, colors: [Color(hex: 0xd9c25a), Color(hex: 0xa08a2c)])
+					Bar(label: "Mana", v: lk.mana, colors: [Color(hex: 0x5a8fe0), Color(hex: 0x2f5aa8)])
+				}
+				if lk.worn.contains(where: { $0 != 0 }) {
+					Text("EQUIPMENT").font(.system(size: 11)).tracking(0.6).foregroundColor(Theme.dim)
+					gear
+				}
+			}
+		}
+	}
+
+	private var gear: some View {
+		VStack(spacing: 4) {
+			ForEach(0..<4, id: \.self) { row in
+				HStack(spacing: 4) {
+					ForEach(0..<5, id: \.self) { col in
+						if let s = BagSheet.slots.first(where: { $0.row == row && $0.col == col }) {
+							let nr = lk.worn[safe: s.slot] ?? 0
+							ZStack {
+								RoundedRectangle(cornerRadius: 7).fill(nr != 0 ? Color(hex: 0x221f28) : Color(hex: 0x15131a))
+								if nr != 0 { SpriteView(nr: nr, size: 34) }
+							}
+							.frame(width: 44, height: 44)
+							.overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(hex: 0x3a3426)))
+						} else {
+							Color.clear.frame(width: 44, height: 44)
+						}
+					}
+				}
+			}
+		}
+		.frame(maxWidth: .infinity)
+	}
+}
+
+// MARK: - map
+
+/// The explored map around the player (ui_minimap), refreshed while open.
+struct MapSheet: View {
+	@EnvironmentObject var m: GameModel
+
+	var body: some View {
+		VStack(spacing: 8) {
+			GeometryReader { g in
+				let side = min(g.size.width, g.size.height)
+				ZStack {
+					RoundedRectangle(cornerRadius: 8).fill(Color.black)
+					if let img = m.mapImage {
+						Image(uiImage: img).interpolation(.none).resizable()
+							.frame(width: side, height: side)
+					}
+					// you are here
+					Circle().stroke(Color.white, lineWidth: 2).frame(width: 14, height: 14)
+					Circle().fill(Theme.bad).frame(width: 6, height: 6)
+				}
+				.frame(width: side, height: side)
+				.clipShape(RoundedRectangle(cornerRadius: 8))
+				.overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
+				.frame(maxWidth: .infinity, maxHeight: .infinity)
+				.gesture(MagnificationGesture().onEnded { s in
+					if s > 1.15 { m.zoomMap(-1) } else if s < 0.87 { m.zoomMap(1) }
+				})
+			}
+			HStack(spacing: 8) {
+				SmallButton(label: "➖", enabled: m.mapSize < 448) { m.zoomMap(1) }
+				Text("\(m.mapSize) × \(m.mapSize)").font(.system(size: 12)).foregroundColor(Theme.dim).frame(minWidth: 80)
+				SmallButton(label: "➕", enabled: m.mapSize > 64) { m.zoomMap(-1) }
+			}
+		}
+	}
+}
+
+// MARK: - settings
+
+struct SettingsSheet: View {
+	@EnvironmentObject var m: GameModel
+	let st: GameState
+	@State private var editing: Int?	// the macro open for editing
+
+	var body: some View {
+		ScrollView {
+			VStack(alignment: .leading, spacing: 4) {
+				SectionTitle(text: "Movement")
+				HStack(spacing: 0) {
+					ForEach(Array(["Slow", "Normal", "Fast"].enumerated()), id: \.offset) { i, name in
+						Button { m.q(.button, 2 - i) } label: {
+							Text(name).font(.system(size: 14, weight: st.speed == i ? .semibold : .regular))
+								.frame(maxWidth: .infinity).padding(.vertical, 8)
+								.background(st.speed == i ? Color(hex: 0x5b4d2a) : Theme.button)
+						}
+					}
+				}
+				.clipShape(RoundedRectangle(cornerRadius: 9))
+				.overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.line))
+
+				SectionTitle(text: "Sound")
+				HStack(spacing: 10) {
+					Text(m.volume == 0 ? "🔇" : m.volume < 50 ? "🔉" : "🔊").font(.system(size: 16)).frame(width: 24)
+					Slider(value: Binding(get: { Double(m.volume) }, set: { m.volume = Int($0.rounded()) }), in: 0...100)
+						.tint(Theme.accent)
+					Text("\(m.volume)%").font(.system(size: 13).monospacedDigit()).foregroundColor(Theme.dim).frame(width: 42, alignment: .trailing)
+				}
+				.padding(.vertical, 2)
+				.accessibilityElement(children: .combine)
+				.accessibilityLabel("Volume")
+
+				SectionTitle(text: "Display")
+				toggle("Show names", button: 6, on: st.toggles[safe: 3] ?? 0)
+				toggle("Health bars", button: 7, on: st.toggles[safe: 4] ?? 0)
+				toggle("Health in %", button: 3, on: st.toggles[safe: 0] ?? 0)
+				toggle("Hide walls", button: 5, on: st.toggles[safe: 2] ?? 0)
+				toggle("Show base values", button: 4, on: st.toggles[safe: 1] ?? 0)
+
+				if UIDevice.current.userInterfaceIdiom == .pad {
+					SectionTitle(text: "Controls (iPad held sideways)")
+					toggle("Touchpad and Shift / Ctrl / Alt", on: m.touchpadMode ? 1 : 0) { m.touchpadMode.toggle() }
+					Text("Play like the desktop: slide on the pad under the chat to move a cursor over the map, tap it to click there, double tap to right click. Hold Shift, Ctrl or Alt (bottom left, where the minimap was) while you tap, or tap the key first: on for the next click, tap again to lock it on. The minimap is under the Map button.")
+						.font(.system(size: 12)).foregroundColor(Theme.dim)
+				}
+
+				SectionTitle(text: "Macros — the spell bar's last column, two per page")
+				ForEach(0..<MacroDef.defaults.count, id: \.self) { slot in
+					MacroRow(slot: slot, st: st, open: editing == slot) {
+						withAnimation(.easeOut(duration: 0.15)) { editing = editing == slot ? nil : slot }
+					}
+				}
+
+				SectionTitle(text: "Game")
+				LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+					SmallButton(label: "✕ Close window") { m.q(.key, 27) }
+					SmallButton(label: "📷 Screenshot") { m.q(.key, 120) }
+				}
+				Button {
+					m.q(.button, 11)
+					m.showHint("Leaving outside a tavern costs health. Tap Exit again to leave anyway.")
+				} label: {
+					Text("🚪 Exit game").font(.system(size: 14, weight: .semibold)).frame(maxWidth: .infinity).padding(.vertical, 8)
+						.background(RoundedRectangle(cornerRadius: 8).fill(Theme.button))
+						.overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.bad))
+				}
+				.padding(.top, 4)
+
+				SectionTitle(text: "How to play on touch")
+				Text("Tap the ground to walk. **Drag** Select, Use or Attack from the right edge onto someone or something, and let go to do it. **Tap** Select to target the nearest enemy; tap again for the next one. **Hold** on anything (the ground, someone, an item, a spell button) and its choices appear around your finger: slide onto one and let go. Let go anywhere else to cancel. Pinch to zoom. To put a skill on a spell button, hold its name in Hero, pick 📖 and tap the button (items: 📌 in the Bag). Leaving the app for a short while keeps you in the game.")
+					.font(.system(size: 12)).foregroundColor(Theme.dim)
+			}
+		}
+	}
+
+	private func toggle(_ label: String, button: Int, on: Int) -> some View {
+		toggle(label, on: on) { m.q(.button, button) }
+	}
+
+	private func toggle(_ label: String, on: Int, action: @escaping () -> Void) -> some View {
+		Button(action: action) {
+			HStack {
+				Text(label).font(.system(size: 15))
+				Spacer()
+				Capsule().fill(on != 0 ? Theme.accent : Color(hex: 0x3a3630))
+					.frame(width: 44, height: 26)
+					.overlay(Circle().fill(.white).padding(3).offset(x: on != 0 ? 9 : -9))
+					.animation(.easeOut(duration: 0.15), value: on)
+			}
+			.padding(.vertical, 5)
+			.contentShape(Rectangle())
+		}
+	}
+}
+
+// MARK: - macros (in Settings)
+
+/// One macro button in Settings: where it is, its name and skills; tap to edit it.
+private struct MacroRow: View {
+	@EnvironmentObject var m: GameModel
+	let slot: Int
+	let st: GameState
+	let open: Bool
+	let toggle: () -> Void
+
+	var body: some View {
+		let mac = m.macros[safe: slot] ?? MacroDef.defaults[slot]
+		VStack(alignment: .leading, spacing: 6) {
+			Button(action: toggle) {
+				HStack(alignment: .top) {
+					VStack(alignment: .leading, spacing: 2) {
+						Text("Page \(slot / 2 + 1) · \(slot % 2 == 0 ? "top" : "bottom")" + (slot >= 4 ? " (Companion page)" : ""))
+							.font(.system(size: 11)).foregroundColor(Theme.dim)
+						Text("\(mac.icon) \(mac.name)").font(.system(size: 15, weight: .semibold)).foregroundColor(Theme.accent)
+						Text("On \(MacroDef.whoText[safe: mac.who] ?? "?"): " +
+						     (mac.skills.isEmpty ? "no skills" : mac.skills.map { skillName($0, st) }.joined(separator: ", ")) +
+						     (mac.unselect ? ", then unselect" : ""))
+							.font(.system(size: 12)).foregroundColor(Theme.dim).lineLimit(2)
+					}
+					Spacer()
+					Text(open ? "▲" : "✎").font(.system(size: 13)).foregroundColor(Theme.dim)
+				}
+				.contentShape(Rectangle())
+			}
+			.buttonStyle(.plain)
+			if open { MacroEditor(slot: slot, st: st) }
+		}
+		.padding(8)
+		.background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: open ? 0x1d1a22 : 0x15131a)))
+		.overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.line.opacity(open ? 0.7 : 0.35)))
+	}
+}
+
+/// A skill's name by its server number (the Hero panel's list), "not learned" if you don't know it.
+private func skillName(_ nr: Int, _ st: GameState) -> String {
+	if nr == MacroDef.light { return "Light" }
+	guard let s = st.skills.first(where: { $0.nr == nr }) else { return "Skill \(nr)" }
+	return s.base > 0 ? s.name : "\(s.name) (not learned)"
+}
+
+/// Rename a macro, pick who it's cast on, and its skills in order.
+private struct MacroEditor: View {
+	@EnvironmentObject var m: GameModel
+	let slot: Int
+	let st: GameState
+
+	var body: some View {
+		let mac = m.macros[slot]
+		VStack(alignment: .leading, spacing: 8) {
+			TextField("Name", text: Binding(get: { m.macros[slot].name },
+							set: { m.macros[slot].name = String($0.prefix(24)) }))
+				.font(.system(size: 15)).foregroundColor(Theme.text)
+				.padding(.horizontal, 8).padding(.vertical, 6)
+				.background(RoundedRectangle(cornerRadius: 7).fill(Theme.field))
+				.overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.line))
+				.autocorrectionDisabled()
+
+			Text("First select (Target: whoever is selected now)").font(.system(size: 11)).foregroundColor(Theme.dim)
+			Picker("First select", selection: Binding(get: { m.macros[slot].who }, set: { m.macros[slot].who = $0 })) {
+				ForEach(0..<MacroDef.whoNames.count, id: \.self) { Text(MacroDef.whoNames[$0]).tag($0) }
+			}
+			.pickerStyle(.segmented)
+
+			Text("Casts, in this order").font(.system(size: 11)).foregroundColor(Theme.dim)
+			if mac.skills.isEmpty {
+				Text("No skills yet: add some below.").font(.system(size: 12)).foregroundColor(Theme.dim)
+			}
+			ForEach(Array(mac.skills.enumerated()), id: \.offset) { i, nr in
+				HStack(spacing: 6) {
+					Text("\(i + 1). \(skillName(nr, st))").font(.system(size: 14)).foregroundColor(Theme.text)
+						.lineLimit(1).minimumScaleFactor(0.8)
+					Spacer()
+					step("▲", enabled: i > 0) { m.macros[slot].skills.swapAt(i, i - 1) }
+					step("▼", enabled: i < mac.skills.count - 1) { m.macros[slot].skills.swapAt(i, i + 1) }
+					step("✕", enabled: true) { m.macros[slot].skills.remove(at: i) }
+				}
+			}
+
+			let can = st.skills.filter { $0.used && $0.base > 0 && $0.nr >= 0 && $0.nr != MacroDef.light && !mac.skills.contains($0.nr) }
+				+ (mac.skills.contains(MacroDef.light) ? [] :
+				   [StatRow(id: -MacroDef.light, name: "Light", value: 0, base: 1, cost: 0, raised: 0, show: 0, nr: MacroDef.light, used: true)])
+			if mac.skills.count < MacroDef.maxSkills && !can.isEmpty {
+				Text("Add a skill").font(.system(size: 11)).foregroundColor(Theme.dim)
+				LazyVGrid(columns: [GridItem(.adaptive(minimum: 104), spacing: 6)], alignment: .leading, spacing: 6) {
+					ForEach(can) { s in
+						Button { m.macros[slot].skills.append(s.nr) } label: {
+							Text("+ \(s.name)").font(.system(size: 12)).lineLimit(1).minimumScaleFactor(0.7)
+								.frame(maxWidth: .infinity).padding(.vertical, 6)
+								.background(RoundedRectangle(cornerRadius: 7).fill(Theme.button))
+								.overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.line.opacity(0.6)))
+						}
+						.buttonStyle(.plain)
+					}
+				}
+			}
+
+			Toggle(isOn: Binding(get: { m.macros[slot].unselect }, set: { m.macros[slot].unselect = $0 })) {
+				Text("Unselect when done").font(.system(size: 14)).foregroundColor(Theme.text)
+			}
+			.tint(Theme.accent)
+
+			HStack {
+				Spacer()
+				SmallButton(label: "↺ Default", enabled: mac != MacroDef.defaults[slot]) { m.macros[slot] = MacroDef.defaults[slot] }
+			}
+		}
+		.padding(.top, 2)
+	}
+
+	private func step(_ label: String, enabled: Bool, _ act: @escaping () -> Void) -> some View {
+		Button(action: act) {
+			Text(label).font(.system(size: 12))
+				.frame(width: 30, height: 26)
+				.background(RoundedRectangle(cornerRadius: 6).fill(Theme.button))
+				.overlay(RoundedRectangle(cornerRadius: 6).stroke(Theme.line.opacity(0.6)))
+		}
+		.buttonStyle(.plain)
+		.disabled(!enabled).opacity(enabled ? 1 : 0.35)
+	}
+}

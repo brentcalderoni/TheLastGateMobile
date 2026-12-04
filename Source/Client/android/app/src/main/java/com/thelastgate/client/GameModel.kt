@@ -1,0 +1,1712 @@
+/*
+ * GameModel.kt - what the touch interface shows, read from the game.
+ *
+ * The Android port of the iOS app's GameModel.swift (and of the state handling
+ * in web/mobile-ui.js): polls ui_state() / ui_log() (mobile_ui.c) and
+ * web_login_state() (launcher.c), and sends actions back with ui_queue(),
+ * which the game loop runs exactly like the desktop interface's clicks.
+ *
+ * Everything here runs on the main thread. Geometry (screen size, menus,
+ * radial menus, the areas controls cover) is in dp, like iOS points: the same
+ * units mobile.c lays the map out in on Android.
+ */
+package com.thelastgate.client
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.IntSize
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+
+/** ui_queue() operations (enum in mobile_ui.c) */
+enum class Op(val v: Int) {
+	MAP(1), INV(2), WORN(3), GOLD(4), TRASH(5), GEARSWAP(6), STAT(7), UPDATE(8), SKILL(9), XBUTTON(10),
+	BUTTON(11), MODE(12), UNTARGET(13), ATTRINFO(14), KEY(15),
+	SHOP(16), DEPOT(17), DEPOT_PAGE(18), QSHOP(19), SHOP_CLOSE(20), NOTE(21), PENTS(22), XUSE(23), WPS(24),
+	WPS_CLOSE(25), SELECT_GC(26), PENT(27), QUESTS(28), MAP_LOCK(29), META(30), LOOK_CHAR(31)
+}
+
+/** A_NOTE buttons */
+object NoteButton { const val CLOSE = 0; const val OK = 1; const val TUTORIAL = 2; const val PREVIOUS = 3; const val NEXT = 4 }
+
+/** A_SHOP actions */
+object ShopAction { const val TAKE = 0; const val LOOK = 1; const val TAKE_TEN = 2 }
+
+/** actions on bag / equipment slots */
+object ItemAction { const val USE = 0; const val TAKE = 1; const val LOOK = 2; const val SPLIT_SELL = 3; const val SHORTCUT = 4; const val DONATE = 5 }
+
+const val SHIFT = 1
+const val CTRL = 2
+const val ALT = 4
+val spellKeys = "12345QWERTASDFGZXCVB".toList()
+
+/** mobile_cmd() numbers (mobile.c) */
+enum class MobileCmd(val v: Int) { CLOSE_PANEL(50), ZOOM_IN(60), ZOOM_OUT(61) }
+
+// ---------------------------------------------------------------- JSON helpers
+
+private fun int(a: Any?): Int = when (a) { is Number -> a.toInt(); is Boolean -> if (a) 1 else 0; else -> 0 }
+private fun str(a: Any?): String = if (a is String) a else ""
+private fun arr(a: Any?): List<Any?> = if (a is JSONArray) List(a.length()) { a.opt(it) } else emptyList()
+private fun ints(a: Any?): List<Int> = arr(a).map { int(it) }
+private fun obj(json: String): JSONObject? = try { JSONObject(json) } catch (e: Exception) { null }
+
+/** seconds since boot, for timing replies (Date() on iOS) */
+fun now(): Double = SystemClock.uptimeMillis() / 1000.0
+
+fun Int.formatted(): String = "%,d".format(this)
+
+// ---------------------------------------------------------------- what the game says
+
+data class StatRow(
+	val id: Int,	// row for ui_queue(STAT): 0-4 attributes, 5 hitpoints, 6 mana, 100+n skill n
+	val name: String,
+	val value: Int, val base: Int, val cost: Int, val raised: Int,
+	val show: Int,	// skills: 1 can be raised, 2 / 4 colored (see mobile-ui.js)
+	val nr: Int = -1,	// skills: the server's skill number (what a macro casts)
+	val used: Boolean = false,	// skills: one you cast (its description starts "Use"), not a passive
+)
+
+/** A line of the server's stat page (the desktop's Cooldown Duration, Spell Aptitude,
+ *  DPS ... and its Offense / Defense views; mobile_ui.c put_meta). */
+data class MetaStat(
+	val id: Int,	// the server's index: 0-6 general, 7-47 offense, 48-88 defense
+	val heading: Boolean,	// "Passive Stats" / "Active Stats"
+	val name: String, val value: String, val affix: String, val desc: String,
+	val font: Int,	// the game's font color, as in the chat
+) {
+	val section: Int get() = if (id < 7) 0 else if (id < 48) 1 else 2
+}
+
+data class MetaGroup(val title: String, val rows: List<MetaStat>)
+
+/** The character looked at last (the game's look box). */
+data class LookInfo(
+	val seq: Int = 0,	// counts looks: a new one opens the Look panel
+	val name: String = "", val rank: String = "",
+	val badge: Int = 0, val sprite: Int = 0,
+	val hp: List<Int> = listOf(0, 0), val end: List<Int> = listOf(0, 0), val mana: List<Int> = listOf(0, 0),	// [current, max]
+	val worn: List<Int> = emptyList(),
+)
+
+/** The open shop, grave or depot (the game's shop window), shown in the Shop panel. */
+data class ShopInfo(
+	val kind: Kind,
+	val name: String, val sprite: Int,
+	val cur: Int,	// what prices are in: 0 gold (silver units), 1 Stronghold points, 2 tokens, 3 contract points, 4 exp
+	val have: Int,	// how much of it you have
+	val sell: Int,	// the shop's price for what you hold
+	val page: Int, val pages: List<Int>,	// depot: current page, items on each page
+	val items: List<List<Int>>,	// shop/grave: [sprite, price, flags, catalyst]; depot: [sprite, stack, flags, catalyst]
+) {
+	enum class Kind { SHOP, LOOT, DEPOT }
+
+	/** a price as the game words it: 12G 30S, 500 Stronghold points, ... */
+	fun price(p: Int, short: Boolean = false): String = when (cur) {
+		1 -> if (short) "${p.formatted()} pts" else "${p.formatted()} Stronghold points"
+		2 -> if (short) "${p.formatted()} tk" else "${p.formatted()} tokens"
+		3 -> if (short) "${p.formatted()} pts" else "${p.formatted()} contract points"
+		4 -> "${p.formatted()} exp"
+		else -> {
+			val g = p / 100; val s = p % 100
+			if (short) {
+				when {
+					g >= 1_000_000 -> {
+						val m = g / 1_000_000.0
+						(if (m % 1.0 == 0.0) "%.0f" else "%.1f").format(m).trimEnd('0').trimEnd('.') + "M G"
+					}
+					g >= 10_000 -> "${g / 1000}k G"
+					g > 0 -> "${g.formatted()}G"
+					else -> "${s}S"
+				}
+			} else if (s > 0) "${g.formatted()}G ${s}S" else "${g.formatted()}G"
+		}
+	}
+
+	companion object {
+		fun parse(o: JSONObject) = ShopInfo(
+			kind = when (int(o.opt("kind"))) { 2 -> Kind.LOOT; 3 -> Kind.DEPOT; else -> Kind.SHOP },
+			name = str(o.opt("name")), sprite = int(o.opt("sprite")),
+			cur = int(o.opt("cur")), have = int(o.opt("have")), sell = int(o.opt("sell")),
+			page = int(o.opt("page")), pages = ints(o.opt("pages")),
+			items = arr(o.opt("items")).map { ints(it) },
+		)
+	}
+}
+
+/** The message of the day, new player notice, a tutorial or a book (the game's
+ *  notice window), shown in the Notice panel. */
+data class NoteInfo(
+	val kind: Kind,
+	val nr: Int,	// tutorial 1-6 / book
+	val page: Int, val pages: Int,
+	val image: Int,	// tutorial picture (sprite)
+	val lines: List<Pair<Int, String>>,	// (font, text)
+) {
+	enum class Kind { MOTD, NEW_PLAYER, TUTORIAL, BOOK }
+
+	companion object {
+		fun parse(o: JSONObject): NoteInfo {
+			val lines = arr(o.opt("lines")).map { val a = arr(it); int(a.getOrNull(0)) to str(a.getOrNull(1)) }.toMutableList()
+			// the text buffer has room for more lines than are used
+			while (lines.isNotEmpty() && lines.last().second.isBlank()) lines.removeAt(lines.size - 1)
+			return NoteInfo(
+				kind = when (int(o.opt("kind"))) { 2 -> Kind.NEW_PLAYER; 3 -> Kind.TUTORIAL; 4 -> Kind.BOOK; else -> Kind.MOTD },
+				nr = int(o.opt("nr")), page = int(o.opt("page")), pages = int(o.opt("pages")), image = int(o.opt("image")),
+				lines = lines,
+			)
+		}
+	}
+}
+
+/** A quest you haven't done yet, from the server's /quest listing (mobile_ui.c: ui_quests).
+ *  The listing cuts names to fit its columns; full names are put back here. */
+data class Quest(
+	val id: Int,
+	val rank: Int,	// rank number, -1 unknown
+	val rankName: String, val badge: Int,
+	val who: String, val place: String, val rawReward: String,
+	val exp: Int,
+	val repeatable: Boolean,	// a repeatable one for your rank (the server's orange line)
+) {
+	enum class Kind { SKILL, GOLD, SPECIAL, ITEM, EXP_ONLY, UNKNOWN }
+
+	val kind: Kind get() {
+		if (who == "???") return Kind.UNKNOWN
+		return when (rawReward.firstOrNull()) {
+			'*' -> Kind.SKILL
+			'@' -> Kind.GOLD
+			'+' -> Kind.SPECIAL
+			'-' -> Kind.EXP_ONLY
+			else -> if (rawReward == "Gold") Kind.GOLD else Kind.ITEM
+		}
+	}
+
+	/** what you get, without the listing's marks */
+	val reward: String get() {
+		var r = rawReward
+		if (r.isNotEmpty() && r[0] in "*@+") r = r.substring(1)
+		return rewards[r] ?: r
+	}
+
+	companion object {
+		fun parse(id: Int, a: List<Any?>): Quest {
+			val w = str(a.getOrNull(3)); val p = str(a.getOrNull(4))
+			val raw = str(a.getOrNull(5))
+			return Quest(
+				id = id,
+				rank = if (a.isNotEmpty()) int(a[0]) else -1,
+				rankName = str(a.getOrNull(1)), badge = int(a.getOrNull(2)),
+				place = places[p] ?: p,
+				// "Lab XVIII" doesn't fit: it comes out as "Lab XVII", told apart by its gorge
+				who = if (w == "Lab XVII" && p.startsWith("Commandment")) "Lab XVIII" else names[w] ?: w,
+				rawReward = raw, exp = int(a.getOrNull(6)),
+				repeatable = int(a.getOrNull(7)) == 6 || raw.startsWith("@"),
+			)
+		}
+
+		val names = mapOf(
+			"Jefferso" to "Jefferson", "Guard Ca" to "Guard Captain", "Tacticia" to "Tactician", "Superint" to "Superintendant",
+			"WesternW" to "Western Watch", "EasternW" to "Eastern Watch", "Charlott" to "Charlotte", "Trafalga" to "Trafalgar",
+		)
+		val places = mapOf(
+			"Bluebird Tav" to "Bluebird Tavern", "Lynbore Libr" to "Lynbore Library", "Second Stree" to "Second Street",
+			"Silver Avenu" to "Silver Avenue", "Shore Cresce" to "Shore Crescent", "Merchant's W" to "Merchant's Way",
+			"Temple Stree" to "Temple Street", "Astonia Peni" to "Astonia Penitentiary", "Light/Dark G" to "Light/Dark Gorge",
+			"Underwater G" to "Underwater Gorge", "Seasons Gorg" to "Seasons Gorge", "West Barrack" to "West Barracks",
+			"East Barrack" to "East Barracks", "Blue Ogre Ta" to "Blue Ogre Tavern", "Bulwark Aven" to "Bulwark Avenue",
+			"Gatekeeper's" to "Gatekeeper's Gorge", "Miner's Gorg" to "Miner's Gorge", "Vantablack G" to "Vantablack Gorge",
+			"Pirate's Gor" to "Pirate's Gorge", "Gargoyle's G" to "Gargoyle's Gorge", "Commandment" to "Commandment Gorge",
+			"Divinity Gor" to "Divinity Gorge", "Winding Vall" to "Winding Valley", "Burning Plai" to "Burning Plains",
+			"Ravaged Prai" to "Ravaged Prairie", "Damor's Magi" to "Damor's Magic Shop",
+		)
+		val rewards = mapOf(
+			"Econimi" to "Economize", "Magic S" to "Magic Shield", "Lockpic" to "Lockpick", "Immunit" to "Immunity",
+			"Surroun" to "Surround Hit", "Sense M" to "Sense Magic", "Resista" to "Resistance", "Identif" to "Identify",
+			"Apprais" to "Appraise", "Metabol" to "Metabolism", "Precisi" to "Precision", "Letharg" to "Lethargy",
+			"Compani" to "Companion Mastery", "Spellkn" to "Spell Knowledge (#buffs)", "Arch" to "Arch class", "1 SP" to "1 skill point",
+		)
+	}
+}
+
+data class QuestList(
+	val seq: Int = -1,
+	val me: Int = 0,	// your rank number
+	val list: List<Quest> = emptyList(),
+) {
+	companion object {
+		fun parse(json: String): QuestList? {
+			val o = obj(json) ?: return null
+			return QuestList(int(o.opt("seq")), int(o.opt("me")), arr(o.opt("list")).mapIndexed { i, q -> Quest.parse(i, arr(q)) })
+		}
+	}
+}
+
+/** One place in the waypoint list (standing at a waypoint), shown in the Waypoints panel. */
+data class Waypoint(
+	val nr: Int,	// the server's number: travel with it
+	val known: Boolean,	// found and used in the world
+	val name: String, val desc: String,
+) {
+	val id: Int get() = nr
+	val sprite: Int get() = if (known) 4500 + nr else 4533 + nr
+}
+
+data class XButton(val name: String, val skill: Int)
+
+data class GameState(
+	val hp: List<Int> = listOf(0, 0), val end: List<Int> = listOf(0, 0), val mana: List<Int> = listOf(0, 0),
+	val name: String = "",
+	val speed: Int = 0, val gold: Int = 0, val citem: Int = 0, val citemStack: Int = 0, val points: Int = 0, val avail: Int = 0,
+	val weapon: Int = 0, val armor: Int = 0, val exp: Int = 0,
+	val rank: String = "", val rankSprite: Int = 0, val rankNext: Int = 0, val rankFrom: Int = 0, val rankTo: Int = 0,	// rankNext: exp to the next rank, 0 at the top
+	// pentagram quest, read from the chat log: in the pents, needed for the next solve (0 unknown), lit (-1 unknown)
+	val inPents: Boolean = false, val pentNext: Int = 0, val pentActive: Int = -1,
+	// the quest list (ui_quests): 0 never asked, 1 reading, 2 read, 3 no reply; seq counts finished reads
+	val questState: Int = 0, val questSeq: Int = 0,
+	val shrine: Boolean = false,	// facing the gods' shrine: bag items can be donated
+	// /fightback and /spellignore: 1 on, 0 off, -1 not known yet (read from the server's replies)
+	val fightback: Int = -1, val spellIgnore: Int = -1,
+	val inv: List<List<Int>> = emptyList(),	// [sprite, stack, locked]
+	val worn: List<List<Int>> = emptyList(),	// [sprite, stack, blocked: the held item can't go here]
+	val xbuttons: List<XButton> = emptyList(),
+	/** what a spell button would take now (the skill / item picked with 📌): its skill number (-1 none) and name */
+	val pickSkill: Int = -1, val pickName: String = "",
+	val attrs: List<StatRow> = emptyList(),
+	val skills: List<StatRow> = emptyList(),
+	val meta: List<MetaStat> = emptyList(),
+	val buffs: List<Int> = emptyList(),
+	val buffLeft: List<Int> = emptyList(),	// per buff, how much is left: 0..16
+	val targetNr: Int = 0, val target: String = "",
+	val attackNr: Int = 0,	// who you're fighting (the server's attack target), 0 none
+	val shop: Int = 0, val dialog: Boolean = false, val look: Boolean = false,
+	val toggles: List<Int> = listOf(0, 0, 0, 0, 0),	// show_proz, show_stats, hide, show_names, show_bars
+	val net: Int = 0, val exited: Boolean = false,
+	val lookInfo: LookInfo = LookInfo(),
+	val shopInfo: ShopInfo? = null,
+	val noteInfo: NoteInfo? = null,
+	val waypoints: List<Waypoint>? = null,	// the waypoint list is open
+) {
+	/** A spell button set to a bag slot (100+) or a gear slot (200+): what's in that slot now, [sprite, stack]. */
+	fun xbuttonItem(n: Int): List<Int>? = slotItem(xbuttons.getOrNull(n)?.skill ?: -1)
+	fun slotItem(sk: Int): List<Int>? {
+		if (sk < 100 || sk >= 300) return null	// 300+: a macro
+		return if (sk >= 200) worn.getOrNull(sk - 200) ?: listOf(0, 0) else inv.getOrNull(sk - 100) ?: listOf(0, 0, 0)
+	}
+
+	/** The Combat tab's sections: the general stats, then offense and defense, each split
+	 *  where the server's "Active Stats" heading starts the numbers of your skills and spells.
+	 *  A defense stat also on the offense side (Cast Speed, Thorns ...) shows once; headings
+	 *  with nothing under them are left out. */
+	val combatGroups: List<MetaGroup> get() {
+		val out = mutableListOf<MetaGroup>()
+		val seen = mutableSetOf<String>()
+		for (sec in 0 until 3) {
+			val base = listOf("General", "Offense", "Defense")[sec]
+			var title = base
+			var rows = mutableListOf<MetaStat>()
+			fun flush() { if (rows.isNotEmpty()) out.add(MetaGroup(title, rows)); rows = mutableListOf() }
+			for (s in meta) {
+				if (s.section != sec) continue
+				if (s.heading) {
+					flush()
+					title = if (s.name.startsWith("Active")) "$base — your skills & spells" else base
+				} else if (sec != 2 || s.name !in seen) {
+					rows.add(s)
+					seen.add(s.name)
+				}
+			}
+			flush()
+		}
+		return out
+	}
+
+	/** Knows Ghost Companion or Shadow Copy: the spell bar gets a third page of companion commands. */
+	val summoner: Boolean get() = summonSkill != null
+
+	/** Blast (or Scorch, its other form), if this character knows it. */
+	val blastSkill: StatRow? get() = skills.firstOrNull { it.name.startsWith("Blast") && it.base > 0 }
+
+	/** Identify, if this character knows it (the server sends the row only then; its base is 0). */
+	val identifySkill: StatRow? get() = skills.firstOrNull { it.nr == 52 }
+
+	/** The summoning spell this character knows: Ghost Companion, else Shadow Copy. */
+	val summonSkill: StatRow? get() {
+		fun known(n: String) = skills.firstOrNull { it.name == n && it.base > 0 }
+		return known("Ghost Companion") ?: known("Shadow Copy")
+	}
+
+	companion object {
+		fun parse(json: String): GameState? {
+			val o = obj(json) ?: return null
+			val pk = arr(o.opt("pick"))
+			val p = ints(o.opt("pents"))
+			val qs = ints(o.opt("quests"))
+			val lk = o.optJSONObject("lk")
+			return GameState(
+				hp = ints(o.opt("hp")), end = ints(o.opt("end")), mana = ints(o.opt("mana")),
+				name = str(o.opt("name")),
+				speed = int(o.opt("speed")), gold = int(o.opt("gold")), citem = int(o.opt("citem")), citemStack = int(o.opt("citem_s")),
+				points = int(o.opt("points")), avail = int(o.opt("avail")),
+				weapon = int(o.opt("weapon")), armor = int(o.opt("armor")), exp = int(o.opt("exp")),
+				shrine = int(o.opt("shrine")) != 0,
+				fightback = ints(o.opt("fight")).getOrNull(0) ?: -1, spellIgnore = ints(o.opt("fight")).getOrNull(1) ?: -1,
+				pickSkill = if (pk.isNotEmpty()) int(pk[0]) else -1, pickName = str(pk.getOrNull(1)),
+				inPents = (p.getOrNull(0) ?: 0) != 0, pentNext = p.getOrNull(1) ?: 0, pentActive = p.getOrNull(2) ?: -1,
+				questState = qs.getOrNull(0) ?: 0, questSeq = qs.getOrNull(1) ?: 0,
+				rank = str(o.opt("rank")), rankSprite = int(o.opt("rank_spr")), rankNext = int(o.opt("rank_next")),
+				rankFrom = int(o.opt("rank_from")), rankTo = int(o.opt("rank_to")),
+				inv = arr(o.opt("inv")).map { ints(it) },
+				worn = arr(o.opt("worn")).map { ints(it) },
+				xbuttons = arr(o.opt("xb")).map { val a = arr(it); XButton(str(a.firstOrNull()), int(a.getOrNull(1))) },
+				attrs = arr(o.opt("attr")).mapIndexed { i, v ->
+					val a = arr(v)
+					StatRow(i, str(a.getOrNull(0)), int(a.getOrNull(1)), int(a.getOrNull(2)), int(a.getOrNull(3)), int(a.getOrNull(4)), 1)
+				},
+				skills = arr(o.opt("skills")).map { v ->
+					val a = arr(v)
+					StatRow(100 + int(a.getOrNull(0)), str(a.getOrNull(1)), int(a.getOrNull(2)), int(a.getOrNull(3)),
+						int(a.getOrNull(4)), int(a.getOrNull(5)), int(a.getOrNull(6)),
+						nr = int(a.getOrNull(7)), used = int(a.getOrNull(8)) != 0)
+				},
+				meta = arr(o.opt("meta")).map { v ->
+					val a = arr(v)
+					MetaStat(int(a.getOrNull(0)), int(a.getOrNull(1)) != 0, str(a.getOrNull(2)), str(a.getOrNull(3)),
+						str(a.getOrNull(4)), str(a.getOrNull(6)), int(a.getOrNull(5)))
+				},
+				buffs = ints(o.opt("buffs")),
+				buffLeft = ints(o.opt("buffl")),
+				targetNr = int(o.opt("target_nr")), target = str(o.opt("target")), attackNr = int(o.opt("attack_nr")),
+				shop = int(o.opt("shop")), dialog = int(o.opt("dialog")) != 0, look = int(o.opt("look")) != 0,
+				toggles = ints(o.opt("toggles")),
+				net = int(o.opt("net")), exited = int(o.opt("exit")) != 0,
+				shopInfo = o.optJSONObject("shp")?.let { ShopInfo.parse(it) },
+				noteInfo = o.optJSONObject("note")?.let { NoteInfo.parse(it) },
+				waypoints = (o.opt("wps") as? JSONArray)?.let { w ->
+					arr(w).map { val a = arr(it); Waypoint(int(a.getOrNull(0)), int(a.getOrNull(1)) != 0, str(a.getOrNull(2)), str(a.getOrNull(3))) }
+				},
+				lookInfo = if (lk != null) LookInfo(
+					seq = int(lk.opt("seq")), name = str(lk.opt("name")), rank = str(lk.opt("rank")),
+					badge = int(lk.opt("badge")), sprite = int(lk.opt("sprite")),
+					hp = ints(lk.opt("hp")), end = ints(lk.opt("end")), mana = ints(lk.opt("mana")), worn = ints(lk.opt("worn")),
+				) else LookInfo(),
+			)
+		}
+	}
+}
+
+data class LogLine(
+	val id: Int,
+	val font: Int,
+	val text: String,
+	val kind: Int = 0,	// 0 chat, 1 a notice's first line, 2 the rest of it (mobile_ui.c: is_notice)
+	val chan: ChatTab? = null,	// which chat tab besides All shows it (null: only All)
+) {
+	val notice: Boolean get() = kind != 0
+}
+
+/** A tab of the Chat panel: everything, one channel, or the talk with one player. */
+sealed class ChatTab {
+	object All : ChatTab()
+	object Shout : ChatTab()
+	object Local : ChatTab()
+	object Group : ChatTab()
+	data class Dm(val name: String) : ChatTab()
+
+	val label: String get() = when (this) {
+		All -> "All"; Shout -> "Shout"; Local -> "Local"; Group -> "Group"; is Dm -> name
+	}
+
+	/** what a line typed on this tab is sent with (the server's #shout, #gtell, #tell) */
+	val prefix: String get() = when (this) {
+		Shout -> "/shout "; Group -> "/gtell "; is Dm -> "/tell $name "; else -> ""
+	}
+
+	val peer: String? get() = (this as? Dm)?.name
+}
+
+/** Sorts chat lines into channels by the server's wording (svr_do.c: do_tell,
+ *  do_gtell, do_shout, do_area_say1). A long message the game wrapped onto more
+ *  lines keeps its channel until the closing quote. */
+class ChatSorter {
+	private var carry: ChatTab? = null
+	private var carried = 0
+
+	fun sort(l: LogLine): ChatTab? {
+		if (l.notice) { carry = null; return null }
+		val t = l.text.trim()
+		match(l.font, t)?.let { tab ->
+			carry = if (t.contains("\"") && !t.endsWith("\"")) tab else null
+			carried = 0
+			return tab
+		}
+		val c = carry ?: return null
+		carried += 1
+		if (t.endsWith("\"") || carried >= 4) carry = null
+		return c
+	}
+
+	companion object {
+		/** the text before sep, if it looks like a name (no quotes, not too long) */
+		private fun lead(t: String, sep: String): String? {
+			val i = t.indexOf(sep)
+			if (i < 0) return null
+			val n = t.substring(0, i)
+			return if (n.isNotEmpty() && n.length <= 40 && !n.contains("\"")) n else null
+		}
+
+		val groupNews = listOf(" added to your group.", " removed from your group.", "Two way group established.",
+			"You are now part of ", "You are no longer part of ", "Inactive player removed from your group.",
+			"You don't have a group to talk to!")
+
+		fun match(font: Int, t: String): ChatTab? {
+			if (font == 7) lead(t, " tells you: \"")?.let { n -> return if (n == "Somebody") ChatTab.Local else ChatTab.Dm(n) }
+			if (t.startsWith("Told the group: \"")) return ChatTab.Group
+			if (t.startsWith("Told ")) lead(t.substring(5), ": \"")?.let { n -> if (!n.contains(" ")) return ChatTab.Dm(n) }
+			if (lead(t, " group-tells: \"") != null) return ChatTab.Group
+			if (lead(t, " shouts: \"") != null) return ChatTab.Shout
+			if (groupNews.any { t.contains(it) }) return ChatTab.Group
+			lead(t, ": \"")?.let { n -> if (!n.contains(":")) return ChatTab.Local }
+			return null
+		}
+	}
+}
+
+/** A player in the #who list. */
+data class WhoEntry(
+	val rank: String,
+	val name: String,	// cut to 10 letters by the server; #tell and #group take the start of a name
+	val area: String,
+	val staff: Boolean = false,
+) { val id: String get() = name }
+
+/** Someone in your group (#group): acknowledged when they added you back. */
+data class GroupMember(
+	val name: String,
+	val acked: Boolean = true,
+	val hp: String = "", val end: String = "", val mana: String = "",
+) { val id: String get() = name }
+
+/** A short message about you (an item you got, a spell on you, exhaustion...),
+ *  shown briefly over the map instead of in the last lines of chat. */
+data class Toast(val id: Int, val font: Int, val text: String)
+
+/** An item's description, shown on the main screen instead of only in chat.
+ *  The server sends it as ordinary chat lines (look_driver), so the lines that
+ *  arrive right after a 🔍 are caught (see GameModel.catchLook). */
+data class ItemCard(
+	val sprite: Int,
+	val source: ItemSource? = null,	// the slot it was looked at in: the card's buttons act on it
+	val title: String? = null,
+	val lines: List<LogLine> = emptyList(),
+	val id: Long = nextId(),
+)
+
+/** Where an item on the card was looked at */
+sealed class ItemSource {
+	data class Inv(val i: Int) : ItemSource()		// backpack
+	data class Worn(val slot: Int) : ItemSource()		// equipment
+	data class Ware(val i: Int) : ItemSource()		// a shop's or grave's wares
+	data class Depot(val i: Int) : ItemSource()		// a depot slot
+	data class ShopInv(val i: Int) : ItemSource()		// your backpack beside a shop or depot
+}
+
+private var idCounter = 0L
+fun nextId(): Long = ++idCounter
+
+data class LoginState(
+	val race: Int = 1, val sex: Int = 1, val gamemode: Int = 0, val season: Int = 1,
+	val sound: Boolean = false, val shadow: Boolean = false, val dark: Boolean = false, val existing: Boolean = false, val busy: Boolean = false,
+	val account: String = "", val classname: String = "", val name: String = "", val pass: String = "", val desc: String = "", val status: String = "",
+	val display: List<Int> = listOf(0, 0, 0, 0, 0),	// show_proz, show_stats, hide, show_names, show_bars (as GameState.toggles)
+) {
+	companion object {
+		fun parse(json: String): LoginState? {
+			val o = obj(json) ?: return null
+			return LoginState(
+				race = int(o.opt("race")), sex = int(o.opt("sex")), gamemode = int(o.opt("gamemode")), season = int(o.opt("season")),
+				sound = int(o.opt("sound")) != 0, shadow = int(o.opt("shadow")) != 0, dark = int(o.opt("dark")) != 0,
+				existing = int(o.opt("existing")) != 0, busy = int(o.opt("busy")) != 0,
+				account = str(o.opt("account")), classname = str(o.opt("classname")),
+				name = str(o.opt("name")), pass = str(o.opt("pass")), desc = str(o.opt("desc")), status = str(o.opt("status")),
+				display = ints(o.opt("display")),
+			)
+		}
+	}
+}
+
+data class MenuItem(
+	val icon: String,
+	val label: String,
+	val danger: Boolean = false,
+	val id: Long = nextId(),
+	val act: () -> Unit,
+)
+
+data class ContextMenu(
+	val title: String,
+	val items: List<MenuItem>,
+	val at: Offset? = null,	// beside this point (dp), or centered
+	val id: Long = nextId(),
+)
+
+enum class Sheet { BAG, HERO, CHAT, MAP, LOOK, SHOP, NOTE, WPS, SETTINGS, GUIDE }
+
+/** A page of the Gear Guide: a server command that lists gear and what it needs
+ *  (svr_do.c: do_listweapons, do_listarmors, do_listbelts, do_listrings, do_listtarots). */
+data class GuideTopic(
+	val cmd: String,
+	val label: String,
+	val skills: List<String> = emptyList(),	// the skills a "Skill" column means
+) { val id: String get() = cmd }
+
+enum class GuideCategory(val label: String) {
+	WEAPONS("Weapons"), ARMOR("Armor"), BELTS("Belts"), RINGS("Rings"), TAROT("Tarot");
+
+	val topics: List<GuideTopic> get() = when (this) {
+		WEAPONS -> listOf(
+			Triple("claw", "Claw", listOf("Hand to Hand")), Triple("dagger", "Dagger", listOf("Dagger")),
+			Triple("staff", "Staff", listOf("Staff")), Triple("spear", "Spear", listOf("Dagger", "Staff")),
+			Triple("shield", "Shield", listOf("Shield")), Triple("sword", "Sword", listOf("Sword")),
+			Triple("dualsword", "Dual Sword", listOf("Dual Wield")), Triple("axe", "Axe", listOf("Axe")),
+			Triple("twohander", "Two-Hander", listOf("Two-Handed")), Triple("greataxe", "Greataxe", listOf("Axe", "Two-Handed")),
+		).map { GuideTopic("/weapon ${it.first}", it.second, it.third) }
+		ARMOR -> listOf(GuideTopic("/armor", "Armor"))
+		BELTS -> listOf(GuideTopic("/belt", "Belts"))
+		RINGS -> listOf("Diamond", "Sapphire", "Ruby", "Amethyst", "Topaz", "Emerald", "Spinel", "Citrine", "Opal",
+			"Aquamarine", "Beryl", "Zircon", "Sphalerite").map { GuideTopic("/ring ${it.lowercase()}", it) }
+		TAROT -> listOf("Fool · Magician", "Priestess · Empress", "Emperor · Hierophant", "Lovers · Chariot", "Strength · Hermit",
+			"Wheel · Justice", "Hanged Man · Death", "Temperance · Devil", "Tower · Star", "Moon · Sun",
+			"Judgement · World").mapIndexed { i, l -> GuideTopic("/tarot ${i * 2}", l) }
+	}
+}
+
+/** A skill or item was selected for a spell button: the whole bar pops up to pick one. */
+data class Assign(val title: String, val sprite: Int = 0)
+
+/** One of the six macro buttons, the spell bar's sixth column (two per page:
+ *  slot = page × 2 + row). The player names it and picks the skills, in order,
+ *  and who they're cast on (Settings); mobile_ui.c (ui_macro) casts them one
+ *  after another. */
+data class MacroDef(
+	val name: String,
+	val who: Int,	// who it selects first: 0 yourself, 1 no one (your target as it is),
+			// 2 your Ghost Companion, 3 the nearest enemy (mobile_ui.c macro_run)
+	val skills: List<Int>,	// the server's skill numbers, in order
+	val unselect: Boolean = false,	// select no one when it's done
+) {
+	val icon: String get() = if (skills == listOf(26)) "💚" else "🔁"
+
+	fun toJson(): JSONObject = JSONObject().put("name", name).put("who", who).put("skills", JSONArray(skills)).put("unselect", unselect)
+
+	companion object {
+		val whoNames = listOf("Self", "Target", "Companion", "Enemy")	// the picker
+		val whoText = listOf("yourself", "your target", "your companion", "the nearest enemy")
+		const val MAX_SKILLS = 12
+		const val LIGHT = 50	// everyone can cast Light, learned or not: it isn't in the Hero list
+
+		// Bless 21, Protect 17, Enhance 18, Haste 47, Magic Shield 11, Heal 26
+		val respellOther = MacroDef("Respell Other", 1, listOf(21, 17, 18))
+		val respellSelf = MacroDef("Respell Self", 0, listOf(21, 17, 18, 47, 11), unselect = true)
+		val defaults = listOf(
+			respellOther, respellSelf,
+			respellOther, respellSelf,
+			MacroDef("Respell Summon", 2, listOf(21, 17, 18)),
+			MacroDef("Heal Summon", 2, listOf(26)),
+		)
+
+		fun fromJson(o: JSONObject) = MacroDef(	// saved before "unselect" was there: false
+			o.optString("name"), o.optInt("who"), ints(o.optJSONArray("skills")), o.optBoolean("unselect", false))
+	}
+}
+
+/** One choice of a long-press radial menu: just an icon. */
+data class RadialItem(
+	val icon: String,
+	val danger: Boolean = false,
+	val tint: Color? = null,	// its outline: what it goes for, in the colour of its box on the map (RadialItem.SOMEONE ...)
+	val id: Long = nextId(),
+	val act: () -> Unit,
+) {
+	companion object {
+		// the target boxes' colours (mobile.c draw_aim)
+		val SOMEONE = Color(255, 90, 70)
+		val ITEM = Color(120, 220, 255)
+		val TILE = Color(255, 200, 60)
+	}
+
+	/** Where this kind of choice always sits in the ring (Radial.SLOTS), so the
+	 *  player's finger learns the way: a choice that doesn't apply leaves its
+	 *  spot empty instead of the others moving round. */
+	val slot: Int get() = Radial.slot(icon)
+}
+
+/** Long-press menu: the choices sit in a ring around the finger; drag onto one
+ *  and let go to do it. Letting go anywhere else does nothing. */
+data class Radial(
+	val owner: String,	// what opened it ("map", "inv3", ...)
+	val center: Offset,	// dp
+	val items: List<RadialItem>,
+	val positions: List<Offset>,
+	val hover: Long? = null,
+	val finger: Offset? = null,
+) {
+	companion object {
+		const val ICON_SIZE = 52f
+		const val RADIUS = 84f
+
+		/** Eight spots around the finger, clockwise from the top, each for one kind of choice: */
+		const val SLOTS = 8
+		fun slot(icon: String): Int = when (icon) {
+			"✋", "🔄", "📥", "📤", "⬇️" -> 1		// top right: in your hand (take, swap, put here, take off, drop)
+			"🔍", "📖" -> 2				// right: look at the item / skill
+			"🎯", "🚫", "📌", "🔟" -> 3		// bottom right: aim (spell target), pin to a spell button, buy ten
+			"🚶" -> 4					// bottom: walk here
+			"⤵️", "💰", "✂️", "🏦" -> 5		// bottom left: face this way; sell, split, store in the depot
+			"⚔️", "🎁", "🙏", "🗑️" -> 6		// left: attack, give away, donate, destroy
+			"👁️" -> 7					// top left: look at the character
+			else -> 0					// top: use it (use, cast, buy, macros, companion commands...)
+		}
+	}
+}
+
+/** Small saved settings (UserDefaults on iOS). */
+object Prefs {
+	lateinit var p: SharedPreferences
+	fun init(c: Context) { p = c.getSharedPreferences("tlg", Context.MODE_PRIVATE) }
+}
+
+object GameModel {
+	private val main = Handler(Looper.getMainLooper())
+	private fun after(seconds: Double, block: () -> Unit) { main.postDelayed(block, (seconds * 1000).toLong()) }
+
+	var loginVisible by mutableStateOf(false)
+	var gameVisible by mutableStateOf(false)
+	var login by mutableStateOf<LoginState?>(null)
+	var st by mutableStateOf<GameState?>(null)
+
+	/** Controls drawn over the map (dp): a touch that starts on one never reaches the map. */
+	val mapBlockers = HashMap<String, Rect>()
+	/** Areas a control's gesture just took a touch in (dp, when):
+	 *  a map touch that started there ends without a tap (TouchSurface). */
+	val mapClaims = ArrayList<Pair<Rect, Double>>()
+	fun claimMapTouch(rect: Rect) {
+		val t = now()
+		mapClaims.removeAll { t - it.second > 3 }
+		mapClaims.add(rect to t)
+	}
+
+	var log by mutableStateOf<List<LogLine>>(emptyList())
+
+	/** The six macro buttons, as the player set them up (Settings); remembered. */
+	private var _macros by mutableStateOf<List<MacroDef>?>(null)
+	var macros: List<MacroDef>
+		get() = _macros ?: loadMacros().also { _macros = it }
+		set(v) {
+			_macros = v
+			Prefs.p.edit().putString("macros", JSONArray(v.map { it.toJson() }).toString()).apply()
+		}
+	private fun loadMacros(): List<MacroDef> {
+		val s = Prefs.p.getString("macros", null) ?: return MacroDef.defaults
+		return try {
+			val a = JSONArray(s)
+			val list = List(a.length()) { MacroDef.fromJson(a.getJSONObject(it)) }
+			if (list.size == MacroDef.defaults.size) list else MacroDef.defaults
+		} catch (e: Exception) { MacroDef.defaults }
+	}
+
+	/** The Attack button is a Blast button (triple-tap it to switch); remembered. */
+	private var _blastMode by mutableStateOf<Boolean?>(null)
+	var blastMode: Boolean
+		get() = _blastMode ?: Prefs.p.getBoolean("blastMode", false).also { _blastMode = it }
+		set(v) { _blastMode = v; Prefs.p.edit().putBoolean("blastMode", v).apply() }
+
+	/** The Use button is a Pent button (triple-tap it to switch); remembered. */
+	private var _pentMode by mutableStateOf<Boolean?>(null)
+	var pentMode: Boolean
+		get() = _pentMode ?: Prefs.p.getBoolean("pentMode", false).also { _pentMode = it }
+		set(v) { _pentMode = v; Prefs.p.edit().putBoolean("pentMode", v).apply() }
+
+	/** A tablet held sideways: play with a touchpad (under the chat) that moves a cursor
+	 *  over the map, and Shift / Ctrl / Alt keys where the minimap was (Settings); remembered. */
+	private var _touchpadMode by mutableStateOf<Boolean?>(null)
+	var touchpadMode: Boolean
+		get() = _touchpadMode ?: Prefs.p.getBoolean("touchpadMode", false).also { _touchpadMode = it }
+		set(v) { _touchpadMode = v; Prefs.p.edit().putBoolean("touchpadMode", v).apply() }
+	/** How loud the game's sounds play, 0..100 (Settings); remembered. */
+	private var _volume by mutableStateOf<Int?>(null)
+	var volume: Int
+		get() = _volume ?: Prefs.p.getInt("volume", 100).also { _volume = it }
+		set(v) { _volume = v; Prefs.p.edit().putInt("volume", v).apply(); Native.soundSetVolume(v) }
+	/** The touchpad is in use: switched on, and a tablet held sideways. */
+	val touchpad: Boolean get() = touchpadMode && wide
+	/** The touchpad's cursor over the map (window dp); null: not shown. */
+	var cursor by mutableStateOf<Offset?>(null); private set
+	/** Shift 1, Ctrl 2, Alt 4: held down now, on for the next click, or locked on (tap the key: off → next click → locked → off) */
+	var modHeld by mutableStateOf(0); private set
+	var modOnce by mutableStateOf(0); private set
+	var modLocked by mutableStateOf(0); private set
+	val mods: Int get() = modHeld or modOnce or modLocked
+	private val modDownAt = HashMap<Int, Double>()
+	private var clickedWhileHeld = false
+	/** Touch play on the map: the cursor steps aside until the touchpad is used again. */
+	var cursorHidden by mutableStateOf(false); private set
+	/** The map's playfield in the window (top, right, bottom, left corners, dp): touchpad
+	 *  mode keeps the pad and the keys in the black beyond it. It changes with the zoom. */
+	var diamond by mutableStateOf<List<Offset>>(emptyList()); private set
+
+	private var _sheet by mutableStateOf<Sheet?>(null)
+	var sheet: Sheet?
+		get() = _sheet
+		set(value) {
+			val oldValue = _sheet
+			_sheet = value
+			if (gameSwitch) return	// the game opened / closed a window itself
+			// the Shop panel went away (✕, a tap outside, another panel...): close the game's shop too
+			if (oldValue == Sheet.SHOP && value != Sheet.SHOP && gameVisible && st?.shopInfo != null) Native.uiQueue(Op.SHOP_CLOSE.v, 0, 0, 0)
+			// ... and the notice panel: like the window's ✕ (a closed new player notice skips the tutorials)
+			if (oldValue == Sheet.NOTE && value != Sheet.NOTE && gameVisible && st?.noteInfo != null) Native.uiQueue(Op.NOTE.v, NoteButton.CLOSE, 0, 0)
+			// ... and the waypoint list
+			if (oldValue == Sheet.WPS && value != Sheet.WPS && gameVisible && st?.waypoints != null) Native.uiQueue(Op.WPS_CLOSE.v, 0, 0, 0)
+		}
+
+	var drawerOpen by mutableStateOf(false)
+	/** the Character panel's tab: 0 stats, 1 quests; remembered while the app runs */
+	var heroTab by mutableStateOf(0)
+	/** the quests you haven't done (the Quests tab), as of the last read */
+	var quests by mutableStateOf(QuestList()); private set
+	var menu by mutableStateOf<ContextMenu?>(null)	// confirmations
+	var radial by mutableStateOf<Radial?>(null)
+	var assign by mutableStateOf<Assign?>(null)	// picking a spell button for the selected skill / item
+	var hint by mutableStateOf<String?>(null)
+	var spellPage by mutableStateOf(0)
+	var mapImage by mutableStateOf<Bitmap?>(null)
+	var mapSize by mutableStateOf(160)	// tiles across the Map panel
+	var dockMapImage by mutableStateOf<Bitmap?>(null)
+	var dockMapSize by mutableStateOf(96)	// tiles across a tablet's docked minimap
+	var itemCard by mutableStateOf<ItemCard?>(null)
+	var cardLines by mutableStateOf<Set<Int>>(emptySet()); private set	// log line ids shown on the card (not in the mini chat)
+	var toasts by mutableStateOf<List<Toast>>(emptyList()); private set
+	// the Chat panel's tabs (remembered while the app runs)
+	var chatTab by mutableStateOf<ChatTab>(ChatTab.All)
+	var dmTabs by mutableStateOf<List<String>>(emptyList())
+	var unread by mutableStateOf<Set<ChatTab>>(emptySet())
+	var chatWho by mutableStateOf(false)	// the online list instead of the chat
+	var who by mutableStateOf<List<WhoEntry>>(emptyList()); private set
+	var whoTotal by mutableStateOf(0); private set
+	var group by mutableStateOf<List<GroupMember>>(emptyList()); private set
+	var whoBusy by mutableStateOf(false); private set
+	var quietLines by mutableStateOf<Set<Int>>(emptySet()); private set	// replies to our own #who / #group / guide commands, not shown in the chat
+	// the Gear Guide: the page shown, and the server's replies (kept between runs)
+	var guideCat by mutableStateOf(GuideCategory.WEAPONS)
+	var guidePick by mutableStateOf<Map<GuideCategory, String>>(emptyMap())
+	private var _guide by mutableStateOf<Map<String, List<LogLine>>?>(null)
+	val guide: Map<String, List<LogLine>> get() = _guide ?: loadGuideStore().also { _guide = it }
+	var guideBusy by mutableStateOf<String?>(null); private set
+
+	/** the whole window, in dp (set by the root view) */
+	var screenSize by mutableStateOf(IntSize.Zero)
+	fun setScreen(size: IntSize) {
+		if (size == screenSize) return
+		screenSize = size	// a turn of the phone re-lays out the spell bar
+		updateInsets()
+	}
+	/** Wider than tall: the spell bar is one row across the bottom. */
+	val landscape: Boolean get() = screenSize.width > screenSize.height
+	/** A tablet (the shorter side 600 dp or more), held any way: Settings offers the touchpad. */
+	val tablet: Boolean get() = min(screenSize.width, screenSize.height) >= 600
+	/** A tablet held sideways: the map leaves its corners free, so the bag, minimap,
+	 *  a longer chat and the panel buttons sit there (GameView: WideHUD). The iPad's layout. */
+	val wide: Boolean get() = landscape && screenSize.height >= 600
+	/** dp */
+	val sheetWidth: Float get() {
+		val w = screenSize.width.toFloat()
+		// narrow (phone portrait): nearly the whole width, leaving a strip to tap to close
+		if (w < 500) return max(260f, w - 36)
+		return min(560f, max(260f, w - 150))
+	}
+
+	private var timerOn = false
+	private val timer = object : Runnable {
+		override fun run() {
+			if (!timerOn) return
+			tick()
+			main.postDelayed(this, 200)
+		}
+	}
+	private var lastState = ""
+	private var lastLogin = ""
+	private var logN = 0
+	private var lookSeen: Int? = null	// look_seq already shown
+	private var shopWasOpen = false
+	private var noteWasOpen = false
+	private var wpsWasOpen = false
+	private var gameSwitch = false
+	private var hintToken = 0
+	private var lookAsked: Triple<Int, ItemSource?, Double>? = null	// a look at an item was sent: (sprite, where, when)
+	private var lookStart: Double? = null; private var lookLast: Double? = null	// the card is still collecting lines
+	private val sorter = ChatSorter()
+	private var sent: Pair<ChatTab, Double>? = null	// the last line sent from a channel tab: its errors go there too
+	private var whoAsked: Double? = null; private var groupAsked: Double? = null
+	private data class Reading(val what: Int, val quiet: Boolean, val at: Double)	// 1 the #who list, 2 the #group list
+	private var reading: Reading? = null
+	private var whoBuf = ArrayList<WhoEntry>(); private var groupBuf = ArrayList<GroupMember>()
+	private var guideAsk: Pair<String, Double>? = null
+	private data class GuideRead(val cmd: String, var last: Double, val lines: ArrayList<LogLine>)
+	private var guideRead: GuideRead? = null
+	private val guideFresh = HashSet<String>()	// asked the server this run
+	private var guideWant: String? = null	// asked for while another page was coming: next
+
+	// ---------------------------------------------------------------- shown by the game
+
+	fun showLogin(on: Boolean) {
+		loginVisible = on
+		if (on) pollLogin()
+		updateTimer()
+	}
+
+	fun showGame(on: Boolean) {
+		gameVisible = on
+		MainActivity.instance?.keepScreenOn(on)	// no screen lock while playing
+		if (on) {
+			// Not poll() here: this is called just before engine() starts and sets up
+			// what ui_state() reads. The timer polls once the game loop is running.
+			lastState = ""
+			updateInsets()
+		} else {
+			sheet = null
+			menu = null
+			drawerOpen = false
+			closeItemCard()
+			st = null
+			shopWasOpen = false
+			noteWasOpen = false
+			wpsWasOpen = false
+		}
+		updateTimer()
+	}
+
+	private fun updateTimer() {
+		val want = loginVisible || gameVisible
+		if (want && !timerOn) {
+			timerOn = true
+			main.postDelayed(timer, 200)
+		} else if (!want) {
+			timerOn = false
+			main.removeCallbacks(timer)
+		}
+	}
+
+	private fun tick() {
+		if (gameVisible) poll()
+		// the login status line also tells how reconnecting goes
+		if (loginVisible || (st?.net ?: 0) != 0) pollLogin()
+	}
+
+	// ---------------------------------------------------------------- reading the game
+
+	fun poll() {
+		if (!gameVisible) return
+		val j = Native.uiState() ?: return
+		if (j != lastState) {
+			val s = GameState.parse(j)
+			if (s != null) {
+				lastState = j
+				st = s
+				if (s.questSeq != quests.seq) Native.uiQuests()?.let { QuestList.parse(it) }?.let { quests = it }
+				// looked at someone: show them in the Look panel
+				val seq = s.lookInfo.seq
+				val seen = lookSeen
+				if (seen != null && seq != seen && seq != 0 && sheet != Sheet.LOOK) {
+					sheet = Sheet.LOOK
+					drawerOpen = false
+					updateInsets()
+				}
+				lookSeen = seq
+				// a shop, grave or depot or a notice opened (or the game closed it: walked away, ...)
+				val shopOpen = s.shopInfo != null; val noteOpen = s.noteInfo != null; val wpsOpen = s.waypoints != null
+				var opened: Sheet? = null
+				if (shopOpen && !shopWasOpen) opened = Sheet.SHOP
+				if (wpsOpen && !wpsWasOpen) opened = Sheet.WPS
+				if (noteOpen && !noteWasOpen) opened = Sheet.NOTE
+				val closed = (sheet == Sheet.SHOP && !shopOpen) || (sheet == Sheet.NOTE && !noteOpen) || (sheet == Sheet.WPS && !wpsOpen)
+				shopWasOpen = shopOpen
+				noteWasOpen = noteOpen
+				wpsWasOpen = wpsOpen
+				gameSwitch = true
+				try {
+					if (opened != null) {
+						sheet = opened
+						drawerOpen = false
+						assign = null
+						Haptics.tap()
+						updateInsets()
+					} else if (closed) {
+						// back to the other game window if one is still open
+						sheet = if (noteOpen) Sheet.NOTE else if (shopOpen) Sheet.SHOP else if (wpsOpen) Sheet.WPS else null
+						updateInsets()
+					}
+				} finally { gameSwitch = false }
+			}
+		}
+		finishGuide()
+		pollLog()
+		if (sheet == Sheet.MAP) refreshMap()
+		if (wide && !touchpad) refreshDockMap()	// touchpad mode: the Shift / Ctrl / Alt keys are there instead
+		if (touchpad) refreshDiamond()
+	}
+
+	fun refreshDiamond() {
+		val xy = Native.uiViewDiamond() ?: return
+		val d = (0 until 4).map { Offset(xy[2 * it], xy[2 * it + 1]) }
+		if (d.size != diamond.size || d.zip(diamond).any { (a, b) -> abs(a.x - b.x) > 0.5f || abs(a.y - b.y) > 0.5f }) diamond = d
+	}
+
+	fun refreshDockMap() {
+		Native.uiMinimap(dockMapSize)?.let { bitmapOf(it) }?.let { dockMapImage = it }
+	}
+
+	fun zoomDockMap(step: Int) {
+		val sizes = listOf(48, 64, 96, 128, 160, 224)
+		val i = sizes.indexOf(dockMapSize).let { if (it < 0) 2 else it }
+		dockMapSize = sizes[(i + step).coerceIn(0, sizes.size - 1)]
+		refreshDockMap()
+	}
+
+	fun refreshMap() {
+		Native.uiMinimap(mapSize)?.let { bitmapOf(it) }?.let { mapImage = it }
+	}
+
+	fun zoomMap(step: Int) {
+		val sizes = listOf(64, 96, 128, 160, 224, 320, 448)
+		val i = sizes.indexOf(mapSize).let { if (it < 0) 3 else it }
+		mapSize = sizes[(i + step).coerceIn(0, sizes.size - 1)]
+		refreshMap()
+	}
+
+	private fun pollLog() {
+		val o = Native.uiLog(logN)?.let { obj(it) } ?: return
+		val n = int(o.opt("n"))
+		if (n == logN) return
+		logN = n
+		val lines = log.toMutableList()
+		val new = arr(o.opt("lines"))
+		var id = (lines.lastOrNull()?.id ?: 0) + 1
+		val added = ArrayList<LogLine>()
+		for (l in new) {
+			val a = arr(l)
+			var line = LogLine(id, int(a.getOrNull(0)), str(a.getOrNull(1)), int(a.getOrNull(2)))
+			line = line.copy(chan = sorter.sort(line))
+			added.add(line)
+			id += 1
+		}
+		readLists(added)
+		readGuide(added)
+		sortChat(added)
+		lines += added
+		if (lines.size > 300) repeat(lines.size - 300) { lines.removeAt(0) }
+		log = lines
+		lines.firstOrNull()?.id?.let { first -> if (quietLines.any { it < first }) quietLines = quietLines.filter { it >= first }.toSet() }
+		catchLook(added)
+		showToasts(added)
+	}
+
+	// ---------------------------------------------------------------- gear guide
+
+	val guideTopic: GuideTopic get() {
+		val list = guideCat.topics
+		return list.firstOrNull { it.cmd == guidePick[guideCat] } ?: list[0]
+	}
+
+	/** Ask the server for a guide page, once a run (or again with force); the reply is read quietly. */
+	fun loadGuide(cmd: String, force: Boolean = false) {
+		if (guideFresh.contains(cmd) && !force) return
+		if (guideRead != null || (guideAsk?.let { now() - it.second < 3 } ?: false)) { guideWant = cmd; return }	// one at a time
+		guideWant = null
+		guideFresh.add(cmd)
+		guideAsk = cmd to now()
+		guideBusy = cmd
+		sayAloud(cmd)
+		after(3.5) {
+			if (guideBusy != cmd || guideRead != null) return@after
+			guideBusy = null
+			guideAsk = null
+			guideFresh.remove(cmd)
+			if (guide[cmd] == null) showHint("No answer from the server; try again")
+			nextGuide()
+		}
+	}
+
+	/** The reply starts with "Now listing ..." (a tarot page with a card's name) and comes in one go. */
+	private fun readGuide(added: MutableList<LogLine>) {
+		val t0 = now()
+		for (l in added) {
+			if (l.notice || l.chan != null || quietLines.contains(l.id)) continue
+			val t = l.text.trim()
+			val r = guideRead
+			val ask = guideAsk
+			if (r != null) {
+				r.lines.add(l)
+				r.last = t0
+				quietLines = quietLines + l.id
+			} else if (ask != null && t0 - ask.second < 3) {
+				if (t.startsWith("Now listing") || (ask.first.startsWith("/tarot") && t.endsWith(":"))) {
+					guideAsk = null
+					guideRead = GuideRead(ask.first, t0, arrayListOf(l))
+					quietLines = quietLines + l.id
+				} else if (t.startsWith("Oops, you're a bit too fast")) {
+					guideAsk = null
+					guideBusy = null
+					guideFresh.remove(ask.first)
+					nextGuide()
+				}
+			}
+		}
+	}
+
+	private fun finishGuide() {
+		val r = guideRead ?: return
+		if (now() - r.last <= 0.4) return
+		guideRead = null
+		guideBusy = null
+		val lines = r.lines.toMutableList()
+		while (lines.isNotEmpty() && lines.last().text.isBlank()) lines.removeAt(lines.size - 1)
+		val g = guide.toMutableMap()
+		g[r.cmd] = lines
+		_guide = g
+		val d = JSONObject()
+		for ((k, v) in g) d.put(k, JSONArray(v.map { JSONArray(listOf(it.font.toString(), it.text)) }))
+		Prefs.p.edit().putString("guide", d.toString()).apply()
+		nextGuide()
+	}
+
+	private fun nextGuide() {
+		val w = guideWant ?: return
+		guideWant = null
+		after(0.3) { loadGuide(w) }
+	}
+
+	private fun loadGuideStore(): Map<String, List<LogLine>> {
+		val s = Prefs.p.getString("guide", null) ?: return emptyMap()
+		return try {
+			val o = JSONObject(s)
+			o.keys().asSequence().associateWith { k ->
+				arr(o.optJSONArray(k)).mapIndexed { i, e ->
+					val a = arr(e)
+					LogLine(i, str(a.getOrNull(0)).toIntOrNull() ?: 1, str(a.getOrNull(1)))
+				}
+			}
+		} catch (e: Exception) { emptyMap() }
+	}
+
+	// ---------------------------------------------------------------- chat channels
+
+	/** Send a line from the Chat panel: on a channel tab it goes to that channel,
+	 *  unless it is a command of its own (/... or #...). */
+	fun sendChat(text: String) {
+		val t = text.trim()
+		if (t.isEmpty()) return
+		if (t.startsWith("/") || t.startsWith("#")) {
+			say(t.take(119))
+			return
+		}
+		val p = chatTab.prefix
+		say(p + t.take(119 - p.length))
+		if (p.isNotEmpty()) sent = chatTab to now()
+	}
+
+	fun openChat(tab: ChatTab) {
+		tab.peer?.let { n -> if (!dmTabs.contains(n)) dmTabs = dmTabs + n }
+		chatTab = tab
+		chatWho = false
+		unread = unread - tab
+		if (sheet != Sheet.CHAT) toggleSheet(Sheet.CHAT)
+	}
+
+	fun closeDM(name: String) {
+		dmTabs = dmTabs.filter { it != name }
+		unread = unread - ChatTab.Dm(name)
+		if (chatTab == ChatTab.Dm(name)) chatTab = ChatTab.All
+	}
+
+	fun selectChatTab(tab: ChatTab) {
+		chatTab = tab
+		chatWho = false
+		unread = unread - tab
+	}
+
+	/** New lines: tells open their tab, other tabs get a dot, and a refusal right
+	 *  after you sent something ("... is not listening") goes on the tab you sent it from. */
+	private fun sortChat(added: MutableList<LogLine>) {
+		val s = sent
+		val recent = s != null && now() - s.second < 2
+		for (i in added.indices) {
+			val l = added[i]
+			if (l.chan == null && !l.notice && recent && s != null && (l.font == 0 || l.font == 7)) {
+				added[i] = l.copy(chan = s.first)
+				continue
+			}
+			val tab = l.chan ?: continue
+			if (quietLines.contains(l.id)) continue
+			var shown = tab
+			if (tab is ChatTab.Dm) { shown = ChatTab.Dm(addDM(tab.name)); added[i] = l.copy(chan = shown) }
+			if (shown != ChatTab.Local && !(sheet == Sheet.CHAT && !chatWho && chatTab == shown)) unread = unread + shown
+		}
+	}
+
+	/** the tab for a player who talked: the one already open (maybe under the 10 letters #who shows), or a new one */
+	private fun addDM(name: String): String {
+		dmTabs.firstOrNull { it.equals(name, ignoreCase = true) }?.let { return it }
+		val i = dmTabs.indexOfFirst { it.length == 10 && name.lowercase().startsWith(it.lowercase()) }
+		if (i >= 0) {
+			val old = dmTabs[i]
+			dmTabs = dmTabs.toMutableList().also { it[i] = name }
+			if (chatTab == ChatTab.Dm(old)) chatTab = ChatTab.Dm(name)
+			if (unread.contains(ChatTab.Dm(old))) unread = unread - ChatTab.Dm(old) + ChatTab.Dm(name)
+			return name
+		}
+		dmTabs = dmTabs + name
+		return name
+	}
+
+	/** Ask the server who is online and who is in your group; the replies fill the list, not the chat. */
+	fun refreshWho() {
+		whoAsked = now()
+		groupAsked = now()
+		whoBusy = true
+		sayAloud("/who")
+		sayAloud("/group")
+		after(4.0) { whoBusy = false }
+	}
+
+	/** #group name adds them, or takes them out if they are in already; then read the group again. */
+	fun toggleGroup(name: String) {
+		sayAloud("/group $name")
+		after(0.5) {
+			groupAsked = now()
+			sayAloud("/group")
+		}
+	}
+
+	fun inGroup(name: String): GroupMember? = group.firstOrNull {
+		it.name.equals(name, ignoreCase = true) ||
+			(it.name.length >= 10 && name.lowercase().startsWith(it.name.lowercase())) ||
+			(name.length == 10 && it.name.lowercase().startsWith(name.lowercase()))
+	}
+
+	/** The #who and #group replies (svr_god.c: user_who, svr_do.c: do_group). */
+	private fun readLists(added: MutableList<LogLine>) {
+		val t0 = now()
+		reading?.let { if (t0 - it.at > 4) reading = null }
+		for (i in added.indices) {
+			val l = added[i]
+			if (l.notice) continue
+			val t = l.text.trim()
+			val r = reading
+			if (r != null && r.what == 1) {
+				if (r.quiet) quietLines = quietLines + l.id
+				added[i] = l.copy(chan = null)
+				if (t.endsWith(" online.") && t.contains(" player")) {
+					who = whoBuf.toList()
+					whoTotal = t.split(" ").firstOrNull()?.toIntOrNull() ?: whoBuf.size
+					reading = null
+				} else if (!t.startsWith("---") && l.font != 3) {
+					whoEntry(l)?.let { whoBuf.add(it) }
+				}
+				continue
+			}
+			if (r != null && r.what == 2) {
+				val g = groupMember(t)
+				if (g != null) {
+					if (r.quiet) quietLines = quietLines + l.id
+					added[i] = l.copy(chan = null)
+					if (!g.name.equals(st?.name ?: "", ignoreCase = true)) groupBuf.add(g)
+					group = groupBuf.toList()
+					continue
+				}
+				reading = null
+			}
+			val wa = whoAsked
+			if (l.font == 1 && t.startsWith("-----") && wa != null && t0 - wa < 4) {
+				whoAsked = null
+				reading = Reading(1, true, t0)
+				whoBuf = ArrayList()
+				quietLines = quietLines + l.id
+				added[i] = l.copy(chan = null)
+			} else if (t == "Your group consists of:") {
+				val quiet = groupAsked?.let { t0 - it < 4 } ?: false
+				if (quiet) { groupAsked = null; quietLines = quietLines + l.id }
+				reading = Reading(2, quiet, t0)
+				groupBuf = ArrayList()
+				group = emptyList()
+				added[i] = l.copy(chan = null)
+			}
+		}
+	}
+
+	// "%.5s %-10.10s %c%c%c %.26s": rank, name, flags, area
+	private fun whoEntry(l: LogLine): WhoEntry? {
+		val c = l.text
+		if (c.length >= 16 && c[5] == ' ') {
+			val name = c.substring(6, 16).trim()
+			if (name.isEmpty() || name.contains(" ")) return null
+			val area = if (c.length > 21) c.substring(21).trim() else ""
+			return WhoEntry(c.substring(0, 5).trim(), name, if (area.startsWith("---")) "" else area, staff = l.font == 2)
+		}
+		val w = l.text.split(" ").filter { it.isNotEmpty() }
+		if (w.size < 2) return null
+		return WhoEntry(w[0], w[1], "", staff = l.font == 2)
+	}
+
+	// "%-15.15s %3d/%3dH, %3d/%3dE, %3d/%3dM" or "%-15.15s (not acknowledged)"
+	private fun groupMember(t: String): GroupMember? {
+		if (t.endsWith("(not acknowledged)")) {
+			val n = t.dropLast(18).trim()
+			return if (n.isEmpty() || n.contains(" ")) null else GroupMember(n, acked = false)
+		}
+		val sp = t.indexOf(' ')
+		if (!t.endsWith("M") || sp < 0) return null
+		val name = t.substring(0, sp)
+		val parts = t.substring(sp).split(",").map { it.trim() }
+		if (parts.size != 3 || !parts[0].endsWith("H") || !parts[1].endsWith("E")) return null
+		fun v(s: String) = s.dropLast(1).replace(" ", "")
+		return GroupMember(name, hp = v(parts[0]), end = v(parts[1]), mana = v(parts[2]))
+	}
+
+	// ---------------------------------------------------------------- notices
+
+	private const val TOAST_LIFE = 3.0
+	private const val TOAST_MAX = 3
+
+	/** New notice lines become popups; a long one the game wrapped onto more lines is joined again. */
+	private fun showToasts(added: List<LogLine>) {
+		val new = ArrayList<Toast>()
+		for (l in added) {
+			if (!l.notice || cardLines.contains(l.id)) continue
+			val t = l.text.trim()
+			if (l.kind == 2 && new.isNotEmpty()) { val last = new.last(); new[new.size - 1] = last.copy(text = last.text + " " + t); continue }
+			if (l.kind == 1) new.add(Toast(l.id, l.font, t))
+		}
+		if (new.isEmpty()) return
+		val all = toasts.toMutableList()
+		for (t in new) {
+			// the same message again (spamming a skill on cooldown...): just keep it up
+			all.removeAll { it.text == t.text }
+			all.add(t)
+		}
+		while (all.size > TOAST_MAX) all.removeAt(0)
+		toasts = all
+		for (t in new) {
+			after(TOAST_LIFE) {
+				if (toasts.any { it.id == t.id }) toasts = toasts.filter { it.id != t.id }
+			}
+		}
+	}
+
+	// ---------------------------------------------------------------- item descriptions
+
+	/** Look at an item (send is the game command): its description goes on the item card. */
+	fun lookItem(sprite: Int, source: ItemSource? = null, send: () -> Unit) {
+		lookAsked = Triple(sprite, source, now())
+		send()
+	}
+
+	/** New chat lines: the reply to a 🔍 goes on the item card. The server sends
+	 *  all of it in one go; a late part may come with the next poll or two. */
+	private fun catchLook(added: List<LogLine>) {
+		if (added.isEmpty()) return
+		val t0 = now()
+		val ask = lookAsked
+		val card0 = itemCard
+		val start = lookStart; val last = lookLast
+		if (ask != null && t0 - ask.third < 2.5) {
+			lookAsked = null
+			val card = addToCard(added, ItemCard(ask.first, ask.second))
+			if (card.lines.isEmpty() && card.title == null) return	// only chat came: no reply to the look
+			var cl = card.lines.map { it.id }.toSet()
+			added.firstOrNull { isTitle(it) }?.let { cl = cl + it.id }
+			cardLines = cardLines + cl	// earlier cards' lines stay out of the mini chat too
+			itemCard = card
+			lookStart = t0
+			lookLast = t0
+		} else if (card0 != null && start != null && last != null && t0 - last < 0.35 && t0 - start < 1) {
+			val card = addToCard(added, card0)
+			cardLines = cardLines + card.lines.map { it.id }
+			itemCard = card
+			lookLast = t0
+		} else {
+			lookStart = null
+			lookLast = null
+		}
+	}
+
+	private fun isTitle(l: LogLine) = l.font == 6 && l.text.endsWith(":") && !l.text.contains("\"")
+
+	private fun addToCard(added: List<LogLine>, card0: ItemCard): ItemCard {
+		var title = card0.title
+		val lines = card0.lines.toMutableList()
+		for (l in added) {
+			val t = l.text.trim()
+			if (t.contains(": \"") && t.endsWith("\"")) continue	// someone talking, not the item
+			if (title == null && lines.isEmpty() && isTitle(l)) {	// "Name:" (your own items)
+				title = t.dropLast(1)
+				continue
+			}
+			if (lines.isEmpty() && t.isEmpty()) continue
+			lines.add(l)
+		}
+		return card0.copy(title = title, lines = lines)
+	}
+
+	fun closeItemCard() {
+		itemCard = null
+		lookStart = null
+		lookLast = null
+	}
+
+	fun pollLogin() {
+		val j = Native.webLoginState() ?: return
+		if (j != lastLogin) {
+			LoginState.parse(j)?.let { lastLogin = j; login = it }
+		}
+	}
+
+	// ---------------------------------------------------------------- acting
+
+	fun q(op: Op, a: Int = 0, b: Int = 0, c: Int = 0) {
+		Native.uiQueue(op.v, a, b, c)
+		after(0.08) { poll() }
+	}
+
+	fun cmd(c: MobileCmd) {
+		Native.mobileCmd(c.v)
+		poll()
+	}
+
+	/** Say it out loud straight to the server (the Ghost Companion commands), leaving the chat input alone. */
+	fun sayAloud(text: String) {
+		if (text.isEmpty()) return
+		Native.uiSay(text)
+		after(0.08) { poll() }
+	}
+
+	fun say(text: String) {
+		if (text.isEmpty()) return
+		Native.mobileType(text)
+	}
+
+	fun loginClick(id: Int) {
+		Native.webLoginClick(id)
+		after(0.06) { pollLogin() }
+	}
+
+	fun loginSet(field: Int, text: String) = Native.webLoginSet(field, text)
+
+	fun toggleSheet(s: Sheet?) {
+		val s = if (wide && s == Sheet.BAG) null else s	// the bag is always out (docked) on a tablet held sideways
+		sheet = if (sheet == s) null else s
+		drawerOpen = false
+		if (sheet == Sheet.CHAT && !chatWho) unread = unread - chatTab
+		if (sheet == Sheet.MAP) refreshMap()
+		if (sheet == Sheet.HERO) q(Op.PENTS)	// ask for the pent solve count (only sent while in the pents)
+		updateInsets()
+	}
+
+	/** a tap outside the open panel / menu: close it (and nothing else happens) */
+	fun closePanels() {
+		if (sheet != null) toggleSheet(null)
+		drawerOpen = false
+	}
+
+	/** Android's Back: closes what's open, innermost first. Returns false when nothing was. */
+	fun back(): Boolean {
+		when {
+			radial != null -> radialCancel(radial!!.owner)
+			menu != null -> menu = null
+			assign != null -> assign = null
+			itemCard != null -> closeItemCard()
+			sheet != null -> toggleSheet(null)
+			drawerOpen -> drawerOpen = false
+			else -> return false
+		}
+		return true
+	}
+
+	fun showHint(text: String) {
+		hint = text
+		hintToken += 1
+		val token = hintToken
+		after(3.5) { if (hintToken == token) hint = null }
+	}
+
+	/** tell mobile.c which part of the screen the interface covers (dp), so game windows (shops...) stay visible */
+	fun updateInsets() {
+		val right = if (sheet != null) sheetWidth else 84f
+		if (wide) {
+			// the action buttons and the two-row spell bar on the right, the docked bag on the left
+			Native.mobileSetInset(right.toInt(), 104)
+			Native.mobileSetInsetLeft(WIDE_LEFT_WIDTH.toInt())
+		} else {
+			Native.mobileSetInset(right.toInt(), 62)
+			Native.mobileSetInsetLeft(0)
+		}
+	}
+
+	// ---------------------------------------------------------------- a tablet's touchpad
+
+	/** Show the cursor (where you stand, the first time) or take it away. */
+	fun cursorShown(on: Boolean) {
+		if (on) {
+			refreshDiamond()
+			cursorHidden = false
+			val c = cursor
+			if (c == null || !cursorOK(c)) {
+				val h = Native.uiCursorHome()
+				val above = Offset(h[0], h[1] - 40)	// a little above you, not on you
+				cursor = if (cursorOK(above)) above else Offset(h[0], h[1])
+			}
+			syncCursor()
+		} else {
+			Native.uiCursor(0, 0f, 0f, 0)
+			modHeld = 0; modOnce = 0; modLocked = 0
+		}
+	}
+
+	private fun cursorOK(p: Offset) = Native.uiCursorOk(p.x, p.y)
+
+	/** A finger on the map (or an action button dragged onto it): hide the cursor. */
+	fun mapTouched() {
+		if (!touchpad || cursor == null || cursorHidden) return
+		cursorHidden = true
+		Native.uiCursor(0, 0f, 0f, 0)	// its box and its modifiers go too
+	}
+
+	/** A finger on the touchpad: the cursor comes back where it was. True if it was hidden. */
+	fun padTouched(): Boolean {
+		if (!cursorHidden) return false
+		cursorHidden = false
+		syncCursor()
+		return true
+	}
+
+	private fun syncCursor() {
+		val p = cursor ?: return
+		if (cursorHidden) return
+		Native.uiCursor(1, p.x, p.y, mods)
+	}
+
+	/** Move the cursor by the finger's movement on the pad (already scaled). It
+	 *  stays on the playfield, sliding along its edge; from under a game window it
+	 *  moves freely until it is back on the map. */
+	fun moveCursor(dx: Float, dy: Float) {
+		var p = cursor ?: return
+		val steps = max(1, ceil(max(abs(dx), abs(dy)) / 4).toInt())
+		val sx = dx / steps; val sy = dy / steps
+		repeat(steps) {
+			val both = Offset(p.x + sx, p.y + sy)
+			p = when {
+				!cursorOK(p) || cursorOK(both) -> both
+				cursorOK(Offset(p.x + sx, p.y)) -> Offset(p.x + sx, p.y)
+				cursorOK(Offset(p.x, p.y + sy)) -> Offset(p.x, p.y + sy)
+				else -> p
+			}
+		}
+		cursor = Offset(p.x.coerceIn(0f, screenSize.width.toFloat()), p.y.coerceIn(0f, screenSize.height.toFloat()))
+		syncCursor()
+	}
+
+	/** A tap on the pad (left click) or a double tap (right click), where the cursor is. */
+	fun cursorClick(right: Boolean) {
+		if (cursor == null) return
+		syncCursor()	// the game's hover where the click goes, with these modifiers
+		if (Native.uiCursorClick(if (right) 1 else 0, mods) != 0) Haptics.tap()
+		if (modHeld != 0) clickedWhileHeld = true
+		modOnce = 0
+		syncCursor()
+		after(0.08) { poll() }
+	}
+
+	/** Shift (1), Ctrl (2) or Alt (4) pressed: held down while the finger stays. */
+	fun modDown(bit: Int) {
+		modDownAt[bit] = now()
+		if (modHeld == 0) clickedWhileHeld = false
+		modHeld = modHeld or bit
+		Haptics.select()
+		syncCursor()
+	}
+
+	/** ... and let go. A quick tap (nothing clicked meanwhile) steps it on:
+	 *  off → the next click → locked → off. */
+	fun modUp(bit: Int) {
+		if (modHeld and bit == 0) return
+		modHeld = modHeld and bit.inv()
+		val quick = now() - (modDownAt[bit] ?: 0.0) < 0.35
+		if (quick && !clickedWhileHeld) {
+			when {
+				modLocked and bit != 0 -> modLocked = modLocked and bit.inv()
+				modOnce and bit != 0 -> { modOnce = modOnce and bit.inv(); modLocked = modLocked or bit }
+				else -> modOnce = modOnce or bit
+			}
+		}
+		syncCursor()
+	}
+
+	// ---------------------------------------------------------------- radial menus
+
+	fun openRadial(owner: String, at: Offset, items: List<RadialItem>, haptic: Boolean = true) {
+		if (items.isEmpty()) return
+		val r = Radial.RADIUS
+		// keep the whole ring on screen
+		val pad = r + Radial.ICON_SIZE / 2 + 6
+		val w = screenSize.width.toFloat(); val h = screenSize.height.toFloat()
+		val c = Offset(
+			if (w > 2 * pad) at.x.coerceIn(pad, w - pad) else w / 2,
+			if (h > 2 * pad) at.y.coerceIn(pad, h - pad) else h / 2,
+		)
+		// each choice in its own spot (Radial.slot); should two ever want the same one, the next free spot clockwise
+		val taken = HashSet<Int>()
+		val positions = items.map { item ->
+			var k = item.slot
+			while (k in taken && taken.size < Radial.SLOTS) k = (k + 1) % Radial.SLOTS
+			taken.add(k)
+			val a = -PI / 2 + 2 * PI * k / Radial.SLOTS
+			Offset(c.x + r * cos(a).toFloat(), c.y + r * sin(a).toFloat())
+		}
+		if (haptic) Haptics.tap(Haptics.MEDIUM)
+		menu = null
+		radial = Radial(owner, c, items, positions)
+	}
+
+	/** the finger moved (dp): highlight the choice under it */
+	fun radialMove(p: Offset) {
+		val r = radial ?: return
+		var hover: Long? = null
+		r.positions.forEachIndexed { i, q ->
+			if (hypot(p.x - q.x, p.y - q.y) <= Radial.ICON_SIZE / 2 + 10) hover = r.items[i].id
+		}
+		if (hover != r.hover && hover != null) Haptics.select()
+		radial = r.copy(hover = hover, finger = p)
+	}
+
+	/** the finger lifted: do the choice under it, if any */
+	fun radialEnd(p: Offset?) {
+		if (p != null) radialMove(p)
+		val r = radial ?: return
+		radial = null
+		val id = r.hover
+		if (id != null) r.items.firstOrNull { it.id == id }?.act?.invoke()
+		if (r.owner == "map") releaseMapLock()	// after the choice, which goes to the locked target
+	}
+
+	fun radialCancel(owner: String) {
+		if (radial?.owner == owner) radial = null
+		if (owner == "map") releaseMapLock()
+	}
+
+	/** The map's long press locked its target (mobile_ui.c): its menu is gone, let go of it. */
+	fun releaseMapLock() {
+		Native.uiQueue(Op.MAP_LOCK.v, 0, 0, -1)
+	}
+
+	// ---------------------------------------------------------------- assigning spell buttons
+
+	/** after the game was told to select a skill / item for a shortcut (queued before this) */
+	fun startAssign(title: String, sprite: Int = 0) {
+		menu = null
+		assign = Assign(title, sprite)
+	}
+
+	fun assignTo(n: Int) {
+		q(Op.XBUTTON, n, 1)	// like right-clicking the button on the desktop: takes the selected skill / item
+		Haptics.tap(Haptics.MEDIUM)
+		showHint("Assigned to button ${spellKeys[n]}")
+		assign = null
+	}
+
+	// ---------------------------------------------------------------- the respell macros
+
+	fun runMacro(slot: Int) {
+		val mac = macros.getOrNull(slot) ?: return
+		if (mac.skills.isEmpty()) {
+			showHint("${mac.name} has no skills yet: set it up in ☰ Settings")
+			return
+		}
+		if (mac.who == 1 && (st?.targetNr ?: 0) == 0) {
+			showHint("Select someone first (🎯), then ${mac.name}")
+			return
+		}
+		val on = if (mac.who == 1) (st?.target ?: "your target") else (MacroDef.whoText.getOrNull(mac.who) ?: "")
+		showHint("${mac.icon} ${mac.name}: $on")
+		Haptics.tap()
+		Native.uiMacro(mac.who, if (mac.unselect) 1 else 0, mac.skills.joinToString(","))
+	}
+
+	// ---------------------------------------------------------------- long press on the map (mobile_ui.c asks, see Native.mapMenu)
+
+	fun mapMenu(x: Float, y: Float, gx: Int, gy: Int, json: String) {
+		val info = obj(json) ?: return
+		// on what the long press locked, wherever it is by the time you choose (you may be walking)
+		fun map(right: Int, mods: Int): () -> Unit = { q(Op.MAP_LOCK, gx, gy, (right shl 8) or mods) }
+		val items = ArrayList<RadialItem>()
+		val ch = info.optJSONObject("ch")
+		val item = info.optJSONObject("item")
+		val holding = int(info.opt("holding")) != 0
+		val tile = int(info.opt("tile")) != 0
+
+		if (ch != null && int(ch.opt("self")) == 0) {
+			if ((st?.citem ?: 0) != 0) {
+				items.add(RadialItem("🎁", tint = RadialItem.SOMEONE, act = map(0, CTRL)))			// give what you hold
+			} else {
+				items.add(RadialItem("⚔️", danger = true, tint = RadialItem.SOMEONE, act = map(0, CTRL)))	// attack
+			}
+			items.add(RadialItem("👁️", tint = RadialItem.SOMEONE, act = map(1, CTRL)))	// look at them
+			items.add(RadialItem(if (int(ch.opt("selected")) != 0) "🚫" else "🎯", tint = RadialItem.SOMEONE, act = map(0, ALT)))	// (clear) spell target
+		} else if (ch != null) {
+			items.add(RadialItem("👁️", act = map(1, CTRL)))				// look at yourself
+		}
+		if (item != null) {
+			val usable = int(item.opt("usable")) != 0
+			items.add(RadialItem(if (usable) "⚙️" else if (holding) "🔄" else "✋", tint = RadialItem.ITEM, act = map(0, SHIFT)))	// use / pick up (swap)
+			val sprite = int(item.opt("sprite"))
+			items.add(RadialItem("🔍", tint = RadialItem.ITEM) { lookItem(sprite, send = map(1, SHIFT)) })	// look at the item
+		} else if (holding && tile) {
+			items.add(RadialItem("⬇️", tint = RadialItem.TILE, act = map(0, SHIFT)))			// drop here
+		}
+		if (tile) {
+			items.add(RadialItem("🚶", tint = RadialItem.TILE, act = map(0, 0)))				// walk here
+			items.add(RadialItem("⤵️", tint = RadialItem.TILE, act = map(1, 0)))				// face this way
+		}
+		if (items.isEmpty()) return
+		// panels and menus go away, so the finger can use the radial menu
+		if (sheet != null) { sheet = null; updateInsets() }
+		drawerOpen = false
+		assign = null
+		openRadial("map", Offset(x, y), items, haptic = false)	// mobile.c already buzzed
+	}
+}
+
+/** An image from the game's buffers ([width, height, ARGB pixels...], android.c) */
+fun bitmapOf(a: IntArray): Bitmap? {
+	if (a.size < 2) return null
+	val w = a[0]; val h = a[1]
+	if (w <= 0 || h <= 0 || a.size < 2 + w * h) return null
+	return Bitmap.createBitmap(a, 2, w, w, h, Bitmap.Config.ARGB_8888)
+}

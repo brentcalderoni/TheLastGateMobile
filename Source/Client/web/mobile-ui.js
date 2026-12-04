@@ -1,0 +1,2270 @@
+/*
+ * The Last Gate - the browser's game interface (the iPad app's, in HTML).
+ *
+ * The map is the game's own rendering (canvas, see mobile.c). Everything around
+ * it - vitals, chat, spell bar, action buttons, the panels (bag, character, map,
+ * shops, notices, waypoints, settings) and the look / item cards - is HTML
+ * built from the game state mobile_ui.c reports (ui_state / ui_log). Actions go
+ * back through ui_queue() and run the same commands the desktop interface sends.
+ * It follows the iOS app (ios/TheLastGate: GameModel.swift, GameView.swift,
+ * Sheets.swift) screen for screen.
+ *
+ * With a mouse and keyboard:
+ *   - the map takes clicks as on the desktop: left click walks / uses, right
+ *     click looks; Shift, Ctrl and Alt work as there (the page reports them
+ *     to the game, web_set_mods);
+ *   - typing goes into the chat box, Enter sends, Up / Down bring back what
+ *     you sent; Tab changes the chat tab; Esc closes the newest popup;
+ *   - Ctrl or Alt + 1-5 / Q-T / A-G / Z-B use the spell buttons, F1-F11 as on
+ *     the desktop;
+ *   - bag, gear, shop: click to use (or put down what you hold), Shift-click to
+ *     take in hand, right click to look (the item card).
+ * On touch: tap to walk, hold the map for a menu, drag Select / Use / Attack
+ * onto the map, hold a slot to look (keep holding to take it).
+ */
+(function () {
+	'use strict';
+
+	var M = window.Module;
+
+	// ui_queue() operations (enum in mobile_ui.c)
+	var A = { MAP: 1, INV: 2, WORN: 3, GOLD: 4, TRASH: 5, GEARSWAP: 6, STAT: 7, UPDATE: 8, SKILL: 9, XBUTTON: 10,
+		  BUTTON: 11, MODE: 12, UNTARGET: 13, ATTRINFO: 14, KEY: 15, SHOP: 16, DEPOT: 17, DEPOTPAGE: 18, QSHOP: 19,
+		  SHOPCLOSE: 20, NOTE: 21, PENTS: 22, XUSE: 23, WPS: 24, WPSCLOSE: 25, SELECTGC: 26, PENT: 27,
+		  QUESTS: 28, MAPLOCK: 29, META: 30, LOOKCHAR: 31 };
+	var IA = { USE: 0, TAKE: 1, LOOK: 2, SPLIT_SELL: 3, SHORTCUT: 4, DONATE: 5 };
+	var SHIFT = 1, CTRL = 2, ALT = 4;
+	var COLORS = ['#ff6a5c', '#ffd76a', '#7fe07f', '#7fb4ff', '#ff8fd0', '#ffae5c', '#c6ff5c', '#8fe3ff', '#c49cff', '#eeeeee'];
+	var KEYS = '12345QWERTASDFGZXCVB';
+	// ?acts=0: no Select / Use / Attack buttons (the desktop app, web/electron): the mouse does all three
+	var NO_ACTS = /[?&]acts=0\b/.test(location.search);
+	var SLOTS = [	// equipment: [worn slot, label, grid column, grid row]
+		[1, 'Neck', 1, 1], [0, 'Head', 3, 1], [5, 'Charm', 4, 1], [12, 'Charm 2', 5, 1],
+		[8, 'Main hand', 1, 2], [3, 'Arms', 2, 2], [2, 'Body', 3, 2], [9, 'Cloak', 4, 2], [7, 'Off hand', 5, 2],
+		[11, 'Ring', 1, 3], [4, 'Belt', 3, 3], [10, 'Ring', 5, 3], [6, 'Feet', 3, 4]
+	];
+	// Ghost Companion commands are spoken words (Source/Server/talk.c)
+	var GC = [['⇪', 'Transfer', 'transfer'], ['👣', 'Follow', 'follow'], ['✋', 'Wait', 'wait'], ['⏹', 'Stop', 'stop'],
+		  ['⚔️', 'Attack', 'attack'], ['🛡️', 'Defense', 'defense'], ['🕊️', 'Passive', 'passive'], ['🔥', 'Offense', 'offense'],
+		  ['💬', 'Status', 'geronimo'], ['👻', 'Summon', 'summon']];
+
+	/* ================================================================ small helpers */
+
+	var root, st = null, stJson = '', timers = [];
+	var spriteCache = {};
+
+	function $(sel, from) { return (from || root).querySelector(sel); }
+	function $$(sel, from) { return Array.prototype.slice.call((from || root).querySelectorAll(sel)); }
+	function el(html) { var d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstChild; }
+	function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+	function num(n) { return (+n || 0).toLocaleString('en-US'); }
+	function compact(n) {
+		var f = function (x, u) { return (x < 10 ? x.toFixed(1) : x.toFixed(0)) + u; };
+		if (n >= 1e6) return f(n / 1e6, 'M');
+		if (n >= 1e3) return f(n / 1e3, 'k');
+		return String(n);
+	}
+	function vibrate(ms) { try { navigator.vibrate && navigator.vibrate(ms); } catch (e) {} }
+	function pct(a) { return a && a[1] > 0 ? Math.max(0, Math.min(100, 100 * a[0] / a[1])) : 0; }
+	function cstr(fn, types, args) { try { return M.ccall(fn, 'string', types || [], args || []); } catch (e) { return ''; } }
+	function cjson(fn, types, args) { try { return JSON.parse(cstr(fn, types, args)); } catch (e) { return null; } }
+	function store(k, v) { try { localStorage.setItem('tlg.' + k, JSON.stringify(v)); } catch (e) {} }
+	function load(k, d) { try { var v = localStorage.getItem('tlg.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }
+	// write only when it changed: keeps hover states, scroll positions and clicks in progress
+	function setHTML(e, h) { if (e && e._h !== h) { e._h = h; e.innerHTML = h; } }
+
+	function q(op, a, b, c) { if (M._ui_queue) M._ui_queue(op, a | 0, b | 0, c | 0); soon(); }
+	function soon() { setTimeout(poll, 70); }
+	function say(text) { if (text && M.ccall) M.ccall('mobile_type', null, ['string'], [text]); }	// as typed into the chat line
+	function sayAloud(text) { if (text && M.ccall) M.ccall('ui_say', null, ['string'], [text]); soon(); }	// straight to the server
+
+	/* ---------------- sprites -> images ---------------- */
+	// trim: cut down to the visible pixels first. Buff icons are small pictures in the top
+	// left corner of a full tile, so they need this to sit centered (as the apps do).
+	function sprite(nr, trim) {
+		if (!nr) return '';
+		var key = trim ? 't' + nr : nr;
+		if (spriteCache[key] !== undefined) return spriteCache[key];
+		var url = '';
+		try {
+			var p = M._ui_sprite(nr);
+			if (p) {
+				var w = M.HEAP32[p >> 2], h = M.HEAP32[(p >> 2) + 1];
+				var px = new Uint8ClampedArray(M.HEAPU8.buffer, p + 8, w * h * 4).slice();
+				var x0 = 0, y0 = 0, cw = w, ch = h;
+				if (trim) {
+					var minX = w, minY = h, maxX = -1, maxY = -1;
+					for (var y = 0; y < h; y++) for (var x = 0; x < w; x++) {
+						if (px[(y * w + x) * 4 + 3]) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
+					}
+					if (maxX >= 0) { x0 = minX; y0 = minY; cw = maxX - minX + 1; ch = maxY - minY + 1; }
+				}
+				var c = document.createElement('canvas');
+				c.width = cw; c.height = ch;
+				c.getContext('2d').putImageData(new ImageData(px, w, h), -x0, -y0);
+				url = c.toDataURL();
+			}
+		} catch (e) { console.warn('sprite', nr, e); }
+		return (spriteCache[key] = url);
+	}
+	function img(nr, cls, trim) { var u = sprite(nr, trim); return u ? '<img class="spr ' + (cls || '') + '" src="' + u + '" alt="" draggable="false">' : ''; }
+
+	/* ================================================================ settings kept in the browser */
+
+	var MACRO_DEFAULTS = (function () {
+		var other = { name: 'Respell Other', who: 1, skills: [21, 17, 18], unselect: false };
+		var self = { name: 'Respell Self', who: 0, skills: [21, 17, 18, 47, 11], unselect: true };
+		return [other, self, other, self,
+			{ name: 'Respell Summon', who: 2, skills: [21, 17, 18], unselect: false },
+			{ name: 'Heal Summon', who: 2, skills: [26], unselect: false }];
+	})();
+	var WHO_NAMES = ['Self', 'Target', 'Companion', 'Enemy'];
+	var WHO_TEXT = ['yourself', 'your target', 'your companion', 'the nearest enemy'];
+	var LIGHT = 50;	// everyone can cast Light, learned or not
+
+	var desktopish = !matchMedia('(pointer: coarse)').matches;
+	var MAC = /mac/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '') && !/iPhone|iPad/.test(navigator.userAgent);
+	var CTRL_NAME = MAC ? 'Cmd' : 'Ctrl';
+	var cfg = {
+		ui: load('ui', desktopish && innerWidth >= 1200 ? 1.1 : innerWidth < 700 ? 0.85 : 1),	// interface size
+		chatFont: load('chatFont', 1.45),	// rem
+		chatW: load('chatW', 0), chatH: load('chatH', 0),	// px, 0 = default
+		minimap: load('minimap', desktopish),
+		dock: load('dock', true),	// wide windows: backpack and gear docked top left, vitals beside them (the iPad held sideways)
+		packFolded: load('packFolded', false), gearFolded: load('gearFolded', false),
+		volume: load('volume', 100),
+		blast: load('blast', false), pent: load('pent', false),
+		macros: load('macros', null)
+	};
+	if (!Array.isArray(cfg.macros) || cfg.macros.length !== MACRO_DEFAULTS.length) cfg.macros = JSON.parse(JSON.stringify(MACRO_DEFAULTS));
+	function saveMacros() { store('macros', cfg.macros); }
+
+	function applyScale() {
+		document.documentElement.style.fontSize = (10 * cfg.ui) + 'px';
+		if (root) $('.chat').style.setProperty('--cf', cfg.chatFont + 'rem');
+		layoutSoon();
+	}
+
+	/* ================================================================ game state helpers */
+
+	function skillByName(pred) { return st && st.skills.filter(function (s) { return pred(s) && s[3] > 0; })[0]; }
+	function blastSkill() { return skillByName(function (s) { return /^Blast/.test(s[1]); }); }
+	function summonSkill() { return skillByName(function (s) { return s[1] === 'Ghost Companion'; }) || skillByName(function (s) { return s[1] === 'Shadow Copy'; }); }
+	function identifySkill() { return st && st.skills.filter(function (s) { return s[7] === 52; })[0]; }
+	function blasting() { return cfg.blast && blastSkill() && st && !st.citem; }
+	// a spell button set to a bag slot (100+) or a gear slot (200+): what is in it now
+	function slotItem(sk) {
+		if (!st || sk < 100 || sk >= 300) return null;
+		return sk >= 200 ? (st.worn[sk - 200] || [0, 0]) : (st.inv[sk - 100] || [0, 0, 0]);
+	}
+	function skillName(nr) {
+		if (nr === LIGHT) return 'Light';
+		var s = st && st.skills.filter(function (s) { return s[7] === nr; })[0];
+		if (!s) return 'Skill ' + nr;
+		return s[3] > 0 ? s[1] : s[1] + ' (not learned)';
+	}
+	function priceText(sh, p, short) {
+		switch (sh.cur) {
+		case 1: return num(p) + (short ? ' pts' : ' Stronghold points');
+		case 2: return num(p) + (short ? ' tk' : ' tokens');
+		case 3: return num(p) + (short ? ' pts' : ' contract points');
+		case 4: return num(p) + ' exp';
+		default:
+			var g = Math.floor(p / 100), s = p % 100;
+			if (short) {
+				if (g >= 1e6) return (g / 1e6).toFixed(1).replace(/\.0$/, '') + 'M G';
+				if (g >= 1e4) return Math.floor(g / 1000) + 'k G';
+				return g > 0 ? num(g) + 'G' : s + 'S';
+			}
+			return s > 0 ? num(g) + 'G ' + s + 'S' : num(g) + 'G';
+		}
+	}
+
+	/* ================================================================ chat: channels, tabs, the online list */
+
+	// a tab: 'all', 'shout', 'local', 'group' or 'dm:<name>'
+	var chat = { tab: 'all', dms: [], unread: {}, who: false, lines: [], nextId: 1, logN: 0, history: load('sent', []), hpos: -1, draft: '' };
+	var TAB_COLOR = { all: 'var(--accent)', shout: COLORS[3], local: COLORS[1], group: COLORS[6], dm: COLORS[7] };
+	function tabKind(t) { return t.indexOf('dm:') === 0 ? 'dm' : t; }
+	function tabPeer(t) { return t.indexOf('dm:') === 0 ? t.slice(3) : null; }
+	function tabLabel(t) { return tabPeer(t) || { all: 'All', shout: 'Shout', local: 'Local', group: 'Group' }[t]; }
+	function tabPrefix(t) { var p = tabPeer(t); return p ? '/tell ' + p + ' ' : t === 'shout' ? '/shout ' : t === 'group' ? '/gtell ' : ''; }
+
+	// Sorts chat lines into channels by the server's wording (svr_do.c: do_tell,
+	// do_gtell, do_shout, do_area_say1). A long message the game wrapped onto more
+	// lines keeps its channel until the closing quote. (GameModel.swift: ChatSorter)
+	var sorter = { carry: null, carried: 0 };
+	var GROUP_NEWS = [' added to your group.', ' removed from your group.', 'Two way group established.',
+			  'You are now part of ', 'You are no longer part of ', 'Inactive player removed from your group.',
+			  "You don't have a group to talk to!"];
+	function lead(t, sep) {
+		var i = t.indexOf(sep);
+		if (i <= 0) return null;
+		var n = t.slice(0, i);
+		return n.length <= 40 && n.indexOf('"') < 0 ? n : null;
+	}
+	function matchChan(font, t) {
+		var n;
+		if (font === 7 && (n = lead(t, ' tells you: "'))) return n === 'Somebody' ? 'local' : 'dm:' + n;
+		if (t.indexOf('Told the group: "') === 0) return 'group';
+		if (t.indexOf('Told ') === 0 && (n = lead(t.slice(5), ': "')) && n.indexOf(' ') < 0) return 'dm:' + n;
+		if (lead(t, ' group-tells: "')) return 'group';
+		if (lead(t, ' shouts: "')) return 'shout';
+		if (GROUP_NEWS.some(function (g) { return t.indexOf(g) >= 0; })) return 'group';
+		if ((n = lead(t, ': "')) && n.indexOf(':') < 0) return 'local';
+		return null;
+	}
+	function sortLine(l) {
+		if (l.kind) { sorter.carry = null; return null; }
+		var t = l.text.trim(), tab = matchChan(l.font, t);
+		if (tab) {
+			sorter.carry = t.indexOf('"') >= 0 && t[t.length - 1] !== '"' ? tab : null;
+			sorter.carried = 0;
+			return tab;
+		}
+		if (!sorter.carry) return null;
+		var c = sorter.carry;
+		if (t[t.length - 1] === '"' || ++sorter.carried >= 4) sorter.carry = null;
+		return c;
+	}
+
+	// the tab for a player who talked: the one open already (maybe under the 10 letters #who shows), or a new one
+	function addDM(name) {
+		var lo = name.toLowerCase();
+		for (var i = 0; i < chat.dms.length; i++) if (chat.dms[i].toLowerCase() === lo) return chat.dms[i];
+		for (i = 0; i < chat.dms.length; i++) {
+			var o = chat.dms[i];
+			if (o.length === 10 && lo.indexOf(o.toLowerCase()) === 0) {
+				chat.dms[i] = name;
+				if (chat.tab === 'dm:' + o) chat.tab = 'dm:' + name;
+				if (chat.unread['dm:' + o]) { delete chat.unread['dm:' + o]; chat.unread['dm:' + name] = 1; }
+				return name;
+			}
+		}
+		chat.dms.push(name);
+		return name;
+	}
+
+	var sent = null;	// the last line sent from a channel tab: its errors go there too
+	function sortChat(added) {
+		var recent = sent && Date.now() - sent.at < 2000;
+		added.forEach(function (l) {
+			if (!l.chan && !l.kind && recent && (l.font === 0 || l.font === 7)) { l.chan = sent.tab; return; }
+			if (!l.chan || quiet[l.id]) return;
+			if (tabKind(l.chan) === 'dm') l.chan = 'dm:' + addDM(tabPeer(l.chan));
+			if (l.chan !== 'local' && !(chat.tab === l.chan && !chat.who)) chat.unread[l.chan] = 1;
+		});
+	}
+
+	function sendChat(text) {
+		var t = text.trim();
+		if (!t) return;
+		chat.history = chat.history.filter(function (h) { return h !== t; });
+		chat.history.push(t);
+		if (chat.history.length > 50) chat.history = chat.history.slice(-50);
+		store('sent', chat.history);
+		if (t[0] === '/' || t[0] === '#') { say(t.slice(0, 119)); return; }
+		var p = tabPrefix(chat.tab);
+		say(p + t.slice(0, 119 - p.length));
+		if (p) sent = { tab: chat.tab, at: Date.now() };
+	}
+
+	function selectTab(t) {
+		if (tabPeer(t) && chat.dms.indexOf(tabPeer(t)) < 0) chat.dms.push(tabPeer(t));
+		chat.tab = t;
+		chat.who = false;
+		delete chat.unread[t];
+		renderChat(true);
+	}
+	function closeDM(n) {
+		chat.dms = chat.dms.filter(function (d) { return d !== n; });
+		delete chat.unread['dm:' + n];
+		if (chat.tab === 'dm:' + n) chat.tab = 'all';
+		renderChat(true);
+	}
+	function cycleTab(dir) {
+		var list = ['all', 'shout', 'local', 'group'].concat(chat.dms.map(function (d) { return 'dm:' + d; }));
+		var i = list.indexOf(chat.tab);
+		selectTab(list[(i + dir + list.length) % list.length]);
+	}
+
+	/* ---------------- #who and #group, read quietly (GameModel.swift: readLists) ---------------- */
+	var quiet = {};		// line ids of replies to our own commands: not in the chat
+	var who = { list: [], total: 0, group: [], busy: false, asked: 0, gasked: 0, reading: null, buf: [], gbuf: [] };
+
+	function refreshWho() {
+		who.asked = who.gasked = Date.now();
+		who.busy = true;
+		sayAloud('/who');
+		sayAloud('/group');
+		setTimeout(function () { who.busy = false; renderWho(); }, 4000);
+		renderWho();
+	}
+	function toggleGroup(name) {
+		sayAloud('/group ' + name);
+		setTimeout(function () { who.gasked = Date.now(); sayAloud('/group'); }, 500);
+	}
+	function inGroup(name) {
+		var n = name.toLowerCase();
+		return who.group.filter(function (g) {
+			var gn = g.name.toLowerCase();
+			return gn === n || (gn.length >= 10 && n.indexOf(gn) === 0) || (n.length === 10 && gn.indexOf(n) === 0);
+		})[0];
+	}
+	function whoEntry(l) {
+		var c = l.text;
+		if (c.length >= 16 && c[5] === ' ') {
+			var name = c.slice(6, 16).trim();
+			if (!name || name.indexOf(' ') >= 0) return null;
+			var area = c.length > 21 ? c.slice(21).trim() : '';
+			return { rank: c.slice(0, 5).trim(), name: name, area: area.indexOf('---') === 0 ? '' : area, staff: l.font === 2 };
+		}
+		var w = c.split(' ').filter(Boolean);
+		return w.length >= 2 ? { rank: w[0], name: w[1], area: '', staff: l.font === 2 } : null;
+	}
+	function groupMember(t) {
+		var m = /^(\S+)\s+\(not acknowledged\)$/.exec(t);
+		if (m) return { name: m[1], acked: false };
+		m = /^(\S+)\s+(.+?)H,\s*(.+?)E,\s*(.+?)M$/.exec(t);
+		if (!m) return null;
+		var v = function (s) { return s.replace(/\s/g, ''); };
+		return { name: m[1], acked: true, hp: v(m[2]), end: v(m[3]), mana: v(m[4]) };
+	}
+	function readLists(added) {
+		var now = Date.now();
+		if (who.reading && now - who.reading.at > 4000) who.reading = null;
+		var changed = false;
+		added.forEach(function (l) {
+			if (l.kind) return;
+			var t = l.text.trim(), r = who.reading;
+			if (r && r.what === 1) {
+				if (r.quiet) quiet[l.id] = 1;
+				l.chan = null;
+				if (/ online\.$/.test(t) && t.indexOf(' player') >= 0) {
+					who.list = who.buf; who.total = parseInt(t, 10) || who.buf.length; who.reading = null; changed = true;
+				} else if (t.indexOf('---') !== 0 && l.font !== 3) {
+					var e = whoEntry(l);
+					if (e) who.buf.push(e);
+				}
+				return;
+			}
+			if (r && r.what === 2) {
+				var g = groupMember(t);
+				if (g) {
+					if (r.quiet) quiet[l.id] = 1;
+					l.chan = null;
+					if (st && g.name.toLowerCase() !== st.name.toLowerCase()) who.gbuf.push(g);
+					who.group = who.gbuf.slice(); changed = true;
+					return;
+				}
+				who.reading = null;
+			}
+			if (l.font === 1 && t.indexOf('-----') === 0 && who.asked && now - who.asked < 4000) {
+				who.asked = 0; who.reading = { what: 1, quiet: true, at: now }; who.buf = []; quiet[l.id] = 1; l.chan = null;
+			} else if (t === 'Your group consists of:') {
+				var qt = who.gasked && now - who.gasked < 4000;
+				if (qt) { who.gasked = 0; quiet[l.id] = 1; }
+				who.reading = { what: 2, quiet: qt, at: now }; who.gbuf = []; who.group = []; l.chan = null; changed = true;
+			}
+		});
+		if (changed) renderWho();
+	}
+
+	/* ================================================================ notices, item card, look card */
+
+	var toasts = [];
+	function showToasts(added) {
+		var fresh = [];
+		added.forEach(function (l) {
+			if (!l.kind || cardLines[l.id]) return;
+			var t = l.text.trim();
+			if (l.kind === 2 && fresh.length) { fresh[fresh.length - 1].text += ' ' + t; return; }
+			if (l.kind === 1) fresh.push({ id: l.id, font: l.font, text: t });
+		});
+		if (!fresh.length) return;
+		fresh.forEach(function (t) {
+			toasts = toasts.filter(function (o) { return o.text !== t.text; });	// the same again: keep it up
+			toasts.push(t);
+			setTimeout(function () { toasts = toasts.filter(function (o) { return o.id !== t.id; }); renderToasts(); }, 3500);
+		});
+		if (toasts.length > 3) toasts = toasts.slice(-3);
+		renderToasts();
+	}
+	function renderToasts() {
+		setHTML($('.toasts'), toasts.map(function (t) {
+			return '<div style="color:' + (COLORS[t.font] || COLORS[1]) + '">' + esc(t.text) + '</div>';
+		}).join(''));
+	}
+
+	// An item's description, on a card instead of only in chat. The server sends
+	// it as ordinary chat lines (look_driver): the lines that arrive right after
+	// a look are caught. A right click on the map can look at someone instead:
+	// then their description goes on the look card. (GameModel.swift: catchLook)
+	var itemCard = null, lookCard = null, cardLines = {};
+	var lookAsked = null, lookStart = 0, lookLast = 0;
+
+	function lookItem(spr, source, send) {
+		lookAsked = { sprite: spr, source: source || null, at: Date.now() };
+		send();
+	}
+	function isTitle(l) { return l.font === 6 && /:$/.test(l.text) && l.text.indexOf('"') < 0; }
+	function addToCard(added, card) {
+		added.forEach(function (l) {
+			var t = l.text.trim();
+			if (t.indexOf(': "') >= 0 && t[t.length - 1] === '"') return;	// someone talking
+			if (!card.title && !card.lines.length && isTitle(l)) { card.title = t.slice(0, -1); return; }
+			if (!card.lines.length && !t) return;
+			card.lines.push(l);
+		});
+	}
+	function catchLook(added) {
+		if (!added.length) return;
+		var now = Date.now();
+		if (lookAsked && now - lookAsked.at < 2500) {
+			var ask = lookAsked;
+			lookAsked = null;
+			var card = { sprite: ask.sprite, source: ask.source, title: null, lines: [], map: ask.map, at: now };
+			addToCard(added, card);
+			if (!card.lines.length && !card.title) return;	// only chat came
+			card.lines.forEach(function (l) { cardLines[l.id] = 1; });
+			// a right click on the map that turned out to be someone: their look card gets the text
+			if (ask.map && lookCard && lookCard.at >= ask.at) {
+				lookCard.lines = card.lines;
+				lookCard.forLines = true;
+			} else {
+				itemCard = card;
+			}
+			lookStart = lookLast = now;
+			renderCards();
+		} else if (lookStart && now - lookLast < 350 && now - lookStart < 1000) {
+			var c = lookCard && lookCard.forLines ? { lines: lookCard.lines } : itemCard;
+			if (c) { addToCard(added, c); lookLast = now; renderCards(); }
+		} else lookStart = 0;
+	}
+	function closeItemCard() { itemCard = null; lookStart = 0; renderCards(); }
+	function closeLookCard() { lookCard = null; renderCards(); }
+
+	// what the item card offers for the slot it was looked at in
+	function cardActions(card) {
+		var out = [];
+		var add = function (label, f) { out.push([label, f]); };
+		var there = function (list, i) { return card.sprite && list && list[i] && list[i][0] === card.sprite; };
+		var s = card.source, sh = st.shp;
+		if (s) {
+			var i = s.i;
+			if (s.kind === 'inv' && there(st.inv, i)) {
+				add(st.citem ? '✋ Use held item on it' : '✋ Take in hand', function () { q(A.INV, i, st.citem ? IA.USE : IA.TAKE); });
+				add(st.shop && st.shop < 110 ? '💰 Sell' : '✂️ Split', function () { q(A.INV, i, IA.SPLIT_SELL); });
+				add('📌 Spell button', function () { q(A.INV, i, IA.SHORTCUT); startAssign('Bag item', card.sprite); });
+				if (st.shrine) add('🙏 Shrine', function () { q(A.INV, i, IA.DONATE); });
+			} else if (s.kind === 'worn' && there(st.worn, i)) {
+				add(st.citem ? '✋ Use held item on it' : '✋ Take off', function () { q(A.WORN, i, st.citem ? IA.USE : IA.TAKE); });
+				add('📌 Spell button', function () { q(A.WORN, i, IA.SHORTCUT); startAssign('Equipment', card.sprite); });
+			} else if (s.kind === 'ware' && sh && there(sh.items, i)) {
+				var pr = sh.items[i][1];
+				if (sh.kind === 2) add('✋ Take', function () { q(A.SHOP, i, 0); });
+				else if (!st.citem) {
+					add('🪙 Buy', function () { q(A.SHOP, i, 0); });
+					if (sh.cur === 0 && pr > 0) add('🔟 Buy ten', function () { q(A.SHOP, i, 2); });
+				}
+			} else if (s.kind === 'depot' && sh && there(sh.items, i) && !st.citem) {
+				add('✋ Take', function () { q(A.DEPOT, i, 0); });
+			} else if (s.kind === 'sinv' && sh && there(st.inv, i) && !st.citem) {
+				add(sh.kind === 3 ? '🏦 Store' : '💰 Sell', function () { q(A.QSHOP, i); });
+			}
+		}
+		// holding an item and knowing Identify: cast it, the properties come back on a new card
+		var id = identifySkill();
+		if (st.citem && id) {
+			var held = st.citem;
+			add('🔮 Identify', function () { lookItem(held, null, function () { q(A.SKILL, id[0], 0); }); });
+		}
+		return out;
+	}
+
+	/* ================================================================ panels */
+
+	var sheet = null;	// 'bag', 'hero', 'map', 'settings', 'guide', 'shop', 'note', 'wps'
+	var heroTab = 0, spellPage = 0, assign = null, editMacro = -1, gameSwitch = false;
+	var mapSize = 160, dockSize = load('dockSize', 96);
+	var wide = false;	// the docked layout is on (layout())
+
+	function openSheet(name) {
+		if (wide && name === 'bag') {	// the bag is always out: unfold it
+			if (cfg.packFolded || cfg.gearFolded) { cfg.packFolded = cfg.gearFolded = false; store('packFolded', false); store('gearFolded', false); }
+			if (sheet === 'bag') sheet = null;
+			renderAll(); return;
+		}
+		var old = sheet;
+		sheet = (sheet === name) ? null : name;
+		if (!gameSwitch && old !== sheet && st) {
+			// the panel of a game window went away: close the game's window too
+			if (old === 'shop' && st.shp) q(A.SHOPCLOSE);
+			if (old === 'note' && st.note) q(A.NOTE, 0);
+			if (old === 'wps' && st.wps) q(A.WPSCLOSE);
+		}
+		if (sheet === 'guide') loadGuide(guideTopic().cmd);
+		if (sheet === 'hero') { q(A.PENTS); if (heroTab === 1) q(A.META); if (heroTab === 2) q(A.QUESTS); }
+		renderAll();
+	}
+
+	var hintTimer;
+	function hint(text) {
+		var h = $('.hint');
+		clearTimeout(hintTimer);
+		h.textContent = text || '';
+		h.classList.toggle('hidden', !text);
+		if (text) hintTimer = setTimeout(function () { h.classList.add('hidden'); }, 3800);
+	}
+
+	/* ---------------- menus: a list beside the pointer; confirmations in the middle ---------------- */
+	var menuClose = null;
+	function menu(x, y, title, items, onClose) {
+		closeMenu();
+		items = items.filter(Boolean);
+		if (!items.length) { if (onClose) onClose(); return; }
+		var bd = el('<div class="m-backdrop"></div>');
+		var m = el('<div class="m-menu">' + (title ? '<h3>' + esc(title) + '</h3>' : '') + '</div>');
+		// a finger that opened the menu lifts right after, and the browser then sends
+		// a click to whatever is under it: only take a choice that started in the menu
+		var armed = false;
+		m.addEventListener('pointerdown', function () { armed = true; });
+		items.forEach(function (it) {
+			var b = el('<button class="' + (it.danger ? 'danger' : '') + '"><b>' + (it.icon || '') + '</b>' + esc(it.label) + '</button>');
+			b.addEventListener('click', function () { if (!armed) return; var f = menuClose; menuClose = null; closeMenu(); it.act(); if (f) f(); });
+			m.appendChild(b);
+		});
+		bd.addEventListener('pointerdown', function (e) { if (e.target === bd) closeMenu(); });
+		bd.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+		bd.appendChild(m);
+		document.body.appendChild(bd);
+		menuClose = onClose || null;
+		var r = m.getBoundingClientRect();
+		if (x == null) { x = (innerWidth - r.width) / 2; y = innerHeight / 2; m.style.left = x + 'px'; }
+		else {
+			var left = x + 16;
+			if (left + r.width > innerWidth - 8) left = x - 16 - r.width;
+			m.style.left = Math.max(8, left) + 'px';
+		}
+		m.style.top = Math.max(8, Math.min(y - r.height / 2, innerHeight - r.height - 8)) + 'px';
+	}
+	function closeMenu() {
+		var had = document.querySelector('.m-backdrop');
+		document.querySelectorAll('.m-backdrop').forEach(function (b) { b.remove(); });
+		if (had && menuClose) { var f = menuClose; menuClose = null; f(); }
+	}
+	function confirmTrash() {
+		menu(null, null, 'Destroy the item in your hand?', [
+			{ icon: '🗑️', label: 'Destroy it', danger: true, act: function () { q(A.TRASH); } },
+			{ icon: '↩︎', label: 'Keep it', act: function () {} }
+		]);
+	}
+
+	/* ---------------- press: tap, hold (touch), right click, Shift-click ----------------
+	 * kinds: 'tap' (click / tap), 'alt' (right click, a touch held 0.45s),
+	 * 'more' (Shift-click, a touch held on 1s): each handler gets (kind, dataset, x, y, event). */
+	var pressing = false, pendingRender = false, sliding = false;
+	function pressable(container, selector, handler) {
+		var cur = null, t1 = null, t2 = null;
+		function clear() { clearTimeout(t1); clearTimeout(t2); }
+		container.addEventListener('pointerdown', function (e) {
+			if (e.button !== 0) return;
+			var it = e.target.closest(selector);
+			if (!it || !container.contains(it) || it.disabled || cur) return;
+			cur = { id: e.pointerId, d: Object.assign({}, it.dataset), x: e.clientX, y: e.clientY, done: 0, el: it };
+			pressing = true;
+			it.classList.add('pressed');
+			if (e.pointerType !== 'mouse') {
+				t1 = setTimeout(function () { if (!cur) return; cur.done = 1; vibrate(15); handler('alt', cur.d, cur.x, cur.y, e); }, 450);
+				t2 = setTimeout(function () { if (!cur) return; cur.done = 2; vibrate(30); handler('more', cur.d, cur.x, cur.y, e); }, 1000);
+			}
+		});
+		window.addEventListener('pointermove', function (e) {
+			if (cur && e.pointerId === cur.id && e.pointerType !== 'mouse' && Math.hypot(e.clientX - cur.x, e.clientY - cur.y) > 10) end(e, true);
+		}, true);
+		function end(e, cancel) {
+			if (!cur || e.pointerId !== cur.id) return;
+			clear();
+			var c = cur;
+			cur = null;
+			c.el.classList.remove('pressed');
+			if (!cancel && !c.done && e.type === 'pointerup') handler(e.shiftKey ? 'more' : (ctrl(e) || e.altKey) ? 'alt' : 'tap', c.d, c.x, c.y, e);
+			released();
+		}
+		window.addEventListener('pointerup', function (e) { end(e, false); }, true);
+		window.addEventListener('pointercancel', function (e) { end(e, true); }, true);
+		container.addEventListener('contextmenu', function (e) {
+			e.preventDefault();
+			var it = e.target.closest(selector);
+			if (it && container.contains(it) && !it.disabled && !(cur && cur.done)) handler('alt', Object.assign({}, it.dataset), e.clientX, e.clientY, e);
+		});
+	}
+	function released() {
+		pressing = false;
+		if (pendingRender) { pendingRender = false; renderAll(); }
+	}
+
+	/* ================================================================ building the page */
+
+	function build() {
+		root = el('<div id="mui" class="hidden"></div>');
+		if (NO_ACTS) root.classList.add('no-acts');
+		root.innerHTML =
+			'<div class="dock"><div class="pack"></div><div class="gearbox"></div></div>' +
+			'<div class="hud"><div class="vitals"></div><div class="chips"></div></div>' +
+			'<div class="topbar">' +
+			'<button data-p="bag" title="Bag"><b>🎒</b>Bag</button>' +
+			'<button data-p="hero" title="Character: attributes, skills, combat stats, quests"><b>📜</b>Hero</button>' +
+			'<button data-p="map" title="Map"><b>🗺️</b>Map</button>' +
+			'<button data-t="fight" title="Fight back when attacked (/fightback)"><b>⚔️</b>Fightback</button>' +
+			'<button data-t="spell" title="Ignore spell attacks (/spellignore)"><b>🔮</b>Spell ign.</button>' +
+			'<button data-p="settings" title="Settings"><b>⚙️</b>Settings</button>' +
+			'<button data-t="full" title="Fullscreen"><b>⛶</b>Full</button>' +
+			'<button class="burger" data-t="burger" title="Menu"><b>☰</b>Menu</button></div>' +
+			'<div class="chat"><div class="chat-tabs"></div>' +
+			'<div class="chat-log" tabindex="-1"></div><div class="chat-who hidden"></div>' +
+			'<form class="chat-say" autocomplete="off"><span class="pfx"></span>' +
+			'<input type="text" maxlength="119" spellcheck="false" enterkeyhint="send" placeholder="">' +
+			'<button class="m-btn pri">Send</button></form>' +
+			'<div class="chat-grip" title="Drag to resize the chat"></div></div>' +
+			'<button class="closewin hidden">✕ Close window</button>' +
+			'<div class="minimap hidden" title="Map — click for the big one"><canvas></canvas><i class="me"></i>' +
+			'<div class="mm-z"><button data-z="1" title="Zoom out">➖</button><button data-z="-1" title="Zoom in">➕</button></div></div>' +
+			'<div class="acts">' +
+			'<button data-k="1"></button><button data-k="2"></button><button data-k="3"></button></div>' +
+			'<div class="spellbar"></div>' +
+			'<div class="toasts"></div>' +
+			'<div class="hint hidden"></div>' +
+			'<section class="sheet hidden"><header><h2></h2><button class="m-btn x" title="Close (Esc)">✕</button></header><div class="body"></div></section>' +
+			'<div class="cards"></div>' +
+			'<div class="banner hidden"></div>';
+		document.body.appendChild(root);
+		applyScale();
+
+		// panel buttons
+		$('.topbar').addEventListener('click', function (e) {
+			var b = e.target.closest('button');
+			if (!b) return;
+			if (b.dataset.p) { openSheet(b.dataset.p); root.classList.remove('drawer'); }
+			else if (b.dataset.t === 'fight') sayAloud('/fightback');
+			else if (b.dataset.t === 'spell') sayAloud('/spellignore');
+			else if (b.dataset.t === 'full') fullscreen();
+			else if (b.dataset.t === 'burger') root.classList.toggle('drawer');
+		});
+		$('.closewin').addEventListener('click', function () { q(A.KEY, 27); });
+		$('.sheet .x').addEventListener('click', function () { openSheet(null); });
+
+		buildChat();
+		buildHud();
+		buildSpells();
+		buildActions();
+		buildSheet();
+		buildCards();
+		buildMinimap();
+		buildDock();
+		buildKeys();
+		addEventListener('resize', layoutSoon);
+	}
+
+	/* ---------------- top left: vitals and chips ---------------- */
+	function buildHud() {
+		$('.chips').addEventListener('click', function (e) {
+			var b = e.target.closest('[data-c]');
+			if (!b) return;
+			if (b.dataset.c === 'untarget') q(A.UNTARGET);
+			if (b.dataset.c === 'look') q(A.LOOKCHAR);
+			if (b.dataset.c === 'hand') {
+				var r = b.getBoundingClientRect();
+				menu(r.right, r.top + r.height / 2, 'In your hand', [
+					{ icon: '🎒', label: 'Put it in the bag…', act: function () { if (sheet !== 'bag') openSheet('bag'); hint('Click a bag slot to put it there'); } },
+					{ icon: '⬇️', label: 'Drop it: Shift-click the ground', act: function () {} },
+					{ icon: '🗑️', label: 'Destroy it', danger: true, act: confirmTrash }
+				]);
+			}
+		});
+	}
+
+	function bar(cls, label, a) {
+		return '<div class="bar ' + cls + '"><i style="width:' + pct(a).toFixed(1) + '%"></i><span><b>' + label + '</b><em>' + a[0] + ' / ' + a[1] + '</em></span></div>';
+	}
+
+	function renderHud() {
+		var h = '<div class="vt"><b>' + esc(st.name) + '</b><span>' + esc(st.rank) + '</span></div>' +
+			bar('hp', 'HP', st.hp) + bar('end', 'End', st.end) + bar('mana', 'Mana', st.mana);
+		var prog = st.rank_next > 0 && st.rank_to > st.rank_from ? Math.max(0, Math.min(1, (st.exp - st.rank_from) / (st.rank_to - st.rank_from))) : 1;
+		h += '<div class="xp" title="Experience toward the next rank"><i style="width:' + (100 * prog).toFixed(1) + '%"></i></div>';
+		h += '<div class="vs"><span><em>WV</em> ' + st.weapon + '</span><span><em>AV</em> ' + st.armor + '</span><span class="r">' +
+			(st.rank_next > 0 ? compact(st.rank_next) + ' <em>xp to rank</em>' : '<em>Top rank</em>') + '</span></div>';
+		if (st.buffs.length) {
+			h += '<div class="buffs">' + st.buffs.map(function (b, i) {
+				var f = Math.max(0, Math.min(16, st.buffl[i] == null ? 16 : st.buffl[i])) / 16;
+				var c = f > 0.7 ? '#4cc35a' : f > 0.5 ? '#e6cf3c' : f > 0.25 ? '#ec8a2c' : '#e0443a';
+				return '<div class="buff" style="--f:' + (f * 360).toFixed(0) + 'deg;--c:' + c + '">' + img(b, '', true) + '</div>';
+			}).join('') + '</div>';
+		}
+		setHTML($('.vitals'), h);
+
+		var c = '';
+		if (st.target_nr) c += '<div class="chip target"><button data-c="look" title="Look at them">🔍</button><span>🎯</span><b>' +
+			esc(st.target || 'Selected') + '</b><button data-c="untarget" title="Clear the spell target">✕</button></div>';
+		if (st.citem) c += '<div class="chip" data-c="hand" role="button" title="What you hold">' + img(st.citem) + '<b>In hand</b><span>▾</span></div>';
+		setHTML($('.chips'), c);
+
+		var tb = $('.topbar');
+		tb.querySelector('[data-t=fight]').classList.toggle('on', st.fight[0] === 1);
+		tb.querySelector('[data-t=spell]').classList.toggle('on', st.fight[1] === 1);
+		$$('.topbar [data-p]').forEach(function (b) { b.classList.toggle('on', b.dataset.p === sheet); });
+		$('.closewin').classList.toggle('hidden', !st.dialog);
+
+		var ban = $('.banner');
+		var lost = st.exit || st.net;
+		ban.classList.toggle('hidden', !lost);
+		if (lost) setHTML(ban, '<b>' + (st.exit ? 'You have left the game.' : st.net === 2 ? 'Reconnecting…' : 'Connection to the server was lost.') +
+			'</b><button class="m-btn pri" onclick="location.reload()">Reload the page</button>');
+	}
+
+	/* ---------------- chat ---------------- */
+	function buildChat() {
+		var box = $('.chat'), f = $('.chat-say'), inp = f.querySelector('input');
+		box.style.setProperty('--cf', cfg.chatFont + 'rem');
+		f.addEventListener('submit', function (e) {
+			e.preventDefault();
+			sendChat(inp.value);
+			inp.value = '';
+			chat.hpos = -1;
+			chat.draft = '';
+			updatePrefix();
+		});
+		inp.addEventListener('input', updatePrefix);
+		inp.addEventListener('keydown', function (e) {
+			// Up / Down: what you sent before (Up first brings back the last one)
+			if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+				e.preventDefault();
+				var h = chat.history;
+				if (!h.length) return;
+				if (chat.hpos < 0) { if (e.key === 'ArrowDown') return; chat.draft = inp.value; chat.hpos = h.length; }
+				chat.hpos += e.key === 'ArrowUp' ? -1 : 1;
+				if (chat.hpos < 0) chat.hpos = 0;
+				if (chat.hpos >= h.length) { chat.hpos = -1; inp.value = chat.draft; }
+				else inp.value = h[chat.hpos];
+				updatePrefix();
+				setTimeout(function () { inp.setSelectionRange(inp.value.length, inp.value.length); }, 0);
+			} else if (e.key === 'Tab') {
+				e.preventDefault();
+				cycleTab(e.shiftKey ? -1 : 1);
+			} else if (e.key === 'Escape') {
+				e.preventDefault();
+				e.stopPropagation();
+				if (inp.value) { inp.value = ''; chat.hpos = -1; updatePrefix(); }
+				else inp.blur();
+			} else if (e.key === 'Enter' && !inp.value.trim()) {
+				e.preventDefault();
+				inp.blur();
+			} else if (e.key === 'PageUp' || e.key === 'PageDown') {
+				e.preventDefault();
+				var lg = $('.chat-log');
+				lg.scrollTop += (e.key === 'PageUp' ? -1 : 1) * lg.clientHeight * 0.85;
+			}
+		});
+
+		$('.chat-tabs').addEventListener('click', function (e) {
+			var x = e.target.closest('[data-x]');
+			if (x) { closeDM(x.dataset.x); return; }
+			var b = e.target.closest('[data-tab]');
+			if (!b) return;
+			if (b.dataset.tab === 'who') {
+				chat.who = !chat.who;
+				if (chat.who) refreshWho();
+				renderChat(true);
+			} else selectTab(b.dataset.tab);
+		});
+		$('.chat-who').addEventListener('click', function (e) {
+			var b = e.target.closest('[data-w]');
+			if (!b) return;
+			var n = b.dataset.n;
+			if (b.dataset.w === 'tell') selectTab('dm:' + n);
+			if (b.dataset.w === 'group') toggleGroup(n);
+			if (b.dataset.w === 'refresh') refreshWho();
+		});
+		// a name in the chat: talk to them
+		$('.chat-log').addEventListener('click', function (e) {
+			var n = e.target.closest('[data-who]');
+			if (n && !getSelection().toString()) { selectTab('dm:' + n.dataset.who); focusChat(); }
+		});
+
+		// drag the corner to make the chat bigger or smaller (remembered)
+		var grip = $('.chat-grip'), g = null;
+		grip.addEventListener('pointerdown', function (e) {
+			e.preventDefault();
+			grip.setPointerCapture(e.pointerId);
+			var r = box.getBoundingClientRect();
+			g = { x: e.clientX, y: e.clientY, w: r.width, h: r.height };
+		});
+		grip.addEventListener('pointermove', function (e) {
+			if (!g) return;
+			cfg.chatW = Math.round(Math.max(260, Math.min(innerWidth - 40, g.w - (e.clientX - g.x))));
+			cfg.chatH = Math.round(Math.max(120, Math.min(innerHeight - 200, g.h + (e.clientY - g.y))));
+			box.style.width = cfg.chatW + 'px';
+			box.style.height = cfg.chatH + 'px';
+			layoutSoon();
+		});
+		grip.addEventListener('pointerup', function () { if (g) { g = null; store('chatW', cfg.chatW); store('chatH', cfg.chatH); } });
+		grip.addEventListener('dblclick', function () { cfg.chatW = cfg.chatH = 0; store('chatW', 0); store('chatH', 0); box.style.width = box.style.height = ''; layoutSoon(); });
+		if (cfg.chatW) box.style.width = cfg.chatW + 'px';
+		if (cfg.chatH) box.style.height = cfg.chatH + 'px';
+		updatePrefix();
+	}
+
+	function chatInput() { return $('.chat-say input'); }
+	function focusChat() { var i = chatInput(); if (i && document.activeElement !== i) i.focus({ preventScroll: true }); }
+
+	function updatePrefix() {
+		var inp = chatInput(), p = tabPrefix(chat.tab).trim(), raw = /^[\/#]/.test(inp.value);
+		var pf = $('.chat-say .pfx');
+		pf.textContent = p && !raw ? p : '';
+		pf.style.color = TAB_COLOR[tabKind(chat.tab)];
+		inp.placeholder = { all: 'Type to talk… Enter sends, ↑ brings back the last line (/commands work too)', local: 'Say something nearby…',
+			shout: 'Shout to everyone online…', group: 'Tell your group…' }[chat.tab] || ('Tell ' + tabPeer(chat.tab) + '…');
+	}
+
+	// "Name: "..." / "Name tells you: "..." -> the name, to click on
+	function lineHTML(l) {
+		var t = esc(l.text) || '&nbsp;', m;
+		if (!l.kind && (m = /^([A-Za-z][A-Za-z' -]{1,24}?)( tells you| shouts| group-tells)?: &quot;/.exec(t)) && st && m[1] !== st.name && m[1] !== 'Somebody' && m[1].indexOf(' ') < 0)
+			t = '<span class="nm" data-who="' + m[1] + '" title="Talk to ' + m[1] + '">' + m[1] + '</span>' + t.slice(m[1].length);
+		return '<div class="' + (l.kind ? 'nt' : '') + '" style="color:' + (COLORS[l.font] || COLORS[1]) + '">' + t + '</div>';
+	}
+	function shownIn(l, tab) { return !quiet[l.id] && (tab === 'all' || l.chan === tab); }
+
+	function renderTabs() {
+		var h = ['all', 'shout', 'local', 'group'].concat(chat.dms.map(function (d) { return 'dm:' + d; })).map(function (t) {
+			var on = !chat.who && chat.tab === t, c = TAB_COLOR[tabKind(t)], peer = tabPeer(t);
+			return '<button data-tab="' + esc(t) + '" class="' + (on ? 'on' : '') + '" style="--tc:' + c + '">' + (peer ? '✉︎ ' : '') + esc(tabLabel(t)) +
+				(chat.unread[t] ? '<i></i>' : '') + (peer ? '<span data-x="' + esc(peer) + '" title="Close">✕</span>' : '') + '</button>';
+		}).join('');
+		h += '<button data-tab="who" class="' + (chat.who ? 'on' : '') + '" style="--tc:var(--accent)">👥 Online</button>';
+		setHTML($('.chat-tabs'), h);
+	}
+
+	function renderChat(full) {
+		renderTabs();
+		var lg = $('.chat-log'), wb = $('.chat-who');
+		lg.classList.toggle('hidden', chat.who);
+		wb.classList.toggle('hidden', !chat.who);
+		$('.chat-say').classList.toggle('hidden', chat.who);
+		updatePrefix();
+		if (chat.who) { renderWho(); return; }
+		if (full) {
+			var list = chat.lines.filter(function (l) { return shownIn(l, chat.tab); });
+			lg.innerHTML = list.length ? list.map(lineHTML).join('') : '<p class="empty">' + ({
+				shout: 'No shouts yet. Everyone online hears what you send here.', local: 'Nothing said nearby yet.',
+				group: 'No group talk yet. Add players from 👥 Online.' }[chat.tab] || (tabPeer(chat.tab) ? 'Nothing with ' + esc(tabPeer(chat.tab)) + ' yet.' : '')) + '</p>';
+			lg.scrollTop = lg.scrollHeight;
+		}
+	}
+
+	function appendChat(added) {
+		var lg = $('.chat-log');
+		renderTabs();
+		if (chat.who) return;
+		var list = added.filter(function (l) { return shownIn(l, chat.tab); });
+		if (!list.length) return;
+		var atEnd = lg.scrollTop + lg.clientHeight >= lg.scrollHeight - 40;
+		var empty = lg.querySelector('.empty');
+		if (empty) empty.remove();
+		lg.insertAdjacentHTML('beforeend', list.map(lineHTML).join(''));
+		while (lg.childNodes.length > 600) lg.removeChild(lg.firstChild);
+		if (atEnd) lg.scrollTop = lg.scrollHeight;
+	}
+
+	function renderWho() {
+		if (!chat.who) return;
+		var me = st ? st.name.toLowerCase() : '';
+		var h = '<div class="sec">Your group <button class="m-btn" data-w="refresh"' + (who.busy ? ' disabled' : '') + '>' + (who.busy ? '…' : '↻ Refresh') + '</button></div>';
+		if (!who.group.length) h += '<p class="dim">Nobody yet. Click ➕ by a name to add them; they add you back to make it two-way.</p>';
+		who.group.forEach(function (g) {
+			h += '<div class="wrow"><div><b>' + esc(g.name) + '</b><small class="' + (g.acked ? '' : 'bad') + '">' +
+				(g.acked ? esc(g.hp) + ' HP · ' + esc(g.end) + ' End · ' + esc(g.mana) + ' Mana' : "hasn't added you back") + '</small></div>' +
+				'<button class="m-btn" data-w="tell" data-n="' + esc(g.name) + '" title="Talk">✉︎</button><button class="m-btn danger" data-w="group" data-n="' + esc(g.name) + '" title="Take out of the group">➖</button></div>';
+		});
+		h += '<div class="sec">Online' + (who.list.length ? ' · ' + who.total : '') + '</div>';
+		if (!who.list.length) h += '<p class="dim">' + (who.busy ? 'Asking the server…' : 'Nobody listed. Click ↻ Refresh.') + '</p>';
+		who.list.forEach(function (w) {
+			var n = w.name.toLowerCase(), self = n === me || (n.length === 10 && me.indexOf(n) === 0), member = !!inGroup(w.name);
+			h += '<div class="wrow"><span class="rk">' + esc(w.rank) + '</span><div><b class="' + (w.staff ? 'good' : '') + '">' + esc(w.name) + '</b>' +
+				(self ? ' <small>you</small>' : '') + (member ? ' <span class="tag">group</span>' : '') +
+				(w.area ? '<small>' + esc(w.area) + '</small>' : '') + '</div>' +
+				(self ? '' : '<button class="m-btn" data-w="tell" data-n="' + esc(w.name) + '" title="Talk">✉︎</button><button class="m-btn' + (member ? ' danger' : '') +
+					'" data-w="group" data-n="' + esc(w.name) + '" title="' + (member ? 'Take out of' : 'Add to') + ' your group">' + (member ? '➖' : '➕') + '</button>') + '</div>';
+		});
+		setHTML($('.chat-who'), h);
+	}
+
+	function pollLog() {
+		var r = cjson('ui_log', ['number'], [chat.logN]);
+		if (!r || r.n === chat.logN) return;
+		chat.logN = r.n;
+		var added = r.lines.map(function (a) {
+			var l = { id: chat.nextId++, font: a[0], text: a[1] || '', kind: a[2] || 0 };
+			l.chan = sortLine(l);
+			return l;
+		});
+		readLists(added);
+		readGuide(added);
+		sortChat(added);
+		chat.lines = chat.lines.concat(added);
+		if (chat.lines.length > 600) chat.lines = chat.lines.slice(-600);
+		catchLook(added);
+		showToasts(added);
+		appendChat(added);
+	}
+
+	/* ---------------- spell bar ---------------- */
+	function buildSpells() {
+		pressable($('.spellbar'), '[data-x],[data-mac],[data-gc],[data-pg]', function (kind, d, x, y) {
+			if (d.pg) { var pages = st && summonSkill() ? 3 : 2; spellPage = (spellPage + (+d.pg) + pages) % pages; renderSpells(); return; }
+			if (d.x != null) {
+				var n = +d.x, b = st.xb[n];
+				if (kind === 'tap') { q(A.XBUTTON, n, 0); return; }
+				menu(x, y, 'Button ' + KEYS[n] + (b && b[1] >= 0 ? ' — ' + b[0] : ''), [
+					b && b[1] >= 0 ? { icon: '✨', label: 'Use', act: function () { q(A.XBUTTON, n, 0); } } : null,
+					{ icon: '📌', label: 'Put the selected skill / item here', act: function () { q(A.XBUTTON, n, 1); hint('Assigned to button ' + KEYS[n]); } },
+					{ icon: '❔', label: 'How to fill it', act: function () { hint('Right click a skill in Hero (or an item in the Bag) and pick 📖 / 📌, then click a button'); } }
+				]);
+			} else if (d.mac != null) {
+				var slot = +d.mac;
+				if (kind === 'tap') runMacro(slot);
+				else { editMacro = slot; if (sheet !== 'settings') openSheet('settings'); else renderAll(); }
+			} else if (d.gc != null) {
+				if (kind === 'tap') gcCommand(GC[+d.gc]);
+				else if (GC[+d.gc][2] === 'summon') menu(x, y, 'Companion', [
+					{ icon: '👻', label: 'Summon', act: function () { gcCommand(GC[+d.gc]); } },
+					{ icon: '🎯', label: 'Select your companion', act: function () { q(A.SELECTGC); } }]);
+				else gcCommand(GC[+d.gc]);
+			}
+		});
+	}
+
+	function gcCommand(c) {
+		var word = c[2];
+		if (word === 'transfer') {
+			menu(null, null, "Transfer your companion's experience to you? It will be gone.", [
+				{ icon: '⇪', label: 'Transfer', danger: true, act: function () { sayAloud('transfer'); } },
+				{ icon: '↩︎', label: 'Keep it', act: function () {} }]);
+			return;
+		}
+		if (word === 'summon') {
+			var s = summonSkill();
+			if (!s) { hint("You don't know Ghost Companion or Shadow Copy"); return; }
+			q(A.SKILL, s[0], 0);
+			return;
+		}
+		if (word === 'attack') {
+			if (!st.target || st.target === st.name) { hint('Select someone first (🎯), then Attack'); return; }
+			sayAloud('attack ' + st.target);
+			return;
+		}
+		sayAloud(word);
+	}
+
+	function runMacro(slot) {
+		var mac = cfg.macros[slot];
+		if (!mac) return;
+		if (!mac.skills.length) { hint(mac.name + ' has no skills yet: set it up in ⚙️ Settings'); return; }
+		if (mac.who === 1 && !st.target_nr) { hint('Select someone first (🎯), then ' + mac.name); return; }
+		hint(macroIcon(mac) + ' ' + mac.name + ': ' + (mac.who === 1 ? st.target || 'your target' : WHO_TEXT[mac.who]));
+		M.ccall('ui_macro', null, ['number', 'number', 'string'], [mac.who, mac.unselect ? 1 : 0, mac.skills.join(',')]);
+		soon();
+	}
+	function macroIcon(m) { return m.skills.length === 1 && m.skills[0] === 26 ? '💚' : '🔁'; }
+
+	function xbFace(name, sk) {
+		var it = slotItem(sk);
+		if (it) return it[0] ? img(it[0]) + (it[1] > 1 ? '<em>' + it[1] + '</em>' : '') : '<span class="dim">empty</span>';
+		return '<span>' + esc(sk < 0 ? '–' : name) + '</span>';
+	}
+
+	function renderSpells() {
+		var pages = summonSkill() ? 3 : 2, page = Math.min(spellPage, pages - 1), h = '';
+		for (var i = 0; i < 10; i++) {
+			if (page === 2) h += '<button class="gc" data-gc="' + i + '" title="Companion: ' + GC[i][1] + '"><b>' + GC[i][0] + '</b><span>' + GC[i][1] + '</span></button>';
+			else {
+				var n = page * 10 + i, b = st.xb[n];
+				h += '<button class="xb' + (b[1] < 0 ? ' empty' : '') + '" data-x="' + n + '" title="' + esc(b[1] < 0 ? 'Empty — right click to assign' : b[0]) +
+					' (Ctrl/Alt+' + KEYS[n] + ')"><small>' + KEYS[n] + '</small>' + xbFace(b[0], b[1]) + '</button>';
+			}
+		}
+		for (var r = 0; r < 2; r++) {
+			var slot = page * 2 + r, m = cfg.macros[slot];
+			h += '<button class="mac" data-mac="' + slot + '" title="' + esc(m.name) + ' — right click to edit"><span>' + esc(m.name) + '</span></button>';
+		}
+		h += '<div class="pg"><button data-pg="-1" title="Previous spell page">▲</button><small>' + (page + 1) + '/' + pages + '</small><button data-pg="1" title="Next spell page">▼</button></div>';
+		setHTML($('.spellbar'), h);
+	}
+
+	/* ---------------- assigning a spell button ---------------- */
+	function startAssign(title, spr) {
+		closeMenu();
+		assign = { title: title, sprite: spr || 0 };
+		var ov = el('<div class="m-assign"><div class="box"><h3>' + (spr ? img(spr) : '') + '<span class="dim">Assign</span> ' + esc(title) +
+			'</h3><div class="pages"></div><p class="dim">Click a button · click outside or Esc to cancel</p></div></div>');
+		var pages = ov.querySelector('.pages'), h = '';
+		for (var p = 0; p < 2; p++) {
+			h += '<div class="grid">';
+			for (var i = 0; i < 10; i++) {
+				var n = p * 10 + i, b = st.xb[n];
+				h += '<button class="xb' + (b[1] < 0 ? ' empty' : '') + '" data-n="' + n + '"><small>' + KEYS[n] + '</small>' + xbFace(b[0], b[1]) + '</button>';
+			}
+			h += '</div>';
+		}
+		pages.innerHTML = h;
+		ov.addEventListener('click', function (e) {
+			var b = e.target.closest('[data-n]');
+			if (b) { q(A.XBUTTON, +b.dataset.n, 1); hint('Assigned to button ' + KEYS[+b.dataset.n]); vibrate(20); }
+			else if (e.target.closest('.box')) return;
+			endAssign();
+		});
+		document.body.appendChild(ov);
+	}
+	function endAssign() { assign = null; document.querySelectorAll('.m-assign').forEach(function (o) { o.remove(); }); }
+
+	/* ---------------- right edge: drag-to-target action buttons ---------------- */
+	var KIND = { 1: { color: '#6a9ad8', name: 'Select' }, 2: { color: '#c8b46e', name: 'Use' }, 3: { color: '#e0705f', name: 'Attack' }, 4: { color: '#e0705f', name: 'Blast' } };
+
+	function dragLabel(kind, r) {
+		if (!r.map) return [false, 'Drag onto the map'];
+		var ch = r.ch, nm = ch && (ch.name || 'someone');
+		if (kind === 1) return ch ? [true, ch.selected ? '🎯 Unselect ' + nm : '🎯 Select ' + (ch.self ? 'yourself' : nm)] : [true, '🎯 Clear selection'];
+		if (kind === 2) {
+			if (r.item) return [true, r.item.usable ? '⚙️ Use' : (r.holding ? '✋ Swap with hand' : '✋ Pick up')];
+			return r.holding ? [true, '⬇️ Drop here'] : [false, 'Nothing to use here'];
+		}
+		if (kind === 4) return ch && !ch.self ? [true, '💥 Blast ' + nm] : [false, 'No one to blast here'];
+		if (ch && !ch.self) return [true, r.holding ? '🎁 Give to ' + nm : '⚔️ Attack ' + nm];
+		return [false, r.holding ? 'Give to whom?' : 'No one to attack here'];
+	}
+
+	function renderActs() {
+		var b = $$('.acts button');
+		var use = cfg.pent ? ['⭐', 'PENT'] : ['✋', 'USE'];
+		var atk = st.citem ? ['🎁', 'GIVE'] : blasting() ? ['💥', 'BLAST'] : ['⚔️', 'ATTACK'];
+		setHTML(b[0], '<b>🎯</b>SELECT');
+		setHTML(b[1], '<b>' + use[0] + '</b>' + use[1]);
+		setHTML(b[2], '<b>' + atk[0] + '</b>' + atk[1]);
+		b[0].title = 'Select: click for the nearest enemy (again for the next), or drag onto someone. On the map: Alt-click';
+		b[1].title = cfg.pent ? 'Pent: click to go to the nearest unlit pentagram, or drag onto an item. Triple-click for Use' :
+			'Use: drag onto an item (or the ground, to drop what you hold). On the map: Shift-click. Triple-click for Pent';
+		b[2].title = st.citem ? 'Give: drag onto someone. On the map: ' + CTRL_NAME + '-click' : blasting() ? 'Blast: click to cast on your target, or drag onto someone. Triple-click for Attack' :
+			'Attack: drag onto someone. On the map: ' + CTRL_NAME + '-click. Triple-click for Blast';
+	}
+
+	function buildActions() {
+		var box = $('.acts');
+		var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+		svg.setAttribute('class', 'm-dragsvg hidden');
+		svg.innerHTML = '<line></line><circle r="22"></circle>';
+		var lbl = el('<div class="m-draglbl hidden"></div>');
+		document.body.appendChild(svg);
+		document.body.appendChild(lbl);
+		var line = svg.querySelector('line'), ring = svg.querySelector('circle');
+		var d = null, taps = {};
+
+		function kindOf(k) { return k === 3 && blasting() ? 4 : k; }
+		function call(kind, phase, x, y) { return cjson('ui_drag', ['number', 'number', 'number', 'number'], [kind, x || 0, y || 0, phase]) || {}; }
+		function stop() {
+			if (d && d.btn) d.btn.classList.remove('dragging');
+			svg.classList.add('hidden');
+			lbl.classList.add('hidden');
+			d = null;
+		}
+		function triple(k) {
+			var now = Date.now(), l = (taps[k] || []).filter(function (t) { return now - t < 800; }).concat(now);
+			taps[k] = l.length >= 3 ? [] : l;
+			return l.length >= 3;
+		}
+
+		box.addEventListener('pointerdown', function (e) {
+			var b = e.target.closest('button');
+			if (!b || d || e.button !== 0) return;
+			e.preventDefault();
+			b.setPointerCapture(e.pointerId);
+			var r = b.getBoundingClientRect();
+			d = { id: e.pointerId, k: +b.dataset.k, btn: b, x0: e.clientX, y0: e.clientY, cx: r.left + r.width / 2, cy: r.top + r.height / 2, moving: false };
+			b.classList.add('dragging');
+			vibrate(10);
+		});
+		box.addEventListener('pointermove', function (e) {
+			if (!d || e.pointerId !== d.id) return;
+			if (!d.moving && Math.hypot(e.clientX - d.x0, e.clientY - d.y0) < 12) return;
+			d.moving = true;
+			var x = e.clientX, y = e.clientY, kind = kindOf(d.k), k = KIND[kind];
+			var r = call(kind, 0, x, y), l = dragLabel(kind, r);
+			if (l[0] && l[1] !== d.last) vibrate(8);
+			d.last = l[1];
+			var ax = r.ax != null ? r.ax : x, ay = r.ay != null ? r.ay : y;
+			line.setAttribute('x1', d.cx); line.setAttribute('y1', d.cy); line.setAttribute('x2', x); line.setAttribute('y2', y);
+			line.style.stroke = k.color; ring.style.stroke = l[0] ? k.color : '#777';
+			ring.setAttribute('cx', ax); ring.setAttribute('cy', ay);
+			svg.classList.remove('hidden');
+			lbl.textContent = l[1];
+			lbl.classList.toggle('none', !l[0]);
+			lbl.style.left = Math.max(100, Math.min(ax, innerWidth - 100)) + 'px';
+			lbl.style.top = Math.max(40, ay - 46) + 'px';
+			lbl.classList.remove('hidden');
+		});
+		function end(e) {
+			if (!d || e.pointerId !== d.id) return;
+			var k = d.k, kind = kindOf(k), moving = d.moving;
+			stop();
+			if (e.type !== 'pointerup') { if (moving) call(kind, 2); return; }
+			if (moving) {
+				if (kind === 4) {
+					var bs = blastSkill();
+					if (call(4, 1, e.clientX, e.clientY).sent && bs) q(A.SKILL, bs[0], 0);
+				} else call(kind, 1, e.clientX, e.clientY);
+				soon();
+				return;
+			}
+			if (k === 3 && !st.citem && triple(3)) {
+				if (!blastSkill()) { cfg.blast = false; hint("You don't know Blast"); }
+				else { cfg.blast = !cfg.blast; hint(cfg.blast ? '💥 Blast button: click to cast on your target, drag onto someone. Triple-click for Attack' : '⚔️ Attack button. Triple-click for Blast'); }
+				store('blast', cfg.blast); renderActs(); return;
+			}
+			if (k === 2 && triple(2)) {
+				cfg.pent = !cfg.pent; store('pent', cfg.pent); renderActs();
+				hint(cfg.pent ? '⭐ Pent button: click to go to the nearest unlit pentagram, drag to use. Triple-click for Use' : '✋ Use button. Triple-click for Pent');
+				return;
+			}
+			if (k === 2 && cfg.pent) { pentNext(); return; }
+			if (kind === 4) {
+				var b = blastSkill();
+				if ((!st.target_nr && !st.attack_nr) || !b) { hint('Select someone first (🎯), or drag Blast onto them'); return; }
+				q(A.SKILL, b[0], 2);
+				return;
+			}
+			if (k === 1) { targetNext(); return; }
+			hint('Drag ' + KIND[k].name + ' onto ' + (k === 2 ? 'an item (or the ground, to drop what you hold)' : 'someone on the map'));
+		}
+		box.addEventListener('pointerup', end);
+		box.addEventListener('pointercancel', end);
+		box.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+	}
+
+	function targetNext() {
+		var o = cjson('ui_target_next');
+		if (!o) return;
+		if (!o.count) { hint('No enemies in sight'); return; }
+		var name = o.name || 'enemy';
+		hint(o.count > 1 ? '🎯 ' + name + ' (' + o.rank + ' of ' + o.count + ', click for the next)' : '🎯 ' + name);
+		soon();
+	}
+	function pentNext() {
+		var o = cjson('ui_pent_next');
+		if (!o) return;
+		if (!o.unlit) { hint(o.lit ? 'Every pentagram in sight is lit' : 'No pentagram in sight'); return; }
+		if (o.skip) hint('Trying the next nearest pentagram');
+		soon();
+	}
+
+	/* ---------------- the map: long press menu on touch (called from mobile_ui.c) ---------------- */
+	M.tlgMapMenu = function (x, y, gx, gy, info) {
+		var done = false;
+		var lock = function (right, mods) { return function () { done = true; q(A.MAPLOCK, gx, gy, (right << 8) | mods); }; };
+		var items = [], title = '';
+		if (info.ch && !info.ch.self) {
+			title = info.ch.name || 'Someone';
+			items.push(st && st.citem ? { icon: '🎁', label: 'Give what you hold', act: lock(0, CTRL) } : { icon: '⚔️', label: 'Attack', act: lock(0, CTRL), danger: true });
+			items.push({ icon: '👁️', label: 'Look', act: lock(1, CTRL) });
+			items.push({ icon: info.ch.selected ? '🚫' : '🎯', label: info.ch.selected ? 'Clear spell target' : 'Make spell target', act: lock(0, ALT) });
+		} else if (info.ch) items.push({ icon: '👁️', label: 'Look at yourself', act: lock(1, CTRL) });
+		if (info.item) {
+			if (!title) title = 'Item';
+			items.push({ icon: info.item.usable ? '⚙️' : info.holding ? '🔄' : '✋', label: info.item.usable ? 'Use' : (info.holding ? 'Pick up (swap)' : 'Pick up'), act: lock(0, SHIFT) });
+			var spr = info.item.sprite;
+			items.push({ icon: '🔍', label: 'Look at item', act: function () { lookItem(spr, null, lock(1, SHIFT)); } });
+		} else if (info.holding && info.tile) items.push({ icon: '⬇️', label: 'Drop here', act: lock(0, SHIFT) });
+		if (info.tile) {
+			items.push({ icon: '🚶', label: 'Walk here', act: lock(0, 0) });
+			items.push({ icon: '⤵️', label: 'Face this way', act: lock(1, 0) });
+		}
+		menu(x, y, title, items, function () { if (!done) q(A.MAPLOCK, 0, 0, -1); });
+	};
+
+	/* ---------------- docked minimap (bottom left) ---------------- */
+	function drawMinimap(canvas, size) {
+		if (!M._ui_minimap) return;
+		var p = M._ui_minimap(size);
+		if (!p) return;
+		var w = M.HEAP32[p >> 2], h = M.HEAP32[(p >> 2) + 1];
+		if (w <= 0 || h <= 0) return;
+		if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
+		canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(M.HEAPU8.buffer, p + 8, w * h * 4).slice(), w, h), 0, 0);
+	}
+	var DOCK_SIZES = [48, 64, 96, 128, 160, 224], MAP_SIZES = [64, 96, 128, 160, 224, 320, 448];
+	function step(list, v, d) { var i = list.indexOf(v); if (i < 0) i = 2; return list[Math.max(0, Math.min(list.length - 1, i + d))]; }
+	function buildMinimap() {
+		var mm = $('.minimap');
+		mm.addEventListener('click', function (e) {
+			var z = e.target.closest('[data-z]');
+			if (z) { dockSize = step(DOCK_SIZES, dockSize, +z.dataset.z); store('dockSize', dockSize); drawMinimap($('.minimap canvas'), dockSize); return; }
+			openSheet('map');
+		});
+	}
+
+
+	/* ---------------- docked backpack and gear (top left, wide windows) ----------------
+	 * As on an iPad held sideways (WideHUD): the backpack (three rows, the rest a scroll
+	 * away) and the gear in steps down the map's top left edge, each foldable. */
+	var GEAR_ROWS = [[0, 1, 2, 3, 4, 6, 9], [8, 7, 11, 10], [5, 12]];	// head, neck, body, arms, belt, feet, cloak; hands, rings; charms
+	function slotLabel(n) { for (var i = 0; i < SLOTS.length; i++) if (SLOTS[i][0] === n) return SLOTS[i][1]; return ''; }
+
+	function buildDock() {
+		var d = $('.dock');
+		pressable(d, '[data-slot]', function (kind, ds) { slotPress(kind, ds.slot, +ds.i); });
+		d.addEventListener('click', function (e) {
+			var b = e.target.closest('[data-d]');
+			if (!b) return;
+			switch (b.dataset.d) {
+			case 'pack': cfg.packFolded = !cfg.packFolded; store('packFolded', cfg.packFolded); renderDock(); layoutSoon(); break;
+			case 'gear': cfg.gearFolded = !cfg.gearFolded; store('gearFolded', cfg.gearFolded); renderDock(); layoutSoon(); break;
+			case 'sort': sayAloud('/sort'); break;
+			case 'swap': q(A.GEARSWAP); break;
+			case 'guide': openSheet('guide'); break;
+			case 'trash': confirmTrash(); break;
+			case 'take':
+				var r = b.getBoundingClientRect();
+				menu(r.right, r.top + r.height / 2, 'Take gold', [
+					{ icon: '💰', label: '100', act: function () { q(A.GOLD, 2); } },
+					{ icon: '💰', label: '1,000', act: function () { q(A.GOLD, 1); } },
+					{ icon: '💰', label: '10,000', act: function () { q(A.GOLD, 0); } }
+				]);
+				break;
+			}
+		});
+	}
+
+	function dockBtn(label, d, o) {
+		o = o || {};
+		return '<button class="db' + (o.on ? ' on' : '') + (o.danger ? ' danger' : '') + '" data-d="' + d + '"' + (o.title ? ' title="' + esc(o.title) + '"' : '') + '>' + label + '</button>';
+	}
+
+	function renderDock() {
+		if (!wide || !st) return;
+		var pf = cfg.packFolded, gf = cfg.gearFolded;
+		var h = '<header>' + dockBtn('🎒 Backpack' + (pf ? ' ▸' : ''), 'pack', { on: !pf, title: pf ? 'Show the backpack' : 'Fold the backpack away' }) +
+			'<span class="grow"></span>' + goldLine() +
+			(st.citem ? dockBtn('🗑️', 'trash', { danger: true, title: 'Destroy the item in your hand' }) : '') +
+			dockBtn('↕ Sort', 'sort', { title: 'Sort the backpack' }) + dockBtn('💰 Take', 'take', { title: 'Take gold in hand' }) + '</header>';
+		if (!pf) h += '<div class="dinv">' + st.inv.map(function (it, i) { return tile(it[0], { what: 'inv', i: i, stack: it[1], locked: it[2] }); }).join('') + '</div>';
+		var pack = $('.dock .pack'), sc = pack.querySelector('.dinv'), top = sc ? sc.scrollTop : 0;
+		setHTML(pack, h);
+		sc = pack.querySelector('.dinv');
+		if (sc && sc.scrollTop !== top) sc.scrollTop = top;
+
+		var g = '<header>' + dockBtn('🛡️ Gear' + (gf ? ' ▸' : ''), 'gear', { on: !gf, title: gf ? 'Show the gear' : 'Fold the gear away' }) +
+			'<span class="grow"></span>' + dockBtn('⇄ Swap', 'swap', { title: 'Swap to your other gear set (Insert)' }) +
+			dockBtn('📖 Guide', 'guide', { on: sheet === 'guide', title: 'Gear Guide: what each weapon, armor, belt, ring and tarot card needs and gives' }) + '</header>';
+		if (!gf) g += GEAR_ROWS.map(function (row) {
+			return '<div class="grow-row">' + row.map(function (n) {
+				var it = st.worn[n] || [0, 0, 0], lbl = slotLabel(n);
+				return tile(it[0], { what: 'worn', i: n, label: lbl, stack: it[1], blocked: st.citem && it[2], title: lbl });
+			}).join('') + '</div>';
+		}).join('');
+		setHTML($('.dock .gearbox'), g);
+	}
+
+
+	/* ---------------- the gear guide: the server's list commands as tables ----------------
+	 * #weapon, #armor, #belt, #ring, #tarot (svr_do.c); the reply is read quietly, kept
+	 * between visits, and requirements you meet (base values, as the server checks) are green. */
+	var GUIDE_CATS = (function () {
+		var w = [['claw', 'Claw', ['Hand to Hand']], ['dagger', 'Dagger', ['Dagger']], ['staff', 'Staff', ['Staff']],
+			['spear', 'Spear', ['Dagger', 'Staff']], ['shield', 'Shield', ['Shield']], ['sword', 'Sword', ['Sword']],
+			['dualsword', 'Dual Sword', ['Dual Wield']], ['axe', 'Axe', ['Axe']],
+			['twohander', 'Two-Hander', ['Two-Handed']], ['greataxe', 'Greataxe', ['Axe', 'Two-Handed']]];
+		return [
+			{ name: 'Weapons', topics: w.map(function (x) { return { cmd: '/weapon ' + x[0], label: x[1], skills: x[2] }; }) },
+			{ name: 'Armor', topics: [{ cmd: '/armor', label: 'Armor', skills: [] }] },
+			{ name: 'Belts', topics: [{ cmd: '/belt', label: 'Belts', skills: [] }] },
+			{ name: 'Rings', topics: ['Diamond', 'Sapphire', 'Ruby', 'Amethyst', 'Topaz', 'Emerald', 'Spinel', 'Citrine', 'Opal',
+				'Aquamarine', 'Beryl', 'Zircon', 'Sphalerite'].map(function (r) { return { cmd: '/ring ' + r.toLowerCase(), label: r, skills: [] }; }) },
+			{ name: 'Tarot', topics: ['Fool · Magician', 'Priestess · Empress', 'Emperor · Hierophant', 'Lovers · Chariot', 'Strength · Hermit',
+				'Wheel · Justice', 'Hanged Man · Death', 'Temperance · Devil', 'Tower · Star', 'Moon · Sun',
+				'Judgement · World'].map(function (t, i) { return { cmd: '/tarot ' + (i * 2), label: t, skills: [] }; }) }
+		];
+	})();
+	var guide = { cat: 0, pick: {}, pages: load('guide', {}), busy: null, ask: null, read: null, fresh: {}, want: null, timer: 0 };
+
+	function guideTopic() {
+		var list = GUIDE_CATS[guide.cat].topics;
+		return list.filter(function (t) { return t.cmd === guide.pick[guide.cat]; })[0] || list[0];
+	}
+
+	// ask the server for a page, once a visit (or again with force); one at a time
+	function loadGuide(cmd, force) {
+		if (guide.fresh[cmd] && !force) return;
+		if (guide.read || (guide.ask && Date.now() - guide.ask.at < 3000)) { guide.want = cmd; return; }
+		guide.want = null;
+		guide.fresh[cmd] = 1;
+		guide.ask = { cmd: cmd, at: Date.now() };
+		guide.busy = cmd;
+		sayAloud(cmd);
+		clearTimeout(guide.timer);
+		guide.timer = setTimeout(function () {
+			if (guide.busy !== cmd || guide.read) return;
+			guide.busy = null; guide.ask = null; delete guide.fresh[cmd];
+			if (!guide.pages[cmd]) hint('No answer from the server; try again');
+			nextGuide(); renderAll();
+		}, 3500);
+		renderAll();
+	}
+
+	// the reply starts "Now listing ..." (a tarot page with a card's name) and comes in one go
+	function readGuide(added) {
+		var now = Date.now();
+		added.forEach(function (l) {
+			if (l.kind || quiet[l.id]) return;
+			var t = l.text.trim();
+			if (guide.read) {
+				guide.read.lines.push([l.font, l.text]); guide.read.last = now; quiet[l.id] = 1; l.chan = null;
+			} else if (guide.ask && now - guide.ask.at < 3000) {
+				if (t.indexOf('Now listing') === 0 || (guide.ask.cmd.indexOf('/tarot') === 0 && /:$/.test(t))) {
+					guide.read = { cmd: guide.ask.cmd, last: now, lines: [[l.font, l.text]] }; guide.ask = null; quiet[l.id] = 1; l.chan = null;
+				} else if (t.indexOf("Oops, you're a bit too fast") === 0) {
+					delete guide.fresh[guide.ask.cmd]; guide.ask = null; guide.busy = null; nextGuide();
+				}
+			}
+		});
+	}
+	function finishGuide() {
+		var r = guide.read;
+		if (!r || Date.now() - r.last < 400) return;
+		guide.read = null; guide.busy = null;
+		var lines = r.lines;
+		while (lines.length && !lines[lines.length - 1][1].trim()) lines.pop();
+		guide.pages[r.cmd] = lines;
+		store('guide', guide.pages);
+		nextGuide();
+		renderAll();
+	}
+	function nextGuide() {
+		var w = guide.want;
+		if (!w) return;
+		guide.want = null;
+		setTimeout(function () { loadGuide(w); }, 300);
+	}
+
+	// a reply in blocks: tables (lines with |), headings ("...:") and text, joining the lines the game wrapped
+	function guideBlocks(lines) {
+		var out = [], table = [], para = null;
+		function isLine(t) { return t && /^[-+]+$/.test(t); }
+		function flushPara() { if (para) out.push({ font: para.font, text: para.text }); para = null; }
+		function flushTable() { if (table.length) out.push({ table: guideTable(table) }); table = []; }
+		lines.forEach(function (l) {
+			var font = l[0], raw = l[1], t = raw.trim();
+			if (raw.indexOf('|') >= 0 || (table.length && isLine(t))) { flushPara(); table.push(raw); return; }
+			flushTable();
+			if (!t) { flushPara(); return; }
+			if (t.indexOf('Now listing') === 0) return;
+			if (/:$/.test(t) && t[0] !== '*') { flushPara(); out.push({ font: font, text: t.slice(0, -1), head: true }); return; }
+			if (para && para.font === font && t[0] !== '*' && para.last >= 38) { para.text += ' ' + t; para.last = raw.length; return; }
+			flushPara();
+			para = { font: font, text: t, last: raw.length };
+		});
+		flushPara(); flushTable();
+		return out;
+	}
+
+	// header rows above a ---+--- line, data rows below (more lines split sections)
+	function guideTable(lines) {
+		function cells(l) { return l.split('|'); }
+		function isLine(l) { var t = l.trim(); return t && /^[-+]+$/.test(t); }
+		var header = [], i = 0, rows = [];
+		while (i < lines.length && !isLine(lines[i])) header.push(lines[i++]);
+		if (i === lines.length) { header = []; i = 0; }
+		lines.slice(i).forEach(function (l) { rows.push(isLine(l) ? null : cells(l)); });
+		if (rows.length && !rows[0]) rows.shift();
+		var raw = header.length ? cells(header[header.length - 1]) : [];
+		var names = raw.map(function (c) { return c.trim(); });
+		var n = Math.max(raw.length, Math.max.apply(null, [0].concat(rows.filter(Boolean).map(function (r) { return r.length; }))));
+		var widths = [], starts = [], at = 0;
+		for (var c = 0; c < n; c++) {
+			var w = (raw[c] || '').length;
+			rows.forEach(function (r) { if (r && r[c] != null) w = Math.max(w, r[c].length); });
+			widths.push(w); starts.push(at); at += w + 1;
+		}
+		var groups = [], req = {};
+		header.slice(0, -1).forEach(function (h) {
+			var row = [], pos = 0;
+			cells(h).forEach(function (cell) {
+				var s0 = pos, e0 = pos + cell.length, cols = [];
+				starts.forEach(function (st0, k) { if (st0 >= s0 && st0 < e0) cols.push(k); });
+				if (cols.length) row.push({ text: cell.trim().replace(/:/g, ''), a: cols[0], b: cols[cols.length - 1] + 1 });
+				pos = e0 + 1;
+			});
+			groups.push(row);
+			row.forEach(function (g) { if (/^(Requ|Need)/.test(g.text)) for (var k = g.a; k < g.b; k++) req[k] = 1; });
+		});
+		return { groups: groups, names: names, raw: raw, rows: rows, req: req, n: n };
+	}
+
+	var RANKS = ['Pvt', 'PFC', 'LCp', 'Cpl', 'Sgt', 'SSg', 'MSg', '1Sg', 'SgM', '2Lieu', '1Lieu', 'Captn',
+		'Major', 'LtCol', 'Colnl', 'BrGen', 'MaGen', 'LtGen', 'Genrl', 'FDMAR', 'KNIGT', 'BARON', 'EARL', 'MARQS', 'WARLD'];
+	var RANK_NAMES = ['Private', 'Private First Class', 'Lance Corporal', 'Corporal', 'Sergeant', 'Staff Sergeant',
+		'Master Sergeant', 'First Sergeant', 'Sergeant Major', 'Second Lieutenant', 'First Lieutenant',
+		'Captain', 'Major', 'Lieutenant Colonel', 'Colonel', 'Brigadier General', 'Major General',
+		'Lieutenant General', 'General', 'Field Marshal', 'Knight of Astonia', 'Baron of Astonia',
+		'Earl of Astonia', 'Marquess of Astonia', 'Warlord of Astonia'];
+	var ATTR_KEYS = { BR: 'Braveness', WI: 'Willpower', IN: 'Intuition', AG: 'Agility', ST: 'Strength' };
+	function attrBase(key) {
+		var name = ATTR_KEYS[key.slice(0, 2).toUpperCase()];
+		var a = name && st.attr.filter(function (x) { return x[0] === name; })[0];
+		return a ? a[2] : null;
+	}
+	// whether you meet a requirement cell: null when there is nothing to check
+	function guideMeets(tb, topic, cell, c) {
+		var name = tb.names[c] || '', t = cell.trim();
+		if (!t) return null;
+		if (/^Rank/.test(name)) {
+			var need = -1, have = RANK_NAMES.indexOf(st.rank);
+			RANKS.forEach(function (r, k) { if (r.toLowerCase() === t.toLowerCase()) need = k; });
+			return need < 0 || have < 0 ? null : have >= need;
+		}
+		if (/^Sk/.test(name)) {
+			var v = parseInt(t, 10);
+			if (isNaN(v) || !topic.skills.length) return null;
+			return topic.skills.every(function (sk) { var s0 = st.skills.filter(function (x) { return x[1] === sk; })[0]; return (s0 ? s0[3] : 0) >= v; });
+		}
+		if (name.indexOf('/') >= 0) {
+			// each number sits under its attribute's letters: "AGL/STR" over "  12  12"
+			var padded = tb.raw[c] || name, ranges = [], pos = 0;
+			name.split('/').forEach(function (k) {
+				var a = padded.indexOf(k, pos);
+				if (a >= 0) { ranges.push([k, a, a + k.length]); pos = a + k.length; }
+			});
+			var ok = null, re = /-?\d+/g, m;
+			while ((m = re.exec(cell))) {
+				var s1 = m.index, e1 = s1 + m[0].length, best = null;
+				ranges.forEach(function (r) { if (r[1] < e1 && s1 < r[2]) best = best || r; });
+				if (!best) ranges.forEach(function (r) { if (!best || Math.abs(r[1] - s1) < Math.abs(best[1] - s1)) best = r; });
+				var hv = best ? attrBase(best[0]) : null;
+				if (hv == null) continue;
+				ok = (ok == null ? true : ok) && hv >= +m[0];
+			}
+			return ok;
+		}
+		var n = parseInt(t, 10), hb = attrBase(name);
+		return isNaN(n) || hb == null || String(n) !== t ? null : hb >= n;
+	}
+
+	function guideTableHTML(tb, topic) {
+		var h = '<div class="gtable"><table>';
+		tb.groups.forEach(function (row) {
+			h += '<tr class="grp">';
+			var c = 0;
+			row.forEach(function (g) {
+				if (g.a > c) h += '<td colspan="' + (g.a - c) + '"></td>';
+				var cls = g.a === 0 ? 'first' : tb.req[g.a] ? 'req' : 'gives';
+				h += '<td colspan="' + (g.b - g.a) + '" class="' + cls + '">' + esc(g.text) + '</td>';
+				c = g.b;
+			});
+			h += '</tr>';
+		});
+		function keep(c) { var nm = tb.names[c] || ''; return nm.indexOf('/') >= 0 || nm.indexOf(',') >= 0; }
+		if (tb.names.length) h += '<tr class="names">' + tb.names.map(function (nm, c) { return '<th' + (keep(c) ? ' class="pre"' : '') + '>' + esc(keep(c) ? tb.raw[c] : nm) + '</th>'; }).join('') + '</tr>';
+		tb.rows.forEach(function (row, r) {
+			if (!row) { h += '<tr class="sep"><td colspan="' + tb.n + '"></td></tr>'; return; }
+			var any = false, met = true;
+			var cellsH = row.map(function (cell, c) {
+				var ok = tb.req[c] && c > 0 ? guideMeets(tb, topic, cell, c) : null;
+				if (ok != null) { any = true; if (!ok) met = false; }
+				return '<td class="' + (c === 0 ? 'first ' : '') + (keep(c) ? 'pre ' : '') + (ok === true ? 'good' : ok === false ? 'bad' : '') + '">' + esc(keep(c) ? cell : cell.trim()) + '</td>';
+			}).join('');
+			h += '<tr class="' + (any && met ? 'met' : r % 2 ? '' : 'odd') + '">' + cellsH + '</tr>';
+		});
+		return h + '</table></div>';
+	}
+
+	function guideHTML() {
+		var topic = guideTopic(), cat = GUIDE_CATS[guide.cat];
+		var h = '<div class="row">' + (wide ? '' : btn('‹ Bag', 'gbag')) + '<span class="grow"></span>' +
+			(guide.busy ? '<span class="dim small">Asking the server…</span>' : '') +
+			btn('↻', 'gload', null, { dis: !!guide.busy, title: 'Ask the server again' }) + '</div>';
+		h += '<div class="chips2">' + GUIDE_CATS.map(function (c, i) { return btn(c.name, 'gcat', i, { on: i === guide.cat }); }).join('') + '</div>';
+		if (cat.topics.length > 1) h += '<div class="chips2 small">' + cat.topics.map(function (t, i) { return btn(esc(t.label), 'gtopic', i, { on: t.cmd === topic.cmd }); }).join('') + '</div>';
+		var lines = guide.pages[topic.cmd];
+		if (!lines) return h + '<p class="dim" style="text-align:center;padding-top:2.4rem">' + (guide.busy ? 'Asking the server…' : 'Nothing yet. Click ↻ to ask the server.') + '</p>';
+		var blocks = guideBlocks(lines), tables = false;
+		h += '<div class="guide">' + blocks.map(function (b) {
+			if (b.table) { tables = true; return guideTableHTML(b.table, topic); }
+			return b.head ? '<h4>' + esc(b.text) + '</h4>' : '<p style="color:' + (COLORS[b.font] || COLORS[1]) + '">' + esc(b.text) + '</p>';
+		}).join('') + '</div>';
+		if (tables) h += '<p class="dim small">Green: you meet it (base values, as the server checks). Red: not yet.</p>';
+		return h;
+	}
+
+	/* ================================================================ the panels' contents */
+
+	function buildSheet() {
+		var body = $('.sheet .body');
+
+		// item slots everywhere: bag, gear, shop wares, depot, backpack beside a shop
+		pressable(body, '[data-slot]', function (kind, d) { slotPress(kind, d.slot, +d.i); });
+
+		// stat steppers: click one, Shift-click (or hold) ten
+		pressable(body, '[data-up],[data-down]', function (kind, d) {
+			var up = d.up != null, row = +(up ? d.up : d.down), n = kind === 'tap' ? 1 : 10;
+			q(A.STAT, row, up ? 1 : -1, n);
+		});
+		// skill names: click to use; right click to describe & assign
+		pressable(body, '[data-skill]', function (kind, d, x, y) {
+			var i = +d.skill;
+			if (kind === 'tap') { q(A.SKILL, i, 0); return; }
+			menu(x, y, d.name, [
+				{ icon: '✨', label: 'Use' + (st.target ? ' on ' + st.target : ''), act: function () { q(A.SKILL, i, 0); } },
+				{ icon: '📖', label: 'Describe & put on a spell button', act: function () { q(A.SKILL, i, 1); startAssign(d.name); } }
+			]);
+		});
+
+		body.addEventListener('click', function (e) {
+			var b = e.target.closest('[data-a]');
+			if (!b || b.disabled) return;
+			var a = b.dataset.a, v = b.dataset.v != null ? +b.dataset.v : 0;
+			switch (a) {
+			case 'gold': q(A.GOLD, v); break;
+			case 'swap': q(A.GEARSWAP); break;
+			case 'sort': sayAloud('/sort'); break;
+			case 'trash': confirmTrash(); break;
+			case 'guide': openSheet('guide'); break;
+			case 'gbag': openSheet('bag'); break;
+			case 'gload': loadGuide(guideTopic().cmd, true); break;
+			case 'gcat': guide.cat = v; loadGuide(guideTopic().cmd); renderAll(); break;
+			case 'gtopic': guide.pick[guide.cat] = GUIDE_CATS[guide.cat].topics[v].cmd; loadGuide(guideTopic().cmd); renderAll(); break;
+			case 'update': q(A.UPDATE); break;
+			case 'tree': q(A.BUTTON, 47); break;
+			case 'attr': q(A.ATTRINFO, v); hint('Description added to the chat'); break;
+			case 'htab': heroTab = v; if (v === 1) q(A.META); if (v === 2) q(A.QUESTS); renderAll(); break;
+			case 'meta': openMeta = openMeta === v ? -1 : v; renderAll(); break;
+			case 'quests': q(A.QUESTS); break;
+			case 'speed': q(A.BUTTON, v); break;
+			case 'tog': q(A.BUTTON, v); break;
+			case 'mm': cfg.minimap = !cfg.minimap; store('minimap', cfg.minimap); renderAll(); break;
+			case 'dock': cfg.dock = !cfg.dock; store('dock', cfg.dock); layout(); renderAll(); break;
+			case 'key': q(A.KEY, v); break;
+			case 'full': fullscreen(); break;
+			case 'classic': if (confirm('Switch to the classic desktop layout? (Reload the page to come back.)')) classic(); break;
+			case 'exit': q(A.BUTTON, 11); hint('Leaving outside a tavern costs health. Click Exit again to leave anyway.'); break;
+			case 'mzoom': mapSize = step(MAP_SIZES, mapSize, v); renderAll(); break;
+			case 'note': q(A.NOTE, v); break;
+			case 'dpage': q(A.DEPOTPAGE, v); break;
+			case 'sell': q(A.SHOP, 0, 0); break;
+			case 'wps': if (b.dataset.known === '1') q(A.WPS, v, 0); else hint('Find and use this waypoint in the world first'); break;
+			case 'wpsinfo': e.stopPropagation(); q(A.WPS, v, 1); break;
+			case 'medit': editMacro = editMacro === v ? -1 : v; renderAll(); break;
+			case 'mwho': cfg.macros[editMacro].who = v; saveMacros(); renderAll(); break;
+			case 'mup': swap(cfg.macros[editMacro].skills, v, v - 1); break;
+			case 'mdown': swap(cfg.macros[editMacro].skills, v, v + 1); break;
+			case 'mdel': cfg.macros[editMacro].skills.splice(v, 1); saveMacros(); renderAll(); break;
+			case 'madd': cfg.macros[editMacro].skills.push(v); saveMacros(); renderAll(); break;
+			case 'munsel': cfg.macros[editMacro].unselect = !cfg.macros[editMacro].unselect; saveMacros(); renderAll(); break;
+			case 'mreset': cfg.macros[editMacro] = JSON.parse(JSON.stringify(MACRO_DEFAULTS[editMacro])); saveMacros(); renderAll(); break;
+			}
+		});
+		function swap(list, i, j) { if (j < 0 || j >= list.length) return; var t = list[i]; list[i] = list[j]; list[j] = t; saveMacros(); renderAll(); }
+
+		body.addEventListener('input', function (e) {
+			var t = e.target;
+			if (t.dataset.in === 'volume') { cfg.volume = +t.value; store('volume', cfg.volume); setVolume(); t.nextElementSibling.textContent = cfg.volume + '%'; }
+			if (t.dataset.in === 'ui') { cfg.ui = +t.value / 100; store('ui', cfg.ui); applyScale(); t.nextElementSibling.textContent = t.value + '%'; }
+			if (t.dataset.in === 'chatfont') { cfg.chatFont = +t.value / 10; store('chatFont', cfg.chatFont); applyScale(); t.nextElementSibling.textContent = t.value * 10 + '%'; }
+		});
+		// a slider held down: the panel waits (renderSheet), else the input under the
+		// pointer would be replaced mid-drag and the browser keeps dragging the old one
+		body.addEventListener('pointerdown', function (e) {
+			if (e.target.type !== 'range') return;
+			sliding = true;
+		});
+		function slid() { if (sliding) { sliding = false; setTimeout(renderAll, 0); } }
+		['pointerup', 'pointercancel', 'lostpointercapture'].forEach(function (ev) { window.addEventListener(ev, slid, true); });
+		body.addEventListener('change', function (e) {
+			var t = e.target;
+			if (t.type === 'range') t.blur();	// the panel updates again (it waits while a field has focus)
+			if (t.dataset.in === 'mname' && editMacro >= 0) { cfg.macros[editMacro].name = t.value.slice(0, 24) || 'Macro'; saveMacros(); t.blur(); renderAll(); }
+		});
+	}
+
+	function setVolume() { if (M._sound_set_volume) M._sound_set_volume(cfg.volume); }
+
+	// one press on an item slot. kind: tap, alt (look), more (take in hand / use the held item on it)
+	function slotPress(kind, what, i) {
+		var holding = !!st.citem, sh = st.shp;
+		if (what === 'inv') {
+			var it = st.inv[i];
+			if (!it) return;
+			if (kind === 'alt') { if (it[0]) lookItem(it[0], { kind: 'inv', i: i }, function () { q(A.INV, i, IA.LOOK); }); return; }
+			if (kind === 'more') { if (it[0]) q(A.INV, i, holding ? IA.USE : IA.TAKE); return; }
+			if (holding) q(A.INV, i, IA.TAKE); else if (it[0]) q(A.INV, i, IA.USE);
+		} else if (what === 'worn') {
+			var w = st.worn[i];
+			if (!w || (holding && w[2])) return;	// the held item can't go there
+			if (kind === 'alt') { if (w[0]) lookItem(w[0], { kind: 'worn', i: i }, function () { q(A.WORN, i, IA.LOOK); }); return; }
+			if (kind === 'more') { if (w[0]) q(A.WORN, i, holding ? IA.USE : IA.TAKE); return; }
+			if (holding) q(A.WORN, i, IA.TAKE); else if (w[0]) q(A.WORN, i, IA.USE);
+		} else if (what === 'ware' && sh) {
+			var x = sh.items[i];
+			if (!x || !x[0]) return;
+			if (kind === 'alt') { lookItem(x[0], { kind: 'ware', i: i }, function () { q(A.SHOP, i, 1); }); return; }
+			if (kind === 'more' && sh.kind === 1 && sh.cur === 0 && x[1] > 0 && !holding) { q(A.SHOP, i, 2); return; }
+			if (sh.kind === 1 && holding) { hint('Sell or put away what you hold first'); return; }
+			q(A.SHOP, i, 0);
+		} else if (what === 'depot' && sh) {
+			var dp = sh.items[i];
+			if (!dp) return;
+			if (kind === 'alt') { if (dp[0]) lookItem(dp[0], { kind: 'depot', i: i }, function () { q(A.DEPOT, i, 1); }); return; }
+			if (dp[0] || holding) q(A.DEPOT, i, 0);
+		} else if (what === 'sinv' && sh) {
+			var s = st.inv[i];
+			if (!s) return;
+			if (kind === 'alt') { if (s[0]) lookItem(s[0], { kind: 'sinv', i: i }, function () { q(A.INV, i, IA.LOOK); }); return; }
+			if (kind === 'more') { if (s[0]) q(A.INV, i, holding ? IA.USE : IA.TAKE); return; }
+			if (holding) q(A.INV, i, IA.TAKE);
+			else if (!s[0]) return;
+			else if (sh.kind === 3) q(A.QSHOP, i);	// straight into the depot
+			else q(A.INV, i, IA.TAKE);		// in hand: the shop names its price
+		}
+	}
+
+	function tile(spr, o) {
+		o = o || {};
+		var h = '<div class="slot' + (spr ? ' full' : '') + (o.locked ? ' locked' : '') + (o.blocked ? ' blocked' : '') + '" data-slot="' + o.what + '" data-i="' + o.i + '"' +
+			(o.style ? ' style="' + o.style + '"' : '') + (o.title ? ' title="' + esc(o.title) + '"' : '') + '>';
+		if (spr) {
+			h += img(spr);
+			if (o.flags & 1) h += img(4496, 'ov');
+			if (o.flags & 2) h += img(4497, 'ov');
+			if (o.flags & 4) h += img(6881, 'ov');
+			if (o.cat && spr === 16971) h += img(6999 + o.cat, 'ov');
+			if (spr === 6880 && o.cat) h += '<em class="tl">x' + o.cat + '</em>';
+		} else if (o.label) h += '<span class="lbl">' + esc(o.label) + '</span>';
+		if (o.stack > 1) h += '<em>' + o.stack + '</em>';
+		if (o.price) h += '<i class="pr' + (o.dear ? ' dear' : '') + '">' + esc(o.price) + '</i>';
+		return h + '</div>';
+	}
+	function sec(text, extra) { return '<div class="sec"><span>' + text + '</span>' + (extra || '') + '</div>'; }
+	function btn(label, a, v, o) {
+		o = o || {};
+		return '<button class="m-btn' + (o.pri ? ' pri' : '') + (o.danger ? ' danger' : '') + (o.on ? ' on' : '') + '" data-a="' + a + '"' +
+			(v != null ? ' data-v="' + v + '"' : '') + (o.dis ? ' disabled' : '') + (o.title ? ' title="' + esc(o.title) + '"' : '') + '>' + label + '</button>';
+	}
+	function gearGrid() {
+		return '<div class="gear">' + SLOTS.map(function (s) {
+			var it = st.worn[s[0]] || [0, 0, 0];
+			return tile(it[0], { what: 'worn', i: s[0], label: s[1], stack: it[1], blocked: st.citem && it[2], title: s[1], style: 'grid-column:' + s[2] + ';grid-row:' + s[3] });
+		}).join('') + '</div>';
+	}
+	function goldLine() { return '<span class="gold">💰 ' + num(Math.floor(st.gold / 100)) + 'G ' + (st.gold % 100) + 'S</span>'; }
+
+	function bagHTML() {
+		var h = '<div class="row">' + goldLine() + '<span class="grow"></span><span class="dim">Take</span>' +
+			btn('100', 'gold', 2) + btn('1,000', 'gold', 1) + btn('10,000', 'gold', 0) + '</div>';
+		h += sec('Equipment', btn('📖 Guide', 'guide', null, { title: 'Gear Guide: what each weapon, armor, belt, ring and tarot card needs and gives' }) +
+			btn('⇄ Swap set', 'swap', null, { title: 'Swap to your other gear set (Insert)' })) + gearGrid();
+		h += sec(st.citem ? 'Backpack — click a slot to put down what you hold' : 'Backpack — click to use · right click to look · Shift-click to take in hand',
+			btn('↕ Sort', 'sort'));
+		h += '<div class="inv">' + st.inv.map(function (it, i) { return tile(it[0], { what: 'inv', i: i, stack: it[1], locked: it[2] }); }).join('') + '</div>';
+		if (st.citem) h += '<div class="row" style="margin-top:1rem">' + btn('🗑️ Destroy item in hand', 'trash', null, { danger: true }) + '</div>';
+		return h;
+	}
+
+	function statRow(r, color, raisable, nameAttrs) {
+		var canRaise = raisable && r.cost >= 0 && r.cost <= st.avail;
+		return '<div class="stat">' + '<span class="nm" ' + nameAttrs + ' style="color:' + color + '">' + esc(r.name) + '</span>' +
+			(st.toggles[1] ? '<span class="base">' + r.base + '</span>' : '') +
+			'<span class="val' + (r.raised ? ' up' : '') + '">' + r.value + '</span>' +
+			'<span class="cost">' + (raisable && r.cost >= 0 ? num(r.cost) : '') + '</span>' +
+			'<button class="step" data-down="' + r.id + '"' + (r.raised ? '' : ' disabled') + ' title="Lower (Shift: ×10)">−</button>' +
+			'<button class="step" data-up="' + r.id + '"' + (canRaise ? '' : ' disabled') + ' title="Raise (Shift: ×10)">+</button></div>';
+	}
+
+	function heroHTML() {
+		var h = '<div class="seg">' + ['Stats', 'Combat', 'Quests'].map(function (n, i) { return btn(n, 'htab', i, { on: heroTab === i }); }).join('') + '</div>';
+		if (heroTab === 1) return h + combatHTML();
+		if (heroTab === 2) return h + questsHTML();
+		var changed = st.attr.some(function (a) { return a[4]; }) || st.skills.some(function (s) { return s[5]; });
+		h += '<div class="row"><span>Points to spend: <b class="acc">' + num(st.avail) + '</b></span><span class="grow"></span>' + btn('Apply', 'update', null, { pri: true, dis: !changed }) + '</div>';
+		h += '<div class="rank">' + (st.rank_spr ? img(st.rank_spr) : '') + '<div class="grow"><div class="row"><b>' + esc(st.rank) + '</b><span class="grow"></span><small class="dim">' +
+			(st.rank_next > 0 ? num(st.rank_next) + ' exp to next rank' : 'Highest rank') + '</small></div>';
+		if (st.rank_next > 0 && st.rank_to > st.rank_from)
+			h += '<div class="xp"><i style="width:' + (100 * Math.max(0, Math.min(1, (st.exp - st.rank_from) / (st.rank_to - st.rank_from)))).toFixed(1) + '%"></i></div>';
+		h += '</div></div>';
+		if (st.pents[0] && st.pents[1] > 0) h += '<p class="dim">⭐ Pents: ' + (st.pents[2] >= 0 ? st.pents[2] + ' of ' + st.pents[1] + ' lit' : 'next solve at ' + st.pents[1]) + '</p>';
+		h += '<div class="row dim small"><span>⚔️ Weapon ' + st.weapon + ' · 🛡️ Armor ' + st.armor + ' · ✦ Exp ' + num(st.exp) + '</span><span class="grow"></span>' + btn('Skill tree', 'tree') + '</div>';
+		h += sec('Attributes — click a name for details · Shift-click +/− for ×10');
+		if (st.toggles[1]) h += '<p class="dim small">Blue: base value (what you raised it to); white: with gear and buffs</p>';
+		st.attr.forEach(function (a, i) {
+			h += statRow({ id: i, name: a[0], value: a[1], base: a[2], cost: a[3], raised: a[4] }, 'var(--text)', true, 'data-a="attr" data-v="' + i + '" role="button"');
+		});
+		h += sec('Skills &amp; spells — click to use · right click to put on a spell button');
+		st.skills.forEach(function (s) {
+			var color = s[6] === 4 ? '#e07a6a' : s[6] === 2 ? '#ffae5c' : 'var(--text)';
+			h += statRow({ id: 100 + s[0], name: s[1], value: s[2], base: s[3], cost: s[4], raised: s[5] }, color, s[6] === 1,
+				'data-skill="' + s[0] + '" data-name="' + esc(s[1]) + '" role="button"');
+		});
+		if (!st.skills.length) h += '<p class="dim">No skills yet.</p>';
+		return h;
+	}
+
+	var openMeta = -1;
+
+	function combatHTML() {
+		var groups = [], seen = {};
+		for (var sec_ = 0; sec_ < 3; sec_++) {
+			var base = ['General', 'Offense', 'Defense'][sec_], title = base, rows = [];
+			var flush = function () { if (rows.length) groups.push([title, rows]); rows = []; };
+			st.meta.forEach(function (m) {
+				var s = m[0] < 7 ? 0 : m[0] < 48 ? 1 : 2;
+				if (s !== sec_) return;
+				if (m[1]) { flush(); title = /^Active/.test(m[2]) ? base + ' — your skills & spells' : base; }
+				else if (sec_ !== 2 || !seen[m[2]]) { rows.push(m); seen[m[2]] = 1; }
+			});
+			flush();
+		}
+		var h = groups.length ? '<p class="dim small">Click a stat for what it means.</p>' : '<p class="dim">Asking the gods…</p>';
+		groups.forEach(function (g) {
+			h += sec(esc(g[0]));
+			g[1].forEach(function (m) {
+				h += '<div class="meta" data-a="meta" data-v="' + m[0] + '" role="button"><span class="grow">' + esc(m[2]) + '</span><b style="color:' + (COLORS[m[5]] || COLORS[1]) + '">' +
+					esc(m[3]) + '</b><small>' + esc(m[4]) + '</small></div>';
+				if (openMeta === m[0] && m[6]) h += '<p class="dim small desc">' + esc(m[6]) + '</p>';
+			});
+		});
+		return h;
+	}
+
+	// the quest list (ui_quests): names the listing cut short, put back (GameModel.swift: Quest)
+	var QNAMES = { 'Jefferso': 'Jefferson', 'Guard Ca': 'Guard Captain', 'Tacticia': 'Tactician', 'Superint': 'Superintendant',
+		'WesternW': 'Western Watch', 'EasternW': 'Eastern Watch', 'Charlott': 'Charlotte', 'Trafalga': 'Trafalgar' };
+	var QPLACES = { 'Bluebird Tav': 'Bluebird Tavern', 'Lynbore Libr': 'Lynbore Library', 'Second Stree': 'Second Street',
+		'Silver Avenu': 'Silver Avenue', 'Shore Cresce': 'Shore Crescent', "Merchant's W": "Merchant's Way",
+		'Temple Stree': 'Temple Street', 'Astonia Peni': 'Astonia Penitentiary', 'Light/Dark G': 'Light/Dark Gorge',
+		'Underwater G': 'Underwater Gorge', 'Seasons Gorg': 'Seasons Gorge', 'West Barrack': 'West Barracks',
+		'East Barrack': 'East Barracks', 'Blue Ogre Ta': 'Blue Ogre Tavern', 'Bulwark Aven': 'Bulwark Avenue',
+		"Gatekeeper's": "Gatekeeper's Gorge", "Miner's Gorg": "Miner's Gorge", 'Vantablack G': 'Vantablack Gorge',
+		"Pirate's Gor": "Pirate's Gorge", "Gargoyle's G": "Gargoyle's Gorge", 'Commandment': 'Commandment Gorge',
+		'Divinity Gor': 'Divinity Gorge', 'Winding Vall': 'Winding Valley', 'Burning Plai': 'Burning Plains',
+		'Ravaged Prai': 'Ravaged Prairie', "Damor's Magi": "Damor's Magic Shop" };
+	var QREWARDS = { 'Econimi': 'Economize', 'Magic S': 'Magic Shield', 'Lockpic': 'Lockpick', 'Immunit': 'Immunity',
+		'Surroun': 'Surround Hit', 'Sense M': 'Sense Magic', 'Resista': 'Resistance', 'Identif': 'Identify',
+		'Apprais': 'Appraise', 'Metabol': 'Metabolism', 'Precisi': 'Precision', 'Letharg': 'Lethargy',
+		'Compani': 'Companion Mastery', 'Spellkn': 'Spell Knowledge (#buffs)', 'Arch': 'Arch class', '1 SP': '1 skill point' };
+	var quests = { seq: -1, me: 0, list: [] };
+	function quest(a) {
+		var w = a[3] || '', p = a[4] || '', raw = a[5] || '';
+		var qd = { rank: a[0], rankName: a[1] || '', badge: a[2] || 0, place: QPLACES[p] || p, raw: raw, exp: a[6] || 0,
+			who: w === 'Lab XVII' && p.indexOf('Commandment') === 0 ? 'Lab XVIII' : QNAMES[w] || w };
+		qd.repeatable = a[7] === 6 || raw[0] === '@';
+		qd.kind = qd.who === '???' ? 'unknown' : raw[0] === '*' ? 'skill' : raw[0] === '@' ? 'gold' : raw[0] === '+' ? 'special' : raw[0] === '-' ? 'exp' : raw === 'Gold' ? 'gold' : 'item';
+		var r = '*@+'.indexOf(raw[0]) >= 0 ? raw.slice(1) : raw;
+		qd.reward = QREWARDS[r] || r;
+		return qd;
+	}
+	function questsHTML() {
+		var loading = st.quests[0] === 1, ql = quests;
+		var h = '<div class="row">' + (ql.seq <= 0 || (loading && !ql.list.length) ? '<span class="dim">Asking the gods…</span>' :
+			'<span><b class="acc">' + ql.list.length + '</b> ' + (ql.list.length === 1 ? 'quest' : 'quests') + ' left to do</span>') +
+			'<span class="grow"></span>' + btn('↻ Refresh', 'quests', null, { dis: loading }) + '</div>';
+		if (st.quests[0] === 3) h += '<p class="bad small">The server didn\'t answer. Try Refresh.</p>';
+		if (ql.seq > 0 && !ql.list.length && !loading && st.quests[0] !== 3) h += '<p class="good">🏆 Nothing left — you\'ve done every quest open to you.</p>';
+		var last = null;
+		ql.list.forEach(function (x) {
+			var above = x.rank > ql.me;
+			if (x.rank !== last) {
+				last = x.rank;
+				h += '<div class="qrank' + (above ? ' above' : '') + '">' + (x.badge ? img(x.badge) : '') + '<b class="' + (x.rank === ql.me ? 'acc' : '') + '">' + esc(x.rankName) + '</b>' +
+					(x.rank === ql.me ? '<span class="you">YOUR RANK</span>' : '') + '<hr></div>';
+			}
+			var unknown = x.kind === 'unknown';
+			var rw = { skill: ['📖', '#8fb4ff'], gold: ['🪙', '#e8c860'], special: ['⭐', '#d08cff'], exp: ['✦', 'var(--dim)'] }[x.kind] || ['🎁', 'var(--good)'];
+			h += '<div class="quest' + (above ? ' above' : '') + (x.repeatable ? ' rep' : '') + '"><div class="row"><b class="' + (unknown ? 'dim' : '') + '">' +
+				esc(unknown ? 'Undiscovered' : x.who) + '</b>' + (x.repeatable ? '<span class="tag orange">REPEATABLE</span>' : '') + '<span class="grow"></span>' +
+				(x.exp > 0 ? '<span class="acc small">' + num(x.exp) + ' exp</span>' : '') + '</div><div class="row small"><span class="dim">📍 ' +
+				esc(unknown ? 'Somewhere in ' + x.place : x.place) + '</span><span class="grow"></span>' +
+				(unknown ? '' : '<span class="reward" style="--rc:' + rw[1] + '">' + rw[0] + ' ' + esc(x.kind === 'exp' ? 'Exp only' : x.kind === 'skill' ? 'Learn ' + x.reward : x.reward) + '</span>') +
+				'</div></div>';
+		});
+		if (ql.list.length) h += '<p class="dim small">Exp is what the quest gives at most. Quests above your rank are dimmed.</p>';
+		return h;
+	}
+
+	var mapCanvas = null;
+	function mapHTML() {
+		return '<div class="bigmap"><canvas></canvas><i class="me"></i></div><div class="row center">' + btn('➖', 'mzoom', 1, { dis: mapSize >= 448 }) +
+			'<span class="dim">' + mapSize + ' × ' + mapSize + '</span>' + btn('➕', 'mzoom', -1, { dis: mapSize <= 64 }) + '</div>';
+	}
+
+	function shopHTML() {
+		var sh = st.shp;
+		if (!sh) return '';
+		var h = '<div class="row shophd">' + (sh.sprite ? '<div class="who">' + img(sh.sprite) + '</div>' : '') + '<div>';
+		if (sh.kind === 1) h += '<small class="dim">Your ' + ['money', 'Stronghold points', 'tokens', 'contract points', 'unspent exp'][Math.max(0, Math.min(4, sh.cur))] + '</small><b>' + (sh.cur === 0 ? '💰 ' : '') + priceText(sh, sh.have) + '</b>';
+		else if (sh.kind === 2) h += '<span class="dim">' + (sh.items.some(function (x) { return x[0]; }) ? 'Click to take · right click to look' : 'Nothing left to take') + '</span>';
+		else h += '<span class="dim">' + num(sh.pages.reduce(function (a, b) { return a + b; }, 0)) + ' items stored</span>';
+		h += '</div></div>';
+		if (sh.kind === 3) {
+			h += '<div class="seg pages">' + sh.pages.map(function (n, p) { return btn('Page ' + (p + 1) + '<small>' + n + '/64</small>', 'dpage', p, { on: p === sh.page }); }).join('') + '</div>';
+			h += sec(st.citem ? 'Click a slot to put away what you hold' : 'Click to take · right click to look');
+			h += '<div class="inv">' + sh.items.map(function (x, i) { return tile(x[0], { what: 'depot', i: i, stack: x[1], flags: x[2], cat: x[3] }); }).join('') + '</div>';
+		} else {
+			if (sh.kind === 1 && st.citem) {
+				h += '<div class="row sellheld">' + img(st.citem) + (sh.sell > 0 ? '<span>Sell for <b class="acc">' + priceText(sh, sh.sell) + '</b></span>' : '<span class="dim">The shop won\'t pay for this</span>') +
+					'<span class="grow"></span>' + btn('💰 Sell', 'sell', null, { pri: true, dis: !(sh.sell > 0) }) + '</div>';
+			}
+			var list = sh.items.map(function (x, i) { return [x, i]; }).filter(function (p) { return p[0][0]; });
+			h += sec(sh.kind === 2 ? 'Loot' : 'For sale — click to buy · Shift-click to buy ten · right click to look');
+			if (!list.length) h += '<p class="dim">' + (sh.kind === 2 ? 'Empty.' : 'Nothing for sale.') + '</p>';
+			else h += '<div class="inv wares">' + list.map(function (p) {
+				var x = p[0];
+				return tile(x[0], { what: 'ware', i: p[1], flags: x[2], cat: x[3], price: sh.kind === 1 && x[1] > 0 ? priceText(sh, x[1], true) : '', dear: x[1] > sh.have });
+			}).join('') + '</div>';
+		}
+		if (sh.kind !== 2) {
+			h += sec(st.citem ? 'Backpack — click a slot to put down what you hold' : sh.kind === 3 ? 'Backpack — click to put away · right click to look' : 'Backpack — click to see the price · right click to look (sell from there)');
+			h += '<div class="inv">' + st.inv.map(function (it, i) { return tile(it[0], { what: 'sinv', i: i, stack: it[1], locked: it[2] }); }).join('') + '</div>';
+		}
+		return h;
+	}
+
+	function noteHTML() {
+		var n = st.note;
+		if (!n) return '';
+		var lines = n.lines.slice();
+		while (lines.length && !lines[lines.length - 1][1].trim()) lines.pop();
+		var h = '<div class="note">';
+		if (n.kind === 3) {
+			if (n.image) h += '<div class="tutimg">' + img(n.image) + '</div>';
+			var paras = [], cur = [];
+			lines.forEach(function (l) { var t = l[1].trim(); if (!t) { if (cur.length) { paras.push(cur.join(' ')); cur = []; } } else cur.push(t); });
+			if (cur.length) paras.push(cur.join(' '));
+			h += paras.map(function (p) { return '<p>' + esc(p) + '</p>'; }).join('');
+		} else {
+			h += '<div class="mono">' + lines.map(function (l) { return '<div style="color:' + (COLORS[l[0]] || COLORS[1]) + '">' + (esc(l[1]) || '&nbsp;') + '</div>'; }).join('') + '</div>';
+		}
+		h += '</div><div class="row notebtns">';
+		if (n.kind === 1) h += '<span class="grow"></span>' + btn('OK', 'note', 1, { pri: true });
+		else if (n.kind === 2) h += btn('📖 Tutorial', 'note', 2, { pri: true }) + '<span class="grow"></span>' + btn('Skip tutorials', 'note', 1);
+		else {
+			var lastPage = n.page >= n.pages;
+			h += btn('‹ Back', 'note', 3, { dis: n.page <= 1 }) + '<span class="grow"></span><span class="dim">' + n.page + ' / ' + n.pages + '</span><span class="grow"></span>' +
+				(lastPage ? btn(n.kind === 3 ? 'Done' : 'Close', 'note', 0, { pri: true }) : btn('Next ›', 'note', 4, { pri: true }));
+		}
+		return h + '</div>';
+	}
+
+	function wpsHTML() {
+		var list = st.wps;
+		if (!list) return '';
+		var known = list.filter(function (w) { return w[1]; }), unknown = list.filter(function (w) { return !w[1]; });
+		var h = '<p class="dim small">' + known.length + ' of ' + list.length + ' found · click to travel</p>';
+		known.concat(unknown).forEach(function (w) {
+			h += '<div class="wp' + (w[1] ? '' : ' unknown') + '" data-a="wps" data-v="' + w[0] + '" data-known="' + w[1] + '" role="button"><div class="pic">' + img(w[1] ? 4500 + w[0] : 4533 + w[0]) + '</div>' +
+				'<div class="grow"><b>' + esc(w[1] ? w[2] : 'Unknown Location') + '</b><small>' + esc(w[1] ? String(w[3]).replace(/"/g, '') : 'Not yet found') + '</small></div>' +
+				(w[1] ? '<button class="m-btn" data-a="wpsinfo" data-v="' + w[0] + '" title="Where does it go?">ⓘ</button>' : '') + '</div>';
+		});
+		return h;
+	}
+
+	function toggleRow(label, a, v, on, title) {
+		return '<button class="tog' + (on ? ' on' : '') + '" data-a="' + a + '"' + (v != null ? ' data-v="' + v + '"' : '') + (title ? ' title="' + esc(title) + '"' : '') + '><span>' + label + '</span><i></i></button>';
+	}
+
+	function settingsHTML() {
+		var t = st.toggles;
+		var h = sec('Movement') + '<div class="seg">' + ['Slow', 'Normal', 'Fast'].map(function (n, i) { return btn(n, 'speed', 2 - i, { on: st.speed === i, title: 'F' + (3 - i) }); }).join('') + '</div>';
+		h += sec('Sound') + '<div class="row slider"><span>' + (cfg.volume === 0 ? '🔇' : cfg.volume < 50 ? '🔉' : '🔊') + '</span><input type="range" min="0" max="100" value="' + cfg.volume +
+			'" data-in="volume"><span class="dim">' + cfg.volume + '%</span></div>';
+		h += sec('Interface') + '<div class="row slider"><span>Size</span><input type="range" min="70" max="160" step="5" value="' + Math.round(cfg.ui * 100) +
+			'" data-in="ui"><span class="dim">' + Math.round(cfg.ui * 100) + '%</span></div>';
+		h += '<div class="row slider"><span>Chat text</span><input type="range" min="10" max="22" step="1" value="' + Math.round(cfg.chatFont * 10) +
+			'" data-in="chatfont"><span class="dim">' + Math.round(cfg.chatFont * 100) + '%</span></div>';
+		h += toggleRow('Minimap (bottom left)', 'mm', null, cfg.minimap);
+		h += toggleRow('Backpack and gear always out (wide windows)', 'dock', null, cfg.dock, 'The bag and gear docked top left, vitals beside them, as on an iPad held sideways');
+		h += '<p class="dim small">Drag the chat\'s bottom left corner to resize it (double click: back to normal).</p>';
+		h += sec('Display');
+		h += toggleRow('Show names', 'tog', 6, t[3], 'F7') + toggleRow('Health bars', 'tog', 7, t[4], 'F8') + toggleRow('Health in %', 'tog', 3, t[0], 'F4') +
+			toggleRow('Hide walls', 'tog', 5, t[2], 'F6');
+		h += toggleRow('Show base values', 'tog', 4, t[1], 'F5');
+
+		h += sec('Macros — the spell bar\'s last two buttons, two per page');
+		cfg.macros.forEach(function (m, slot) {
+			var open = editMacro === slot;
+			h += '<div class="macro' + (open ? ' open' : '') + '"><div class="mhead" data-a="medit" data-v="' + slot + '" role="button"><div class="grow"><small class="dim">Page ' + (Math.floor(slot / 2) + 1) +
+				' · ' + (slot % 2 ? 'second' : 'first') + (slot >= 4 ? ' (Companion page)' : '') + '</small><b class="acc">' + macroIcon(m) + ' ' + esc(m.name) + '</b><small class="dim">On ' + WHO_TEXT[m.who] + ': ' +
+				(m.skills.length ? m.skills.map(skillName).map(esc).join(', ') : 'no skills') + (m.unselect ? ', then unselect' : '') + '</small></div><span class="dim">' + (open ? '▲' : '✎') + '</span></div>';
+			if (open) {
+				h += '<input class="txt" data-in="mname" maxlength="24" value="' + esc(m.name) + '" placeholder="Name">';
+				h += '<small class="dim">First select (Target: whoever is selected now)</small><div class="seg">' + WHO_NAMES.map(function (n, i) { return btn(n, 'mwho', i, { on: m.who === i }); }).join('') + '</div>';
+				h += '<small class="dim">Casts, in this order</small>';
+				if (!m.skills.length) h += '<p class="dim small">No skills yet: add some below.</p>';
+				m.skills.forEach(function (nr, i) {
+					h += '<div class="row mskill"><span class="grow">' + (i + 1) + '. ' + esc(skillName(nr)) + '</span>' + btn('▲', 'mup', i, { dis: i === 0 }) +
+						btn('▼', 'mdown', i, { dis: i === m.skills.length - 1 }) + btn('✕', 'mdel', i) + '</div>';
+				});
+				var can = st.skills.filter(function (s) { return s[8] && s[3] > 0 && s[7] >= 0 && s[7] !== LIGHT && m.skills.indexOf(s[7]) < 0; }).map(function (s) { return [s[7], s[1]]; });
+				if (m.skills.indexOf(LIGHT) < 0) can.push([LIGHT, 'Light']);
+				if (m.skills.length < 12 && can.length) {
+					h += '<small class="dim">Add a skill</small><div class="adds">' + can.map(function (c) { return btn('+ ' + esc(c[1]), 'madd', c[0]); }).join('') + '</div>';
+				}
+				h += toggleRow('Unselect when done', 'munsel', null, m.unselect);
+				var dflt = JSON.stringify(m) === JSON.stringify(MACRO_DEFAULTS[slot]);
+				h += '<div class="row"><span class="grow"></span>' + btn('↺ Default', 'mreset', null, { dis: dflt }) + '</div>';
+			}
+			h += '</div>';
+		});
+
+		h += sec('Game') + '<div class="grid2">' + btn('✕ Close window', 'key', 27, { title: 'Esc' }) + btn('📷 Screenshot', 'key', 120, { title: 'F9' }) +
+			btn('⛶ Fullscreen', 'full') + btn('🖥️ Classic layout', 'classic') + '</div>' +
+			'<button class="m-btn danger wide" data-a="exit">🚪 Exit game</button>';
+		h += sec('How to play') + '<div class="help">' +
+			'<p><b>Mouse:</b> click the ground to walk, click things to use them, right click to look. <b>Shift</b>-click picks up / uses items, <b>' + CTRL_NAME + '</b>-click attacks (or gives what you hold), <b>Alt</b>-click selects a spell target. Wheel over the map zooms.</p>' +
+			'<p><b>Keyboard:</b> just type to talk — Enter sends, ↑ brings back what you sent, Tab changes the chat tab, Esc closes a window. ' + CTRL_NAME + ' or ' + (MAC ? 'Option' : 'Alt') + ' + 1–5, Q–T, A–G, Z–B use the spell buttons (use ' + (MAC ? 'Option' : 'Alt') + ' for the ones your browser keeps, like ' + CTRL_NAME + '+W). F1–F3 speed, F4–F8 display, F9 screenshot, Insert swaps gear.</p>' +
+			'<p><b>Items:</b> click to use (or to put down what you hold), Shift-click to take in hand, right click for the item card. Right click a spell button or a skill to assign it.</p>' +
+			'<p><b>Touch:</b> tap to walk, hold the map for a menu, drag Select / Use / Attack onto the map, hold a slot to look at it (keep holding to take it), pinch to zoom.</p></div>';
+		return h;
+	}
+
+	function sheetTitle() {
+		switch (sheet) {
+		case 'bag': return 'Bag';
+		case 'hero': return 'Character';
+		case 'map': return 'Map';
+		case 'settings': return 'Settings';
+		case 'guide': return 'Gear Guide';
+		case 'wps': return 'Waypoints';
+		case 'note': return { 2: 'Welcome', 3: 'Tutorial', 4: 'Book' }[st.note && st.note.kind] || 'News';
+		case 'shop': var sh = st.shp; return sh ? (sh.name || (sh.kind === 3 ? 'Depot' : sh.kind === 2 ? 'Loot' : 'Shop')) : 'Shop';
+		}
+		return '';
+	}
+
+	function renderSheet() {
+		var s = $('.sheet');
+		s.classList.toggle('hidden', !sheet);
+		s.dataset.sheet = sheet || '';
+		if (!sheet) return;
+		var body = s.querySelector('.body'), ae = document.activeElement;
+		// don't rebuild under a slider being dragged or a name being typed (a slider isn't
+		// always focused while dragged, Safari: so the drag itself counts too)
+		if (sliding || (ae && body.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT'))) return;
+		setHTML(s.querySelector('h2'), esc(sheetTitle()));
+		var h = { bag: bagHTML, hero: heroHTML, map: mapHTML, settings: settingsHTML, guide: guideHTML, shop: shopHTML, note: noteHTML, wps: wpsHTML }[sheet]();
+		var top = sheet + (sheet === 'note' && st.note ? st.note.kind + '.' + st.note.nr + '.' + st.note.page : '') + (sheet === 'hero' ? heroTab : '') + (sheet === 'guide' ? guideTopic().cmd : '');
+		setHTML(body, h);
+		if (body._top !== top) { body._top = top; body.scrollTop = 0; }
+		if (sheet === 'map') drawMinimap(body.querySelector('.bigmap canvas'), mapSize);
+	}
+
+	/* ---------------- the look card and the item card ---------------- */
+	function buildCards() {
+		var c = $('.cards');
+		c.addEventListener('click', function (e) {
+			var b = e.target.closest('[data-card]');
+			if (!b) return;
+			var k = b.dataset.card;
+			if (k === 'xitem') closeItemCard();
+			else if (k === 'xlook') closeLookCard();
+			else if (k === 'tell') { var n = st.lk.name; closeLookCard(); selectTab('dm:' + n); focusChat(); }
+			else if (k === 'act' && itemCard) {
+				var a = itemCard.acts && itemCard.acts[+b.dataset.v];
+				closeItemCard();
+				if (a) a[1]();
+			}
+		});
+	}
+
+	function renderCards() {
+		if (!root || !st) return;
+		var h = '';
+		if (lookCard) {
+			var lk = st.lk;
+			h += '<div class="card look"><header><div class="portrait">' + img(lk.sprite) + '</div><div class="grow"><b>' + esc(lk.name || 'Someone') + '</b><div class="row">' +
+				(lk.badge ? img(lk.badge, 'badge') : '') + '<small class="dim">' + esc(lk.rank) + '</small></div></div><button class="m-btn x" data-card="xlook" title="Close (Esc)">✕</button></header>' +
+				bar('hp', 'HP', lk.hp) + bar('end', 'End', lk.end) + bar('mana', 'Mana', lk.mana);
+			if (lk.worn.some(function (w) { return w; })) {
+				h += '<div class="gear small">' + SLOTS.map(function (s) {
+					var nr = lk.worn[s[0]];
+					return '<div class="slot' + (nr ? ' full' : '') + '" style="grid-column:' + s[2] + ';grid-row:' + s[3] + '" title="' + s[1] + '">' + (nr ? img(nr) : '') + '</div>';
+				}).join('') + '</div>';
+			}
+			if (lookCard.lines && lookCard.lines.length) h += '<div class="desc">' + lookCard.lines.map(function (l) { return '<div style="color:' + (COLORS[l.font] || COLORS[1]) + '">' + (esc(l.text) || '&nbsp;') + '</div>'; }).join('') + '</div>';
+			if (lk.name && st.name !== lk.name) h += '<div class="row">' + '<button class="m-btn" data-card="tell">✉︎ Talk to ' + esc(lk.name) + '</button></div>';
+			h += '</div>';
+		}
+		if (itemCard) {
+			var acts = cardActions(itemCard);
+			itemCard.acts = acts;
+			h += '<div class="card item"><header>' + (itemCard.sprite ? img(itemCard.sprite) : '') + '<b class="grow">' + esc(itemCard.title || 'Item') +
+				'</b><button class="m-btn x" data-card="xitem" title="Close (Esc)">✕</button></header><div class="desc">' +
+				itemCard.lines.map(function (l) { return '<div style="color:' + (COLORS[l.font] || COLORS[1]) + '">' + (esc(l.text) || '&nbsp;') + '</div>'; }).join('') + '</div>';
+			if (acts.length) h += '<div class="row wrap">' + acts.map(function (a, i) { return '<button class="m-btn" data-card="act" data-v="' + i + '">' + esc(a[0]) + '</button>'; }).join('') + '</div>';
+			h += '</div>';
+		}
+		setHTML($('.cards'), h);
+		layoutSoon();
+	}
+
+	/* ================================================================ layout */
+
+	var layoutTimer = 0;
+	function layoutSoon() { if (!layoutTimer) layoutTimer = requestAnimationFrame(layout); }
+	function layout() {
+		layoutTimer = 0;
+		if (!root || root.classList.contains('hidden')) return;
+		var narrow = innerWidth < 760;
+		root.classList.toggle('narrow', narrow);
+		// room for the docked bag and gear left of the vitals, and the chat right of them
+		var rem = 10 * cfg.ui, wasWide = wide;
+		wide = cfg.dock && !narrow && innerWidth >= 120 * rem && innerHeight >= 58 * rem;
+		root.classList.toggle('wide', wide);
+		if (wide !== wasWide) {
+			if (wide && sheet === 'bag') sheet = null;
+			renderAll();
+		}
+		var sh = $('.sheet'), open = !sh.classList.contains('hidden'), sr = open ? sh.getBoundingClientRect() : null;
+		var dock = $('.dock');
+		dock.classList.toggle('hidden', !wide || open);
+		// hidden under a panel it measures nothing: its width is fixed (.dock .pack)
+		var dr = !wide ? null : open ? { right: 8 + 49.2 * rem, bottom: 0 } : dock.getBoundingClientRect();
+		if (wide) root.style.setProperty('--dock-right', Math.round(dr.right) + 'px');
+		var hud = $('.hud').getBoundingClientRect(), sb = $('.spellbar').getBoundingClientRect(), acts = NO_ACTS ? { left: innerWidth } : $('.acts').getBoundingClientRect();
+		var top = Math.round(hud.bottom + 8), bottom = Math.round(innerHeight - sb.top + 8);
+		root.style.setProperty('--below-hud', top + 'px');
+		root.style.setProperty('--above-bar', bottom + 'px');
+		// the chat sits right of the vitals, below the panel buttons
+		var tb = $('.topbar').getBoundingClientRect();
+		root.style.setProperty('--below-top', Math.round(tb.bottom + 6) + 'px');
+		root.style.setProperty('--right-of-hud', Math.round(hud.right + 10) + 'px');
+
+		var cards = $('.cards');
+		var left = sr && sr.right + 380 < acts.left ? sr.right + 8 : dr && !open ? dr.right + 8 : 8;
+		cards.style.left = left + 'px';
+		cards.style.top = (sr && left === 8 ? sr.top + 40 : top) + 'px';
+		var mm = $('.minimap');
+		// docked: only where it fits below the gear
+		var mmFits = !wide || innerHeight - bottom - 20 * rem > dr.bottom + 8;
+		mm.classList.toggle('hidden', !cfg.minimap || narrow || open || !mmFits);
+
+		// keep the game's own windows (skill tree, blacksmith) clear of the interface
+		if (M._mobile_set_inset) {
+			M._mobile_set_inset(Math.round(innerWidth - acts.left + 8), bottom);
+			if (M._mobile_set_inset_left) M._mobile_set_inset_left(open ? Math.round(sr.right + 8) : wide ? Math.round(dr.right + 8) : 0);
+		}
+	}
+
+	/* ================================================================ rendering and polling */
+
+	function renderAll() {
+		if (!st) return;
+		renderHud();
+		renderSpells();
+		renderActs();
+		if (pressing) { pendingRender = true; return; }
+		renderDock();
+		renderSheet();
+		if (lookCard || itemCard) renderCards();
+		layoutSoon();
+	}
+
+	var lookSeen = null, shopWas = false, noteWas = false, wpsWas = false, dockT = 0;
+	function poll() {
+		if (!root || root.classList.contains('hidden') || !M.ccall) return;
+		var j = cstr('ui_state');
+		if (j && j !== stJson) {
+			var s;
+			try { s = JSON.parse(j); } catch (e) { s = null; }
+			if (s) {
+				stJson = j;
+				st = s;
+				gameState();
+				renderAll();
+			}
+		}
+		finishGuide();
+		pollLog();
+		var now = Date.now();
+		if (cfg.minimap && now - dockT > 400 && !$('.minimap').classList.contains('hidden')) { dockT = now; drawMinimap($('.minimap canvas'), dockSize); }
+		if (sheet === 'map' && now - dockT > 300) { dockT = now; var c = $('.sheet .bigmap canvas'); if (c) drawMinimap(c, mapSize); }
+	}
+
+	// what the new state opens or closes by itself
+	function gameState() {
+		if (st.quests[1] !== quests.seq) {
+			var ql = cjson('ui_quests');
+			if (ql) quests = { seq: ql.seq, me: ql.me, list: (ql.list || []).map(quest) };
+		}
+		// looked at someone: the look card
+		var seq = st.lk.seq;
+		if (lookSeen != null && seq !== lookSeen && seq) {
+			lookCard = { seq: seq, at: Date.now(), lines: [] };
+			// a right click's text came before the look itself: it was about them, not an item
+			if (itemCard && itemCard.map && Date.now() - itemCard.at < 2500) { lookCard.lines = itemCard.lines; lookCard.forLines = true; itemCard = null; }
+		}
+		lookSeen = seq;
+		// a shop, grave or depot, a notice or the waypoints opened (or the game closed them)
+		var shopOpen = !!st.shp, noteOpen = !!st.note, wpsOpen = !!st.wps, opened = null;
+		if (shopOpen && !shopWas) opened = 'shop';
+		if (wpsOpen && !wpsWas) opened = 'wps';
+		if (noteOpen && !noteWas) opened = 'note';
+		var closed = (sheet === 'shop' && !shopOpen) || (sheet === 'note' && !noteOpen) || (sheet === 'wps' && !wpsOpen);
+		shopWas = shopOpen; noteWas = noteOpen; wpsWas = wpsOpen;
+		gameSwitch = true;
+		if (opened) { if (sheet !== opened) openSheet(opened); endAssign(); vibrate(15); }
+		else if (closed) { sheet = null; openSheet(noteOpen ? 'note' : shopOpen ? 'shop' : wpsOpen ? 'wps' : null); }
+		gameSwitch = false;
+	}
+
+	/* ================================================================ keyboard and mouse */
+
+	function typing(t) { return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable); }
+	// On a Mac, Cmd is Ctrl too: Ctrl-click is the Mac's right click there, and Cmd sits where Windows has Ctrl
+	function ctrl(e) { return e.ctrlKey || (MAC && e.metaKey); }
+	function mods(e) { return (e.shiftKey ? SHIFT : 0) | (ctrl(e) ? CTRL : 0) | (e.altKey ? ALT : 0); }
+	var lastMods = -1;
+	function reportMods(m) { if (m !== lastMods && M._web_set_mods) { lastMods = m; M._web_set_mods(m); } }
+
+	// the spell keys: Digit1..5, KeyQ..T, KeyA..G, KeyZ..B (where they sit, whatever the layout)
+	function spellIndex(code) {
+		var k = /^Digit([1-5])$/.exec(code);
+		if (k) return +k[1] - 1;
+		k = /^Key([A-Z])$/.exec(code);
+		return k ? KEYS.indexOf(k[1], 5) : -1;
+	}
+
+	function escape() {
+		if (document.querySelector('.m-backdrop')) { closeMenu(); return; }
+		if (assign) { endAssign(); return; }
+		if (itemCard) { closeItemCard(); return; }
+		if (lookCard) { closeLookCard(); return; }
+		if (root.classList.contains('drawer')) { root.classList.remove('drawer'); return; }
+		if (sheet) { openSheet(null); return; }
+		q(A.KEY, 27);	// the game: stop, close its windows
+	}
+
+	function buildKeys() {
+		// The page keeps the keyboard: the game canvas never gets it (SDL listens there),
+		// so nothing is typed twice. Keys the game uses go to it through ui_queue.
+		window.addEventListener('keydown', function (e) {
+			reportMods(mods(e));
+			if (!live()) return;
+			var t = e.target, inChat = t === chatInput(), m = mods(e) & (CTRL | ALT);
+			if (/^(Shift|Control|Alt|Meta)$/.test(e.key)) { if (e.key === 'Alt') e.preventDefault(); return; }
+
+			// spell buttons: Alt + key always; Ctrl (on a Mac Cmd too) + key, also while the chat box has
+			// the focus (it keeps it after you talk), except its editing keys when they have something to
+			// do (select all, copy, cut, undo with text in it; paste always) and in other text fields
+			var si = spellIndex(e.code), copying = e.code === 'KeyC' && String(getSelection()).length > 0;
+			var editing = typing(t) && (!inChat || e.code === 'KeyV' || (/^Key[ACXZ]$/.test(e.code) && t.value !== ''));
+			if (si >= 0 && (e.altKey || (ctrl(e) && !editing && !copying))) {
+				e.preventDefault(); e.stopPropagation();
+				if (!e.repeat) q(A.XBUTTON, si, 0);
+				return;
+			}
+			if (e.metaKey) return;	// other Cmd shortcuts are the browser's
+			var f = /^F([1-9]|10)$/.exec(e.key);	// F11 / F12 stay the browser's (fullscreen, developer tools)
+			if (f) {
+				e.preventDefault(); e.stopPropagation();
+				if (!e.repeat) q(A.KEY, 111 + +f[1]);
+				return;
+			}
+			if (e.key === 'Escape') { if (inChat) return; e.preventDefault(); e.stopPropagation(); escape(); return; }
+			if (typing(t)) return;	// the chat box (or a field in a panel) handles the rest
+			e.stopPropagation();
+			if (e.key === 'Insert') { e.preventDefault(); q(A.KEY, 45); return; }
+			if (e.key === 'Enter') { e.preventDefault(); focusChat(); return; }
+			if (e.key === 'PageUp' || e.key === 'PageDown') { e.preventDefault(); var lg = $('.chat-log'); lg.scrollTop += (e.key === 'PageUp' ? -1 : 1) * lg.clientHeight * 0.85; return; }
+			if (e.key === 'ArrowUp' && !m) { e.preventDefault(); focusChat(); chatInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp' })); return; }
+			// anything typed goes into the chat box: focus it now and the key lands there
+			if (e.key.length === 1 && !m) focusChat();
+		}, true);
+		window.addEventListener('keyup', function (e) {
+			reportMods(mods(e));
+			if (!live()) return;
+			if (e.key === 'Alt') e.preventDefault();	// no browser menu bar
+			if (!typing(e.target)) e.stopPropagation();
+		}, true);
+		window.addEventListener('keypress', function (e) { if (live() && !typing(e.target)) e.stopPropagation(); }, true);
+		window.addEventListener('blur', function () { reportMods(0); });
+		['pointerdown', 'pointermove', 'wheel'].forEach(function (ev) {
+			window.addEventListener(ev, function (e) { reportMods(mods(e)); }, { capture: true, passive: true });
+		});
+
+		var cv = M.canvas;
+		// clicking the map leaves the chat box (what you typed stays: type on to finish it)
+		cv.addEventListener('pointerdown', function (e) {
+			if (!live()) return;
+			if (typing(document.activeElement)) document.activeElement.blur();
+			if (root.classList.contains('drawer')) root.classList.remove('drawer');
+			// a right click: if it looks at something, its text goes on a card
+			if (e.button === 2) lookAsked = { sprite: 0, source: null, at: Date.now(), map: true };
+		}, true);
+		cv.addEventListener('focus', function () { if (live()) cv.blur(); });
+		// the wheel over the map zooms (over a game window it scrolls it)
+		var wheelAcc = 0;
+		window.addEventListener('wheel', function (e) {
+			if (!live() || e.target !== cv) return;
+			if (M._ui_cursor_ok && !M._ui_cursor_ok(e.clientX, e.clientY)) return;
+			e.preventDefault(); e.stopPropagation();
+			wheelAcc += e.deltaMode ? e.deltaY * 40 : e.deltaY;
+			while (Math.abs(wheelAcc) >= 100) { M._mobile_cmd(wheelAcc > 0 ? 61 : 60); wheelAcc -= wheelAcc > 0 ? 100 : -100; }
+		}, { capture: true, passive: false });
+	}
+
+	function live() { return root && !root.classList.contains('hidden'); }
+
+	/* ================================================================ fullscreen, classic layout, show / hide */
+
+	// Fullscreen: ask for the spell keys (Keyboard Lock, Chrome / Edge) so that Cmd + 1-5, Cmd+W,
+	// Cmd+T (Ctrl+W... elsewhere) reach the game instead of switching or closing tabs. Only a page
+	// in fullscreen may; the lock ends with it. Esc still leaves fullscreen (it isn't locked).
+	document.addEventListener('fullscreenchange', function () {
+		var kb = navigator.keyboard;
+		if (!kb || !kb.lock || !live()) return;
+		if (document.fullscreenElement) kb.lock(KEYS.split('').map(function (c) { return /\d/.test(c) ? 'Digit' + c : 'Key' + c; })).catch(function () {});
+		else if (kb.unlock) kb.unlock();
+	});
+
+	function fullscreen() {
+		var e = document.documentElement, req = e.requestFullscreen || e.webkitRequestFullscreen;
+		if (document.fullscreenElement) { document.exitFullscreen(); return; }
+		if (req) Promise.resolve(req.call(e, { navigationUI: 'hide' })).then(function () {
+			if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape').catch(function () {});
+		}).catch(function () {});
+	}
+
+	function classic() {
+		M.tlgMobile = false;
+		if (M._web_set_mods) M._web_set_mods(0);
+		if (M._mobile_set_enabled) M._mobile_set_enabled(0);
+		show(0);
+		M.canvas.focus();
+	}
+
+	function show(on) {
+		if (!root) build();
+		on = on && M.tlgMobile;
+		root.classList.toggle('hidden', !on);
+		timers.forEach(clearInterval);
+		timers = [];
+		if (on) {
+			setVolume();
+			renderChat(true);
+			timers.push(setInterval(poll, 150));
+			poll();
+			layoutSoon();
+			if (document.activeElement === M.canvas) M.canvas.blur();
+		} else {
+			closeMenu();
+			endAssign();
+		}
+	}
+	M.tlgGameShow = show;
+})();
