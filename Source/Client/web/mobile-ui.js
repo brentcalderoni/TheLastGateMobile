@@ -402,6 +402,7 @@
 	// then their description goes on the look card. (GameModel.swift: catchLook)
 	var itemCard = null, lookCard = null, cardLines = {};
 	var lookAsked = null, lookStart = 0, lookLast = 0;
+	var hotkeyClip = null;	// the skill last right clicked with the mouse: a right click on a spell button puts it there
 
 	function lookItem(spr, source, send) {
 		lookAsked = { sprite: spr, source: source || null, at: Date.now() };
@@ -413,6 +414,7 @@
 			var t = l.text.trim();
 			if (t.indexOf(': "') >= 0 && t[t.length - 1] === '"') return;	// someone talking
 			if (!card.title && !card.lines.length && isTitle(l)) { card.title = t.slice(0, -1); return; }
+			if (card.title && !card.lines.length && t === card.title) return;	// a skill's name, already the title
 			if (!card.lines.length && !t) return;
 			card.lines.push(l);
 		});
@@ -423,9 +425,9 @@
 		if (lookAsked && now - lookAsked.at < 2500) {
 			var ask = lookAsked;
 			lookAsked = null;
-			var card = { sprite: ask.sprite, source: ask.source, title: null, lines: [], map: ask.map, at: now };
+			var card = { sprite: ask.sprite, source: ask.source, title: ask.title || null, lines: [], map: ask.map, at: now };
 			addToCard(added, card);
-			if (!card.lines.length && !card.title) return;	// only chat came
+			if (!card.lines.length && (ask.title || !card.title)) return;	// only chat came
 			card.lines.forEach(function (l) { cardLines[l.id] = 1; });
 			// a right click on the map that turned out to be someone: their look card gets the text
 			if (ask.map && lookCard && lookCard.at >= ask.at) {
@@ -450,16 +452,20 @@
 		var add = function (label, f) { out.push([label, f]); };
 		var there = function (list, i) { return card.sprite && list && list[i] && list[i][0] === card.sprite; };
 		var s = card.source, sh = st.shp;
+		if (s && s.kind === 'skill') {
+			add('✨ Use' + (st.target ? ' on ' + st.target : ''), function () { q(A.SKILL, s.i, 0); });
+			return out;
+		}
 		if (s) {
 			var i = s.i;
 			if (s.kind === 'inv' && there(st.inv, i)) {
 				add(st.citem ? '✋ Use held item on it' : '✋ Take in hand', function () { q(A.INV, i, st.citem ? IA.USE : IA.TAKE); });
 				add(st.shop && st.shop < 110 ? '💰 Sell' : '✂️ Split', function () { q(A.INV, i, IA.SPLIT_SELL); });
-				add('📌 Spell button', function () { q(A.INV, i, IA.SHORTCUT); startAssign('Bag item', card.sprite); });
+				add('📌 Spell button', function () { hotkeyClip = null; q(A.INV, i, IA.SHORTCUT); startAssign('Bag item', card.sprite); });
 				if (st.shrine) add('🙏 Shrine', function () { q(A.INV, i, IA.DONATE); });
 			} else if (s.kind === 'worn' && there(st.worn, i)) {
 				add(st.citem ? '✋ Use held item on it' : '✋ Take off', function () { q(A.WORN, i, st.citem ? IA.USE : IA.TAKE); });
-				add('📌 Spell button', function () { q(A.WORN, i, IA.SHORTCUT); startAssign('Equipment', card.sprite); });
+				add('📌 Spell button', function () { hotkeyClip = null; q(A.WORN, i, IA.SHORTCUT); startAssign('Equipment', card.sprite); });
 			} else if (s.kind === 'ware' && sh && there(sh.items, i)) {
 				var pr = sh.items[i][1];
 				if (sh.kind === 2) add('✋ Take', function () { q(A.SHOP, i, 0); });
@@ -599,6 +605,8 @@
 			if (it && container.contains(it) && !it.disabled && !(cur && cur.done)) handler('alt', Object.assign({}, it.dataset), e.clientX, e.clientY, e);
 		});
 	}
+	// a real mouse right click (not a touch held, not Ctrl/Alt-click): gets the desktop's direct behaviour
+	function mouseRight(e) { return !!e && e.type === 'contextmenu' && e.pointerType !== 'touch' && e.pointerType !== 'pen'; }
 	function released() {
 		pressing = false;
 		if (pendingRender) { pendingRender = false; renderAll(); }
@@ -921,15 +929,21 @@
 
 	/* ---------------- spell bar ---------------- */
 	function buildSpells() {
-		pressable($('.spellbar'), '[data-x],[data-mac],[data-gc],[data-pg]', function (kind, d, x, y) {
+		pressable($('.spellbar'), '[data-x],[data-mac],[data-gc],[data-pg]', function (kind, d, x, y, e) {
 			if (d.pg) { var pages = st && summonSkill() ? 3 : 2; spellPage = (spellPage + (+d.pg) + pages) % pages; renderSpells(); return; }
 			if (d.x != null) {
 				var n = +d.x, b = st.xb[n];
 				if (kind === 'tap') { q(A.XBUTTON, n, 0); return; }
+				if (mouseRight(e) && hotkeyClip) {	// paste what was copied (the same skill again clears the button, as on the desktop)
+					var same = b && b[1] >= 0 && b[0] && hotkeyClip.indexOf(b[0]) === 0;
+					q(A.XBUTTON, n, 1);
+					hint(same ? 'Button ' + KEYS[n] + ' cleared' : hotkeyClip + ' put on button ' + KEYS[n]);
+					return;
+				}
 				menu(x, y, 'Button ' + KEYS[n] + (b && b[1] >= 0 ? ' — ' + b[0] : ''), [
 					b && b[1] >= 0 ? { icon: '✨', label: 'Use', act: function () { q(A.XBUTTON, n, 0); } } : null,
 					{ icon: '📌', label: 'Put the selected skill / item here', act: function () { q(A.XBUTTON, n, 1); hint('Assigned to button ' + KEYS[n]); } },
-					{ icon: '❔', label: 'How to fill it', act: function () { hint('Right click a skill in Hero (or an item in the Bag) and pick 📖 / 📌, then click a button'); } }
+					{ icon: '❔', label: 'How to fill it', act: function () { hint('Right click a skill in Hero to copy it, then right click a spell button (items: 📌 on the item card)'); } }
 				]);
 			} else if (d.mac != null) {
 				var slot = +d.mac;
@@ -1517,9 +1531,16 @@
 			q(A.STAT, row, up ? 1 : -1, n);
 		});
 		// skill names: click to use; right click to describe & assign
-		pressable(body, '[data-skill]', function (kind, d, x, y) {
+		pressable(body, '[data-skill]', function (kind, d, x, y, e) {
 			var i = +d.skill;
 			if (kind === 'tap') { q(A.SKILL, i, 0); return; }
+			if (mouseRight(e)) {	// as on the desktop: describe it (on a card) and copy it for the spell buttons
+				hotkeyClip = d.name;
+				lookAsked = { sprite: 0, source: { kind: 'skill', i: i, name: d.name }, title: d.name, at: Date.now() };
+				q(A.SKILL, i, 1);
+				hint('📋 ' + d.name + ' copied — right click a spell button to put it there');
+				return;
+			}
 			menu(x, y, d.name, [
 				{ icon: '✨', label: 'Use' + (st.target ? ' on ' + st.target : ''), act: function () { q(A.SKILL, i, 0); } },
 				{ icon: '📖', label: 'Describe & put on a spell button', act: function () { q(A.SKILL, i, 1); startAssign(d.name); } }
@@ -1704,7 +1725,7 @@
 		st.attr.forEach(function (a, i) {
 			h += statRow({ id: i, name: a[0], value: a[1], base: a[2], cost: a[3], raised: a[4] }, 'var(--text)', true, 'data-a="attr" data-v="' + i + '" role="button"');
 		});
-		h += sec('Skills &amp; spells — click to use · right click to put on a spell button');
+		h += sec('Skills &amp; spells — click to use · right click to read &amp; copy for a spell button');
 		st.skills.forEach(function (s) {
 			var color = s[6] === 4 ? '#e07a6a' : s[6] === 2 ? '#ffae5c' : 'var(--text)';
 			h += statRow({ id: 100 + s[0], name: s[1], value: s[2], base: s[3], cost: s[4], raised: s[5] }, color, s[6] === 1,
@@ -1927,7 +1948,7 @@
 		h += sec('How to play') + '<div class="help">' +
 			'<p><b>Mouse:</b> click the ground to walk, click things to use them, right click to look. <b>Shift</b>-click picks up / uses items, <b>' + CTRL_NAME + '</b>-click attacks (or gives what you hold), <b>Alt</b>-click selects a spell target. Wheel over the map zooms.</p>' +
 			'<p><b>Keyboard:</b> just type to talk — Enter sends, ↑ brings back what you sent, Tab changes the chat tab, Esc closes a window. ' + CTRL_NAME + ' or ' + (MAC ? 'Option' : 'Alt') + ' + 1–5, Q–T, A–G, Z–B use the spell buttons (use ' + (MAC ? 'Option' : 'Alt') + ' for the ones your browser keeps, like ' + CTRL_NAME + '+W). F1–F3 speed, F4–F8 display, F9 screenshot, Insert swaps gear.</p>' +
-			'<p><b>Items:</b> click to use (or to put down what you hold), Shift-click to take in hand, right click for the item card. Right click a spell button or a skill to assign it.</p>' +
+			'<p><b>Items:</b> click to use (or to put down what you hold), Shift-click to take in hand, right click for the item card. Right click a skill to read it and copy it, then right click a spell button to put it there.</p>' +
 			'<p><b>Touch:</b> tap to walk, hold the map for a menu, drag Select / Use / Attack onto the map, hold a slot to look at it (keep holding to take it), pinch to zoom.</p></div>';
 		return h;
 	}
