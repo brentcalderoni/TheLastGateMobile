@@ -31,6 +31,7 @@ struct LoginView: View {
 									statusCard
 									startButton
 									fileButtons
+									bundleButtons
 								}
 								optionsCard
 							}
@@ -44,6 +45,7 @@ struct LoginView: View {
 							statusCard
 							startButton
 							fileButtons
+							bundleButtons
 						}
 						.frame(maxWidth: 640)
 					}
@@ -192,6 +194,15 @@ struct LoginView: View {
 			wide("Load from Files") { m.loginClick(20) }
 			wide("Save to Files") { m.loginClick(39) }
 			wide("Discord") { m.loginClick(41) }
+		}
+	}
+
+	/// the character and its settings (volume and macros) in one file,
+	/// for the other app or the browser (launcher.c bundle_save / bundle_load)
+	private var bundleButtons: some View {
+		HStack(spacing: 8) {
+			wide("Load bundle") { m.loginClick(95) }
+			wide("Save bundle") { m.loginClick(96) }
 		}
 	}
 

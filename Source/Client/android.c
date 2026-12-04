@@ -361,6 +361,8 @@ void mobile_set_inset_left(int left);
 void web_login_click(int id);
 void web_login_set(int f,const char *text);
 const char *web_login_state(void);
+void web_login_bundle(const char *json);
+const char *web_login_bundle_take(void);
 
 static void lock(void) { pthread_mutex_lock(&app_lock); }
 static void unlock(void) { pthread_mutex_unlock(&app_lock); }
@@ -409,6 +411,8 @@ JNI(void,uiSay)(JNIEnv *env,jclass c,jstring text) { (void)c; WITH_STR(text,ui_s
 JNI(void,uiMacro)(JNIEnv *env,jclass c,jint who,jint unselect,jstring skills) { (void)c; WITH_STR(skills,ui_macro(who,unselect,s)); }
 JNI(void,mobileType)(JNIEnv *env,jclass c,jstring text) { (void)c; WITH_STR(text,mobile_type(s)); }
 JNI(void,webLoginSet)(JNIEnv *env,jclass c,jint f,jstring text) { (void)c; WITH_STR(text,web_login_set(f,s)); }
+JNI(void,webLoginBundle)(JNIEnv *env,jclass c,jstring json) { (void)c; WITH_STR(json,web_login_bundle(s)); }
+JNI(jstring,webLoginBundleTake)(JNIEnv *env,jclass c) { jstring r; (void)c; lock(); r=out(env,web_login_bundle_take()); unlock(); return r; }	// ASCII: \uXXXX for the rest
 
 JNI(void,soundSetVolume)(JNIEnv *env,jclass c,jint pct) { (void)env; (void)c; sound_set_volume(pct); }	// an int the mixer reads: no lock
 JNI(void,mobileCmd)(JNIEnv *env,jclass c,jint cmd) { (void)env; (void)c; lock(); mobile_cmd(cmd); unlock(); }

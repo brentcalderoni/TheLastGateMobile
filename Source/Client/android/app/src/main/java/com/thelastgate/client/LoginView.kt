@@ -304,6 +304,15 @@ fun LoginView() {
 		}
 	}
 
+	// the character and its settings (volume and macros) in one file,
+	// for the other app or the browser (launcher.c bundle_save / bundle_load)
+	val bundleButtons: @Composable () -> Unit = {
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+			LoginWide("Load bundle", Modifier.weight(1f)) { m.loginClick(95) }
+			LoginWide("Save bundle", Modifier.weight(1f)) { m.loginClick(96) }
+		}
+	}
+
 	BoxWithConstraints(
 		Modifier
 			.fillMaxSize()
@@ -339,6 +348,7 @@ fun LoginView() {
 							statusCard()
 							startButton()
 							fileButtons()
+							bundleButtons()
 						}
 						Box(Modifier.weight(1f)) { optionsCard() }
 					}
@@ -348,6 +358,7 @@ fun LoginView() {
 					statusCard()
 					startButton()
 					fileButtons()
+					bundleButtons()
 				}
 			}
 		}

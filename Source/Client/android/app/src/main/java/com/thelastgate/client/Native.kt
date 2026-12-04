@@ -60,6 +60,8 @@ object Native {
 	@JvmStatic external fun webLoginClick(id: Int)
 	@JvmStatic external fun webLoginSet(f: Int, text: String)
 	@JvmStatic external fun webLoginState(): String?
+	@JvmStatic external fun webLoginBundle(json: String)
+	@JvmStatic external fun webLoginBundleTake(): String?
 
 	/* android.c */
 	/** a touch on the map: phase 0 down, 1 moved, 2 up, 3 cancelled (no tap); x, y 0..1 across the window */

@@ -45,6 +45,8 @@ void sound_set_volume(int pct);
 void web_login_click(int id);
 void web_login_set(int f, const char *text);
 const char *web_login_state(void);
+void web_login_bundle(const char *json);
+const char *web_login_bundle_take(void);
 
 /* ios.c */
 void app_touch(int phase, long long finger, float x, float y);

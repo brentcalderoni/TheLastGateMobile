@@ -523,6 +523,7 @@ struct LoginState {
 	var race = 1, sex = 1, gamemode = 0, season = 1
 	var sound = false, shadow = false, dark = false, existing = false, busy = false
 	var dev = false	// Server: the Dev one at host, not the live one
+	var bundle = false	// Load bundle brought settings: take them (web_login_bundle_take)
 	var account = "", classname = "", name = "", pass = "", desc = "", status = "", host = ""
 	var display = [0, 0, 0, 0, 0]	// show_proz, show_stats, hide, show_names, show_bars (as GameState.toggles)
 
@@ -532,6 +533,7 @@ struct LoginState {
 		race = int(o["race"]); sex = int(o["sex"]); gamemode = int(o["gamemode"]); season = int(o["season"])
 		sound = int(o["sound"]) != 0; shadow = int(o["shadow"]) != 0; dark = int(o["dark"]) != 0
 		existing = int(o["existing"]) != 0; busy = int(o["busy"]) != 0; dev = int(o["dev"]) != 0
+		bundle = int(o["bundle"]) != 0
 		account = str(o["account"]); classname = str(o["classname"])
 		name = str(o["name"]); pass = str(o["pass"]); desc = str(o["desc"]); status = str(o["status"]); host = str(o["host"])
 		display = ints(o["display"])
@@ -1343,6 +1345,7 @@ final class GameModel: ObservableObject {
 		if j != lastLogin, let s = LoginState(json: j) {
 			lastLogin = j
 			login = s
+			if s.bundle, let b = web_login_bundle_take() { applyBundle(String(cString: b)) }
 		}
 	}
 
@@ -1375,6 +1378,7 @@ final class GameModel: ObservableObject {
 	}
 
 	func loginClick(_ id: Int) {
+		if id == 96 { bundleSettings().withCString { web_login_bundle($0) } }	// Save bundle: the settings go with the character
 		web_login_click(Int32(id))
 		DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
 			MainActor.assumeIsolated { GameModel.shared.pollLogin() }
@@ -1658,5 +1662,29 @@ final class GameModel: ObservableObject {
 		drawerOpen = false
 		assign = nil
 		openRadial(owner: "map", at: p, items: items, haptic: false)	// mobile.c already buzzed
+	}
+}
+
+// MARK: - bundles: the settings that go with a character (launcher.c bundle_save / bundle_load)
+
+/// The same keys in every client (mobile-ui.js tlgBundleOut / In, GameModel.kt): here volume and
+///   macros: [{name, who, skills, unselect}]
+/// Only what this client has: a bundle from another one may hold more, which is left alone.
+extension GameModel {
+	func bundleSettings() -> String {
+		var out: [String: Any] = ["volume": volume]
+		if let d = try? JSONEncoder().encode(macros), let m = try? JSONSerialization.jsonObject(with: d) { out["macros"] = m }
+		guard let d = try? JSONSerialization.data(withJSONObject: out) else { return "{}" }
+		return String(data: d, encoding: .utf8) ?? "{}"
+	}
+
+	func applyBundle(_ json: String) {
+		guard let data = json.data(using: .utf8),
+		      let b = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+		if let v = (b["volume"] as? NSNumber)?.intValue { volume = v }
+		if let m = b["macros"], let d = try? JSONSerialization.data(withJSONObject: m),
+		   let list = try? JSONDecoder().decode([MacroDef].self, from: d), list.count == MacroDef.defaults.count {
+			macros = list.map { MacroDef(name: String($0.name.prefix(24)), who: $0.who, skills: Array($0.skills.prefix(MacroDef.maxSkills)), unselect: $0.unselect) }
+		}
 	}
 }

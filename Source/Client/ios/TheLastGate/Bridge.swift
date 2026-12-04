@@ -353,7 +353,8 @@ final class KeepAlive {
 
 // MARK: - character files and screenshots
 
-/// Load and Save use the iOS Files pickers: character files (.moa) are read
+/// Load and Save use the iOS Files pickers: character files (.moa), and bundles (.tlgb:
+/// a character and its settings, launcher.c bundle_save), are read
 /// from and written to wherever the player chooses (iCloud Drive, On My
 /// iPhone, a USB drive...), not kept inside the app. They are the same files
 /// the Windows, Linux and browser clients use.
@@ -361,11 +362,14 @@ final class KeepAlive {
 final class Files: NSObject, UIDocumentPickerDelegate {
 	static let shared = Files()
 	static let moaType = UTType(importedAs: "com.thelastgate.character")
+	static let bundleType = UTType(importedAs: "com.thelastgate.bundle")
 
 	private var done: (([URL]?) -> Void)?
 
 	func pick(to dest: URL) {
-		let types = [Self.moaType, UTType(filenameExtension: "moa")].compactMap { $0 }
+		let types = dest.pathExtension == "tlgb"	// launcher.c bundle_load
+			? [Self.bundleType, UTType(filenameExtension: "tlgb"), .json].compactMap { $0 }
+			: [Self.moaType, UTType(filenameExtension: "moa")].compactMap { $0 }
 		let picker = UIDocumentPickerViewController(forOpeningContentTypes: types, asCopy: true)
 		picker.allowsMultipleSelection = false
 		present(picker) { urls in

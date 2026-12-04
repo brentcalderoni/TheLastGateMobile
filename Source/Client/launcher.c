@@ -30,7 +30,7 @@ void dd_flip(void);
 void so_connect(HWND hwnd);
 void translate_okey2race(int *race_ptr,int *sex_ptr,int *gamemode_ptr,int *season_ptr);
 void setres_1280(void);
-void load_char(HWND hwnd,char *name);
+int load_char(HWND hwnd,char *name);
 void save_char(HWND hwnd,char *name);
 void platform_apply_screenmode(void);
 void platform_set_cursor(int type);
@@ -455,6 +455,274 @@ static int app_load(char *out,int outlen)
 }
 #endif
 
+#ifdef TLG_TOUCH
+/* ---------------------------------------------------------------- bundles (browser and apps)
+ * A bundle is the character (the bytes of its .moa file) together with the
+ * settings the interface keeps on its own: the volume and
+ * the macros. One JSON file
+ * (.tlgb) that the browser, the iOS app and the Android app all read:
+ *
+ *   {"tlgBundle":1,"account":"...","character":"<base64 of the .moa>","settings":{...}}
+ *
+ * "settings" is the interface's business (mobile-ui.js tlgBundleOut / In,
+ * GameModel bundleSettings / applyBundle). It hands its settings over with
+ * web_login_bundle() just before it presses Save bundle; after Load bundle,
+ * web_login_state() says "bundle":1 until it takes them with web_login_bundle_take().
+ * The file is plain ASCII: anything else in the settings is written \uXXXX.
+ */
+#define IDC_LOADBUNDLE 95
+#define IDC_SAVEBUNDLE 96
+#define BUNDLE_MAX (1<<20)
+
+static char *bundle_out=NULL;	// the interface's settings, for the next Save bundle
+static char *bundle_in=NULL;	// a loaded bundle's settings, until the interface takes them
+
+// A copy of s with every character beyond ASCII written \uXXXX (UTF-8 in; the
+// surrogates of Java's modified UTF-8 come through as themselves). Only valid
+// inside JSON strings, which is the only place JSON allows them anyway.
+static char *json_ascii(const char *s,int len)
+{
+	const unsigned char *p=(const unsigned char *)s,*e=p+len;
+	char *out=malloc(len*6+1),*o=out;
+	unsigned int c;
+	int n;
+
+	if (!out) return NULL;
+	while (p<e) {
+		c=*p++;
+		if (c<0x80) { *o++=c; continue; }
+		if (c>=0xF0) { c&=0x07; n=3; }
+		else if (c>=0xE0) { c&=0x0F; n=2; }
+		else if (c>=0xC0) { c&=0x1F; n=1; }
+		else continue;	// a stray continuation byte
+		for (; n && p<e && (*p&0xC0)==0x80; n--) c=(c<<6)|(*p++&0x3F);
+		if (n) continue;	// cut short
+		if (c>=0x10000) {
+			c-=0x10000;
+			o+=sprintf(o,"\\u%04x\\u%04x",0xD800+(c>>10),0xDC00+(c&0x3FF));
+		} else o+=sprintf(o,"\\u%04x",c);
+	}
+	*o=0;
+	return out;
+}
+
+EMSCRIPTEN_KEEPALIVE void web_login_bundle(const char *json)
+{
+	free(bundle_out);
+	bundle_out=json ? json_ascii(json,strlen(json)) : NULL;
+}
+
+EMSCRIPTEN_KEEPALIVE const char *web_login_bundle_take(void)
+{
+	static char *taken=NULL;
+
+	free(taken);
+	taken=bundle_in;
+	bundle_in=NULL;
+	return taken ? taken : "";
+}
+
+static const char b64[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+static void b64_put(FILE *fp,const unsigned char *d,int len)
+{
+	int i;
+	unsigned int v;
+
+	for (i=0; i<len; i+=3) {
+		v=d[i]<<16 | (i+1<len ? d[i+1]<<8 : 0) | (i+2<len ? d[i+2] : 0);
+		fputc(b64[v>>18&63],fp);
+		fputc(b64[v>>12&63],fp);
+		fputc(i+1<len ? b64[v>>6&63] : '=',fp);
+		fputc(i+2<len ? b64[v&63] : '=',fp);
+	}
+}
+
+// decodes base64 from s up to the closing quote; returns the bytes written to out
+static int b64_get(const char *s,unsigned char *out,int max)
+{
+	unsigned int v=0;
+	int bits=0,n=0;
+	const char *p;
+
+	for (; *s && *s!='"'; s++) {
+		if (*s=='=' || !(p=strchr(b64,*s)) || !*s) continue;	// padding, line breaks
+		v=v<<6 | (p-b64);
+		bits+=6;
+		if (bits>=8) {
+			bits-=8;
+			if (n<max) out[n]=v>>bits&255;
+			n++;
+		}
+	}
+	return n;
+}
+
+static const char *skip_ws(const char *p)
+{
+	while (*p==' ' || *p=='\t' || *p=='\r' || *p=='\n') p++;
+	return p;
+}
+
+// the value of a top level "key": in a bundle (not one inside a string)
+static const char *bundle_value(const char *json,const char *key)
+{
+	char pat[40];
+	const char *p=json,*v;
+
+	snprintf(pat,sizeof(pat),"\"%s\"",key);
+	while ((p=strstr(p,pat))) {
+		p+=strlen(pat);
+		v=skip_ws(p);
+		if (*v==':') return skip_ws(v+1);
+	}
+	return NULL;
+}
+
+// the JSON object at p, through its closing brace; NULL if it isn't one
+static char *json_object(const char *p)
+{
+	const char *s=p;
+	int depth=0,str=0;
+	char *out;
+
+	if (*p!='{') return NULL;
+	for (; *p; p++) {
+		if (str) {
+			if (*p=='\\' && p[1]) p++;
+			else if (*p=='"') str=0;
+			continue;
+		}
+		if (*p=='"') str=1;
+		else if (*p=='{' || *p=='[') depth++;
+		else if ((*p=='}' || *p==']') && !--depth) {
+			out=malloc(p-s+2);
+			if (!out) return NULL;
+			memcpy(out,s,p-s+1);
+			out[p-s+1]=0;
+			return out;
+		}
+	}
+	return NULL;
+}
+
+static void bundle_name(char *name,int len)
+{
+	char *p;
+
+	snprintf(name,len,"%s.tlgb",okey.name);
+	for (p=name; *p; p++) if (!isalnum((unsigned char)*p) && *p!='.' && *p!='-' && *p!='_') *p='_';
+}
+
+static void bundle_save(void)
+{
+	char name[64],path[1024],msg[160],*acct;
+	const char *set;
+	FILE *fp;
+
+	bundle_name(name,sizeof(name));
+#ifdef TLG_WEB
+	snprintf(path,sizeof(path),"%s",name);	// relative to /game
+#else
+	snprintf(path,sizeof(path),"%s/%s",app_temp_dir(),name);
+#endif
+	read_fields();
+
+	fp=fopen(path,"wb");
+	if (!fp) {
+		snprintf(msg,sizeof(msg),"Could not write \"%s\".",name);
+		MessageBox(NULL,msg,"Error",MB_OK|MB_ICONSTOP);
+		return;
+	}
+	set=bundle_out ? skip_ws(bundle_out) : "";
+	acct=json_ascii(okey.name,strnlen(okey.name,sizeof(okey.name)));
+	fprintf(fp,"{\"tlgBundle\":1,\n\"account\":\"");
+	for (const char *a=acct ? acct : ""; *a; a++) {
+		if (*a=='"' || *a=='\\') fputc('\\',fp);
+		if ((unsigned char)*a>=32) fputc(*a,fp);
+	}
+	free(acct);
+	fprintf(fp,"\",\n\"character\":\"");
+	{	// what save_char writes, encoded in one go (base64 pads only at its very end)
+		unsigned char ch[sizeof(okey)+sizeof(pdata)];
+		memcpy(ch,&okey,sizeof(okey));
+		memcpy(ch+sizeof(okey),&pdata,sizeof(pdata));
+		b64_put(fp,ch,sizeof(ch));
+	}
+	fprintf(fp,"\",\n\"settings\":%s}\n",*set=='{' ? set : "{}");
+	fclose(fp);
+
+	snprintf(msg,sizeof(msg),"Saved as \"%s\": the character and its settings (volume and macros).",name);
+	MessageBox(NULL,msg,"Done",MB_OK);
+#ifdef TLG_WEB
+	web_download(path,name);
+#else
+	app_export_file(path,name);	// copies it
+#endif
+	unlink(path);
+}
+
+static void bundle_load(void)
+{
+	char path[1024],moa[1024],msg[160],*data,*set;
+	const char *p;
+	unsigned char *bin;
+	FILE *fp;
+	int len,n;
+
+#ifdef TLG_WEB
+	snprintf(path,sizeof(path),"/tmp/upload.tlgb");
+	snprintf(moa,sizeof(moa),"/tmp/bundle.moa");
+	if (!web_pick_file(path,".tlgb,.json")) return;
+#else
+	snprintf(path,sizeof(path),"%s/upload.tlgb",app_temp_dir());
+	snprintf(moa,sizeof(moa),"%s/bundle.moa",app_temp_dir());
+	if (!app_pick_file(path)) return;
+#endif
+
+	data=malloc(BUNDLE_MAX+1);
+	fp=data ? fopen(path,"rb") : NULL;
+	len=fp ? fread(data,1,BUNDLE_MAX,fp) : 0;
+	if (fp) fclose(fp);
+	unlink(path);
+	if (data) data[len]=0;
+
+	p=data ? skip_ws(data) : NULL;
+	if (!p || *p!='{' || !bundle_value(p,"tlgBundle") || !(p=bundle_value(p,"character")) || *p!='"') {
+		MessageBox(NULL,"That file is not a bundle. Bundles are the .tlgb files Save bundle writes; a character file (.moa) goes in with Load.","Load bundle",MB_OK|MB_ICONSTOP);
+		free(data);
+		return;
+	}
+
+	// the character: the .moa file it holds, then load_char() as for Load
+	n=sizeof(struct key)+sizeof(struct pdata);
+	bin=malloc(n);
+	len=bin ? b64_get(p+1,bin,n) : 0;
+	fp=len>=(int)sizeof(struct key) && len<=n ? fopen(moa,"wb") : NULL;
+	if (!fp) {
+		MessageBox(NULL,"The character in this bundle is damaged.","Load bundle",MB_OK|MB_ICONSTOP);
+		free(bin); free(data);
+		return;
+	}
+	fwrite(bin,1,len,fp);
+	fclose(fp);
+	free(bin);
+
+	if (load_char(NULL,moa)) {
+		// and its settings, for the interface to take
+		p=bundle_value(data,"settings");
+		set=p ? json_object(p) : NULL;
+		free(bundle_in);
+		bundle_in=set ? json_ascii(set,strlen(set)) : NULL;
+		free(set);
+		snprintf(msg,sizeof(msg),"Loaded %s%s.",okey.name,bundle_in ? " and its settings" : "");
+		launcher_set_text(IDC_STATUS,msg);
+	}
+	unlink(moa);
+	free(data);
+}
+#endif
+
 // redraws the login screen while socket.c waits for the server (browser build)
 static int launcher_active=0;
 
@@ -577,6 +845,19 @@ static void click(int id)
 			update_buttons();
 			return;
 
+#ifdef TLG_TOUCH
+		case IDC_SAVEBUNDLE:
+			bundle_save();
+			return;
+
+		case IDC_LOADBUNDLE:
+			bundle_load();
+			load_fields();
+			translate_okey2race(&race,&sex,&gamemode,&season);
+			update_buttons();
+			return;
+#endif
+
 		case IDC_PROD:
 			server_dev=0;
 			if (focus==F_HOST) focus=F_NAME;
@@ -691,8 +972,8 @@ EMSCRIPTEN_KEEPALIVE const char *web_login_state(void)
 	SDL_UnlockMutex(status_lock);
 
 	snprintf(out,sizeof(out),"{\"race\":%d,\"sex\":%d,\"gamemode\":%d,\"season\":%d,\"sound\":%d,\"shadow\":%d,"
-		 "\"dark\":%d,\"existing\":%d,\"busy\":%d,\"dev\":%d,\"display\":[%d,%d,%d,%d,%d],",
-		 race,sex,gamemode,season,opsound,opshadow,opdarkmode,okey.usnr!=0,so_status,server_dev,
+		 "\"dark\":%d,\"existing\":%d,\"busy\":%d,\"dev\":%d,\"bundle\":%d,\"display\":[%d,%d,%d,%d,%d],",
+		 race,sex,gamemode,season,opsound,opshadow,opdarkmode,okey.usnr!=0,so_status,server_dev,bundle_in!=NULL,
 		 pdata.show_proz,pdata.show_stats,pdata.hide,pdata.show_names,pdata.show_bars);
 	json_str(out,sizeof(out),"account",okey.name,0);
 	json_str(out,sizeof(out),"classname",class_name(),0);

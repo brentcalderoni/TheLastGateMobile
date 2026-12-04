@@ -583,6 +583,7 @@ data class LoginState(
 	val race: Int = 1, val sex: Int = 1, val gamemode: Int = 0, val season: Int = 1,
 	val sound: Boolean = false, val shadow: Boolean = false, val dark: Boolean = false, val existing: Boolean = false, val busy: Boolean = false,
 	val dev: Boolean = false,	// Server: the Dev one at host, not the live one
+	val bundle: Boolean = false,	// Load bundle brought settings: take them (webLoginBundleTake)
 	val account: String = "", val classname: String = "", val name: String = "", val pass: String = "", val desc: String = "", val status: String = "",
 	val host: String = "",
 	val display: List<Int> = listOf(0, 0, 0, 0, 0),	// show_proz, show_stats, hide, show_names, show_bars (as GameState.toggles)
@@ -594,6 +595,7 @@ data class LoginState(
 				race = int(o.opt("race")), sex = int(o.opt("sex")), gamemode = int(o.opt("gamemode")), season = int(o.opt("season")),
 				sound = int(o.opt("sound")) != 0, shadow = int(o.opt("shadow")) != 0, dark = int(o.opt("dark")) != 0,
 				existing = int(o.opt("existing")) != 0, busy = int(o.opt("busy")) != 0, dev = int(o.opt("dev")) != 0,
+				bundle = int(o.opt("bundle")) != 0,
 				account = str(o.opt("account")), classname = str(o.opt("classname")),
 				name = str(o.opt("name")), pass = str(o.opt("pass")), desc = str(o.opt("desc")), status = str(o.opt("status")),
 				host = str(o.opt("host")),
@@ -1449,7 +1451,10 @@ object GameModel {
 	fun pollLogin() {
 		val j = Native.webLoginState() ?: return
 		if (j != lastLogin) {
-			LoginState.parse(j)?.let { lastLogin = j; login = it }
+			LoginState.parse(j)?.let {
+				lastLogin = j; login = it
+				if (it.bundle) Native.webLoginBundleTake()?.let { b -> applyBundle(b) }
+			}
 		}
 	}
 
@@ -1477,7 +1482,30 @@ object GameModel {
 		Native.mobileType(text)
 	}
 
+	// ---------------------------------------------------------------- bundles: the settings that go with a character
+	// (launcher.c bundle_save / bundle_load). The same keys in every client (mobile-ui.js tlgBundleOut / In,
+	// GameModel.swift): here volume and macros: [{name, who, skills, unselect}].
+	// Only what this client has: a bundle from another one may hold more, which is left alone.
+	fun bundleSettings(): String =
+		JSONObject().put("volume", volume).put("macros", JSONArray(macros.map { it.toJson() })).toString()
+
+	fun applyBundle(json: String) {
+		val b = try { JSONObject(json) } catch (e: Exception) { return }
+		val e = Prefs.p.edit()
+		(b.opt("volume") as? Number)?.let { e.putInt("volume", it.toInt()) }
+		b.optJSONArray("macros")?.let { a ->
+			val list = try { List(a.length()) { MacroDef.fromJson(a.getJSONObject(it)) } } catch (x: Exception) { null }
+			if (list != null && list.size == MacroDef.defaults.size)
+				e.putString("macros", JSONArray(list.map { it.copy(name = it.name.take(24), skills = it.skills.take(MacroDef.MAX_SKILLS)).toJson() }).toString())
+		}
+		e.apply()
+		// read again from Prefs when next asked
+		_volume = null; _macros = null
+		Native.soundSetVolume(volume)
+	}
+
 	fun loginClick(id: Int) {
+		if (id == 96) Native.webLoginBundle(bundleSettings())	// Save bundle: the settings go with the character
 		Native.webLoginClick(id)
 		after(0.06) { pollLogin() }
 	}

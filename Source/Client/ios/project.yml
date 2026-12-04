@@ -109,10 +109,16 @@ targets:
           - UIInterfaceOrientationLandscapeRight
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationPortraitUpsideDown
-        # character files, so the Load picker can offer just those
+        # character files, so the Load picker can offer just those (and bundles, for Load bundle)
         UTImportedTypeDeclarations:
           - UTTypeIdentifier: com.thelastgate.character
             UTTypeDescription: The Last Gate Character
             UTTypeConformsTo: [public.data]
             UTTypeTagSpecification:
               public.filename-extension: [moa]
+          # bundles: a character and its settings (launcher.c bundle_save)
+          - UTTypeIdentifier: com.thelastgate.bundle
+            UTTypeDescription: The Last Gate Bundle
+            UTTypeConformsTo: [public.json]
+            UTTypeTagSpecification:
+              public.filename-extension: [tlgb]

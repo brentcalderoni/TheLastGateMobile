@@ -302,19 +302,20 @@ void save_options(void)
 	}
 }
 
-void load_char(HWND hwnd,char *name)
+// 1: loaded; 0: the player said no, or the file could not be read
+int load_char(HWND hwnd,char *name)
 {
 	int handle,n,flag=0;
 	char buf[256];
 
 	if (MessageBox(hwnd,load_msg,"Are you sure?",MB_YESNO|MB_ICONQUESTION|MB_APPLMODAL)!=IDYES)
-		return;
+		return 0;
 
 	handle=open(name,O_RDONLY|O_BINARY);
 	if (handle==-1) {
 		sprintf(buf,"Could not open file \"%s\".",name);
 		MessageBox(hwnd,buf,"Error",MB_OK|MB_ICONSTOP);
-		return;
+		return 0;
 	}
 
 	if (lseek(handle,0,SEEK_END)>(long) (sizeof(struct pdata)+sizeof(struct key))) flag=1;
@@ -341,6 +342,7 @@ void load_char(HWND hwnd,char *name)
 	close(handle);
 
 	pdata.changed=1;
+	return 1;
 }
 
 void save_char(HWND hwnd,char *name)

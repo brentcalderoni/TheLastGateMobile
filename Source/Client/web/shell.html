@@ -138,6 +138,8 @@
 			<button type="button" id="lg-start" data-id="1">Start</button>
 			<button type="button" data-id="20">Load</button>
 			<button type="button" data-id="39">Save</button>
+			<button type="button" data-id="95" title="A character and its settings (volume and macros), saved with Save bundle here or in the apps">Load bundle</button>
+			<button type="button" data-id="96" title="Your character and its settings (volume and macros) in one file, for this browser, the iOS app or the Android app">Save bundle</button>
 			<button type="button" data-id="41">Discord</button>
 			<button type="button" data-id="2">Quit</button>
 		</div>
@@ -198,12 +200,18 @@
 	/* ---------------- touch layout: login form (see web_login_* in launcher.c) ---------------- */
 	var loginTimer = null;
 
-	function loginClick(id) { if (Module._web_login_click) Module._web_login_click(id); }
+	function loginClick(id) {
+		// Save bundle: the interface's settings go into the file with the character (launcher.c bundle_save)
+		if (id === 96 && Module.ccall && Module.tlgBundleOut) Module.ccall('web_login_bundle', null, ['string'], [Module.tlgBundleOut()]);
+		if (Module._web_login_click) Module._web_login_click(id);
+	}
 
 	function loginState() {
 		if (!Module.ccall) return;
 		var s;
 		try { s = JSON.parse(Module.ccall('web_login_state', 'string', [], [])); } catch (e) { return; }
+		// Load bundle: its settings, for the interface to keep
+		if (s.bundle) { var b = Module.ccall('web_login_bundle_take', 'string', [], []); if (b && Module.tlgBundleIn) Module.tlgBundleIn(b); }
 		var setText = function (el, v) { if (document.activeElement !== el && el.value !== v) el.value = v; };
 		$('lg-account').textContent = s.account;
 		setText($('lg-name'), s.name);

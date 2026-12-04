@@ -2611,6 +2611,29 @@
 		}).catch(function () {});
 	}
 
+	/* ---------------- bundles: the settings that go with a character (launcher.c bundle_save / bundle_load) ----------------
+	 * The same keys in every client (GameModel.swift / .kt bundleSettings, applyBundle): here volume and
+	 *   macros: [{name, who, skills, unselect}]
+	 * Only what this client has: a bundle from another one may hold more, which is left alone. */
+	M.tlgBundleOut = function () {
+		return JSON.stringify({ volume: +cfg.volume, macros: cfg.macros });
+	};
+	M.tlgBundleIn = function (json) {
+		var b;
+		try { b = JSON.parse(json); } catch (e) { return; }
+		if (!b || typeof b !== 'object') return;
+		if (typeof b.volume === 'number') { cfg.volume = b.volume; store('volume', b.volume); }
+		if (Array.isArray(b.macros) && b.macros.length === MACRO_DEFAULTS.length) {
+			cfg.macros = b.macros.map(function (m, i) {
+				return m && typeof m.name === 'string' && Array.isArray(m.skills) ?
+					{ name: m.name.slice(0, 24), who: m.who | 0, skills: m.skills.map(Number).slice(0, 12), unselect: !!m.unselect } :
+					JSON.parse(JSON.stringify(MACRO_DEFAULTS[i]));
+			});
+			saveMacros();
+		}
+		setVolume();
+	};
+
 	function classic() {
 		M.tlgMobile = false;
 		if (M._web_set_mods) M._web_set_mods(0);
