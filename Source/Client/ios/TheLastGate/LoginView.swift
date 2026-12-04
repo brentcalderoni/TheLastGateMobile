@@ -11,9 +11,10 @@ struct LoginView: View {
 	@State private var name = ""
 	@State private var pass = ""
 	@State private var desc = ""
+	@State private var host = ""
 	@FocusState private var focus: Field?
 
-	enum Field: Int { case name = 0, pass, desc }
+	enum Field: Int { case name = 0, pass, desc, host }
 
 	var body: some View {
 		GeometryReader { g in
@@ -92,6 +93,26 @@ struct LoginView: View {
 				.modifier(FieldStyle(focused: focus == .desc))
 				.focused($focus, equals: .desc)
 				.onChange(of: desc) { m.loginSet(Field.desc.rawValue, String($0.prefix(150))) }
+			// the live server, or a dev one at the address typed (kept for next time)
+			label("Server")
+			HStack(spacing: 18) {
+				radio("Prod", on: !(s?.dev ?? false)) { m.loginClick(90) }
+				radio("Dev", on: s?.dev ?? false) {
+					m.loginClick(91)
+					DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { focus = .host }
+				}
+			}
+			if s?.dev ?? false {
+				TextField("IP or domain, :port optional", text: $host)
+					.modifier(FieldStyle(focused: focus == .host))
+					.focused($focus, equals: .host)
+					.keyboardType(.URL)
+					.textInputAutocapitalization(.never)
+					.autocorrectionDisabled()
+					.submitLabel(.go)
+					.onSubmit { m.loginClick(1) }
+					.onChange(of: host) { m.loginSet(Field.host.rawValue, String($0.prefix(80))) }
+			}
 		}
 	}
 
@@ -180,6 +201,7 @@ struct LoginView: View {
 		if focus != .name && name != s.name { name = s.name }
 		if focus != .pass && pass != s.pass { pass = s.pass }
 		if focus != .desc && desc != s.desc { desc = s.desc }
+		if focus != .host && host != s.host { host = s.host }
 	}
 
 	private func card<C: View>(@ViewBuilder _ content: () -> C) -> some View {

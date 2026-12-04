@@ -27,7 +27,8 @@ let origin = null;	// http://127.0.0.1:PORT once the server listens
 /* ------------------------------------------------------------ the server */
 
 async function startServer() {
-	const opts = { host: HOST, root: path.join(__dirname, 'dist'), 'max-clients': 16 };
+	// allow-dev: the login screen's Dev server choice (only this computer can reach this server)
+	const opts = { host: HOST, root: path.join(__dirname, 'dist'), 'max-clients': 16, 'allow-dev': true };
 	let server;
 	try {
 		server = await bridge.start(Object.assign({ port: PORT }, opts));

@@ -5,11 +5,14 @@
  * Serves the browser build of the client (web/dist, produced by
  * `make -f Makefile.web`) and bridges the client's WebSocket at /ws to the
  * game server's TCP port, since browsers can't open raw TCP connections.
- * The bridge only ever connects to the configured game server.
+ * The bridge only connects to the configured game server, unless started with
+ * --allow-dev: then the login screen's Dev server choice (/ws?host=H&port=P)
+ * goes to the address the player typed. Leave that off on a public server, or
+ * anyone could use it to reach any host from it.
  *
  *   node server.js [--port 8080] [--host 0.0.0.0] [--game-host tlg.abyss.codes]
  *                  [--game-port 5555] [--fallback-host thelastgate.ddns.net]
- *                  [--max-clients 50] [--root ./dist]
+ *                  [--max-clients 50] [--root ./dist] [--allow-dev]
  *
  * No npm packages needed (Node 18+). The desktop app (electron/) runs it
  * in-process through start().
@@ -30,6 +33,7 @@ const DEFAULTS = {
 	'fallback-host': 'thelastgate.ddns.net',	// MPROXY in common.h
 	'max-clients': 50,
 	root: path.join(__dirname, 'dist'),
+	'allow-dev': false,	// let the page pick a dev server (see above)
 };
 
 function log(...a) {
@@ -47,6 +51,7 @@ function start(options) {
 	opts.port = +opts.port;
 	opts['game-port'] = +opts['game-port'];
 	opts['max-clients'] = +opts['max-clients'];
+	opts['allow-dev'] = opts['allow-dev'] === true || opts['allow-dev'] === 'true' || opts['allow-dev'] === '1';
 	const ROOT = path.resolve(opts.root);
 	const log = opts.log === false ? () => {} : (opts.log || module.exports.log);
 
@@ -134,10 +139,35 @@ function start(options) {
 
 	server.on('upgrade', (req, sock, head) => {
 		const key = req.headers['sec-websocket-key'];
-		if (new URL(req.url, 'http://x').pathname !== '/ws' || !key ||
+		const url = new URL(req.url, 'http://x');
+		if (url.pathname !== '/ws' || !key ||
 		    (req.headers.upgrade || '').toLowerCase() !== 'websocket') {
 			sock.end('HTTP/1.1 400 Bad Request\r\n\r\n');
 			return;
+		}
+		// the login screen's Dev server: only when this server allows it
+		let dev = null;
+		if (url.searchParams.has('host')) {
+			const host = url.searchParams.get('host');
+			const port = +(url.searchParams.get('port') || opts['game-port']);
+			if (!opts['allow-dev']) {
+				log('refused dev server', host, '(start with --allow-dev to allow)');
+				sock.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+				return;
+			}
+			// only this server's own page (WebSockets ignore CORS: any site could otherwise use it as a relay)
+			let origin = '';
+			try { origin = new URL(req.headers.origin || '').host; } catch (e) { /* none */ }
+			if (!origin || (origin !== req.headers.host && origin !== req.headers['x-forwarded-host'])) {
+				log('refused dev server', host, 'for a page from', req.headers.origin || '(no origin)');
+				sock.end('HTTP/1.1 403 Forbidden\r\n\r\n');
+				return;
+			}
+			if (!/^[A-Za-z0-9.:_-]{1,80}$/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) {
+				sock.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+				return;
+			}
+			dev = { host, port };
 		}
 		if (clients >= opts['max-clients']) {
 			sock.end('HTTP/1.1 503 Service Unavailable\r\n\r\n');
@@ -165,14 +195,14 @@ function start(options) {
 			if (game) game.destroy();
 		}
 
-		function connectGame(host, isFallback) {
-			const g = net.connect({ host, port: opts['game-port'] });
+		function connectGame(host, isFallback, port = opts['game-port']) {
+			const g = net.connect({ host, port });
 			let connected = false;
 			g.setNoDelay(true);
 			g.on('connect', () => {
 				connected = true;
 				game = g;
-				log('bridge', who, '->', host + ':' + opts['game-port']);
+				log('bridge', who, '->', host + ':' + port);
 				for (const p of pending) g.write(p);
 				pending = null;
 			});
@@ -192,7 +222,8 @@ function start(options) {
 			});
 			g.on('close', () => { if (connected) close('game server closed'); });
 		}
-		connectGame(opts['game-host'], false);
+		if (dev) connectGame(dev.host, true, dev.port);	// no fallback for a dev server
+		else connectGame(opts['game-host'], false);
 
 		sock.on('data', (d) => {
 			buf = Buffer.concat([buf, d]);
@@ -247,7 +278,8 @@ function start(options) {
 			const port = server.address().port;
 			log(`The Last Gate web client on http://${opts.host === '0.0.0.0' ? 'localhost' : opts.host}:${port}/`);
 			log(`bridging /ws to ${opts['game-host']}:${opts['game-port']}` +
-			    (opts['fallback-host'] ? ` (fallback ${opts['fallback-host']})` : ''));
+			    (opts['fallback-host'] ? ` (fallback ${opts['fallback-host']})` : '') +
+			    (opts['allow-dev'] ? ', or to a dev server the page asks for' : ''));
 			if (!fs.existsSync(path.join(ROOT, 'index.html')))
 				log(`warning: ${ROOT}/index.html not found - build it with: make -f Makefile.web`);
 			resolve(server);
@@ -265,7 +297,8 @@ if (require.main === module) {
 			console.error('unknown option: ' + process.argv[i]);
 			process.exit(1);
 		}
-		opts[m[1]] = m[2] !== undefined ? m[2] : process.argv[++i];
+		if (m[1] === 'allow-dev' && m[2] === undefined) opts[m[1]] = true;	// a switch
+		else opts[m[1]] = m[2] !== undefined ? m[2] : process.argv[++i];
 	}
 	start(opts).catch((e) => {
 		console.error(e.message);

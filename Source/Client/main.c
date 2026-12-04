@@ -55,6 +55,8 @@ int quit=0;
 char host_addr[84]={MHOST};
 char host_proxy[84]={MPROXY};
 int host_port=5555;
+int server_dev=0;		// the login screen's Server choice: 0 Prod (the above), 1 Dev
+char dev_host[84]="";		// the Dev server, "host" or "host:port"; kept in TLG.dat
 
 extern char path[];
 extern int tricky_flag;

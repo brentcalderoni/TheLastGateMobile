@@ -51,6 +51,8 @@ extern short screen_renderdist;
 extern char host_addr[];
 extern char host_proxy[];
 extern int host_port;
+extern int server_dev;
+extern char dev_host[84];
 
 extern struct key okey;
 extern int do_exit;
@@ -319,6 +321,55 @@ int so_login(unsigned char *buf, HWND hwnd)
 
 void convert(HWND hwnd);
 
+/* Points host_addr / host_port at the server chosen on the login screen:
+ * Prod is the live server (MHOST, the MPROXY fallback, the -p port), Dev the
+ * address typed beside it ("host", "host:port" or "[ipv6]:port"). Returns 0,
+ * saying why on the status line, when Dev has no usable address. */
+static int server_choose(HWND hwnd)
+{
+	static int prod_port=0;
+	char buf[84],*host,*p;
+	int n,port;
+
+	if (!prod_port) prod_port=host_port;	// as the command line left it
+
+	if (!server_dev) {
+		strcpy(host_addr,MHOST);
+		strcpy(host_proxy,MPROXY);
+		host_port=prod_port;
+		return 1;
+	}
+
+	for (p=dev_host; isspace((unsigned char)*p); p++) ;
+	strncpy(buf,p,sizeof(buf)-1); buf[sizeof(buf)-1]=0;
+	for (n=strlen(buf); n && isspace((unsigned char)buf[n-1]); n--) buf[n-1]=0;
+
+	host=buf; port=prod_port;
+	if (buf[0]=='[' && (p=strchr(buf,']'))) {	// [::1]:5555
+		*p++=0; host=buf+1;
+		if (*p==':') port=atoi(p+1);
+	} else if ((p=strchr(buf,':')) && !strchr(p+1,':')) {	// host:port (more colons: a bare IPv6 address)
+		*p=0; port=atoi(p+1);
+	}
+	if (!host[0]) {
+		SetDlgItemText(hwnd,IDC_STATUS,"STATUS: ERROR: Type the dev server's address (host or host:port) next to Dev");
+		return 0;
+	}
+	if (port<1 || port>65535) {
+		SetDlgItemText(hwnd,IDC_STATUS,"STATUS: ERROR: The dev server's port must be 1 to 65535");
+		return 0;
+	}
+
+	strcpy(host_addr,host);	// both 84 bytes
+	host_port=port;
+#if defined(TLG_WEB) || defined(TLG_APP)
+	host_proxy[0]=0;	// no fallback: a dev server is the one asked for or none
+#else
+	strcpy(host_proxy,host);	// the Win32 / Linux connect below always tries a "proxy" too
+#endif
+	return 1;
+}
+
 void so_connect(HWND hwnd)
 {
 #ifndef TLG_SDL
@@ -333,6 +384,7 @@ void so_connect(HWND hwnd)
 	int useproxy=0;
 
 	if (so_status) return;
+	if (!server_choose(hwnd)) return;
 	so_status=1;
 
 	//convert(hwnd); return;
@@ -350,17 +402,19 @@ void so_connect(HWND hwnd)
 
 #ifdef TLG_WEB
 	// browser: a WebSocket to the page's server, which bridges to the game server
-	SetDlgItemText(hwnd,IDC_STATUS,"STATUS: Connecting to server");
-	sock=web_connect();
+	SetDlgItemText(hwnd,IDC_STATUS,server_dev ? "STATUS: Connecting to the dev server" : "STATUS: Connecting to server");
+	sock=server_dev ? web_connect(host_addr,host_port) : web_connect(NULL,0);
 	if (sock==-1) {
-		SetDlgItemText(hwnd,IDC_STATUS,"STATUS: ERROR: Could not establish connection");
+		SetDlgItemText(hwnd,IDC_STATUS,server_dev ? "STATUS: ERROR: Could not reach the dev server. The page's own server must "
+			       "allow dev servers (node web/server.js --allow-dev; the desktop app does)." :
+			       "STATUS: ERROR: Could not establish connection");
 		so_status=0;
 		return;
 	}
 #elif defined(TLG_APP)
 	// iOS: getaddrinfo (IPv6 / NAT64 networks too) and a non-blocking connect
 	// that keeps the app responsive (ios.c); the proxy host if the game host fails
-	SetDlgItemText(hwnd,IDC_STATUS,"STATUS: Connecting to server");
+	SetDlgItemText(hwnd,IDC_STATUS,server_dev ? "STATUS: Connecting to the dev server" : "STATUS: Connecting to server");
 	sock=app_tcp_connect(host_addr,host_port);
 	if (sock==-1 && host_proxy[0]) {
 		SetDlgItemText(hwnd,IDC_STATUS,"STATUS: Connecting to server by proxy");

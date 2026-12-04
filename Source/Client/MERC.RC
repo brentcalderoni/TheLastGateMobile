@@ -2,12 +2,12 @@
 
 CURSOR_1 CURSOR "mouse.cur"
 
-OPTIONS DIALOG 20, 20, 251, 251
+OPTIONS DIALOG 20, 20, 251, 267
 STYLE DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
 CAPTION "Game Setup"
 FONT 8, "MS Sans Serif"
 {
-	CONTROL         "",                   IDX_FRAME,        4,   4, 244, 244    // Outer border box
+	CONTROL         "",                   IDX_FRAME,        4,   4, 244, 260    // Outer border box
 	
 	LTEXT           "New Account",        IDC_RNAME,       12,  12, 136,   8
 	DEFPUSHBUTTON   "Create New Account", IDC_NEW,        152,   8,  88,  14
@@ -50,14 +50,19 @@ FONT 8, "MS Sans Serif"
 	AUTOCHECKBOX    "Sound Effects",      IDC_DOSOUND,    176, 148,  60,  12
 	CHECKBOX        "Dark GUI",           IDC_DODARKMODE, 176, 160,  60,  12
 	
-	CONTROL         "",                   IDX_FRAME,       12, 190, 229,  32    // Inner STATUS box
-	LTEXT           "STATUS: OK",         IDC_STATUS,      16, 194, 221,  27
+	LTEXT           "Server:",            -1,              14, 188,  28,   8
+	AUTORADIOBUTTON "Prod",               IDC_PROD,        44, 186,  30,  12
+	AUTORADIOBUTTON "Dev",                IDC_DEV,         76, 186,  26,  12
+	EDITTEXT                              IDC_HOST,       104, 186, 137,  12, ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP
+
+	CONTROL         "",                   IDX_FRAME,       12, 206, 229,  32    // Inner STATUS box
+	LTEXT           "STATUS: OK",         IDC_STATUS,      16, 210, 221,  27
 	
-	DEFPUSHBUTTON   "&Start",             IDOK,             8, 228,  36,  14
-	DEFPUSHBUTTON   "&Load",              IDC_LOAD,        48, 228,  36,  14
-	DEFPUSHBUTTON   "S&ave",              IDC_SAVE,        88, 228,  36,  14
-	DEFPUSHBUTTON   "&Discord",           IDC_NEWS,       142, 228,  48,  14
-	DEFPUSHBUTTON   "&Quit",              IDCANCEL,       208, 228,  36,  14
+	DEFPUSHBUTTON   "&Start",             IDOK,             8, 244,  36,  14
+	DEFPUSHBUTTON   "&Load",              IDC_LOAD,        48, 244,  36,  14
+	DEFPUSHBUTTON   "S&ave",              IDC_SAVE,        88, 244,  36,  14
+	DEFPUSHBUTTON   "&Discord",           IDC_NEWS,       142, 244,  48,  14
+	DEFPUSHBUTTON   "&Quit",              IDCANCEL,       208, 244,  36,  14
 	
 	/* Unused */
 	

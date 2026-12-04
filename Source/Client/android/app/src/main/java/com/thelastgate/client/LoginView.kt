@@ -83,7 +83,7 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.max
 
 /** the login fields, numbered as web_login_set() wants them */
-private enum class LoginInput(val raw: Int) { NAME(0), PASS(1), DESC(2) }
+private enum class LoginInput(val raw: Int) { NAME(0), PASS(1), DESC(2), HOST(3) }
 
 @Composable
 fun LoginView() {
@@ -92,9 +92,12 @@ fun LoginView() {
 	var name by remember { mutableStateOf("") }
 	var pass by remember { mutableStateOf("") }
 	var desc by remember { mutableStateOf("") }
+	var host by remember { mutableStateOf("") }
 	var focus by remember { mutableStateOf<LoginInput?>(null) }
 	val focusManager = LocalFocusManager.current
 	val passFocus = remember { FocusRequester() }
+	val hostFocus = remember { FocusRequester() }
+	var wantHostFocus by remember { mutableStateOf(false) }
 
 	// the game's values, except in the field being typed into
 	fun sync(s: LoginState?) {
@@ -102,6 +105,7 @@ fun LoginView() {
 		if (focus != LoginInput.NAME && name != s.name) name = s.name
 		if (focus != LoginInput.PASS && pass != s.pass) pass = s.pass
 		if (focus != LoginInput.DESC && desc != s.desc) desc = s.desc
+		if (focus != LoginInput.HOST && host != s.host) host = s.host
 	}
 	LaunchedEffect(s) { sync(s) }
 
@@ -168,6 +172,35 @@ fun LoginView() {
 				singleLine = false,
 				height = 66f,
 			)
+			// the live server, or a dev one at the address typed (kept for next time)
+			LoginLabel("Server")
+			Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+				LoginRadio("Prod", on = !(s?.dev ?: false)) { m.loginClick(90) }
+				LoginRadio("Dev", on = s?.dev ?: false) { m.loginClick(91); wantHostFocus = true }
+			}
+			if (s?.dev == true) {
+				Box {
+					LoginField(
+						host, focused = focus == LoginInput.HOST,
+						onChange = { host = it; m.loginSet(LoginInput.HOST.raw, it.take(80)) },
+						modifier = Modifier.focusRequester(hostFocus).tracksFocus(LoginInput.HOST),
+						keyboard = KeyboardOptions(
+							capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false,
+							keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go,
+						),
+						actions = KeyboardActions(onGo = { focusManager.clearFocus(); m.loginClick(1) }),
+					)
+					if (host.isEmpty()) {
+						Text(
+							"IP or domain, :port optional", fontSize = 16.sp, color = Theme.dim,
+							modifier = Modifier.padding(horizontal = 11.dp, vertical = 10.dp),
+						)
+					}
+				}
+				LaunchedEffect(wantHostFocus) {
+					if (wantHostFocus) { wantHostFocus = false; hostFocus.requestFocus() }
+				}
+			}
 		}
 	}
 

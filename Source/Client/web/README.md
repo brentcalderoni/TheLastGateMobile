@@ -35,7 +35,13 @@ that came with this source (`Resources/Packaged Files`) instead, as `TLG_GAME_DA
 
 Options: `--port 8080`, `--host 0.0.0.0`, `--game-host tlg.abyss.codes`, `--game-port 5555`,
 `--fallback-host thelastgate.ddns.net` (tried if the game host is unreachable; `''` to disable),
-`--max-clients 50`, `--root web/dist`. Node 18+, no npm packages.
+`--max-clients 50`, `--root web/dist`, `--allow-dev`. Node 18+, no npm packages.
+
+**Dev server:** the login screen's **Server** choice is *Prod* (the game host above) or *Dev*, with a box
+for an IP or domain (`host` or `host:port`, port 5555 if left out); the address is kept for next time.
+In the browser the page's own server makes that connection, so it does so only when started with
+`--allow-dev`, and only for its own page. Leave it off on a public server: it would let anyone reach any
+host through it. The desktop app allows it (its server only listens on 127.0.0.1).
 
 For use over the internet, put it behind HTTPS (e.g. a reverse proxy such as Caddy or nginx);
 the page connects with `wss://` automatically when loaded over HTTPS.

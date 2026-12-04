@@ -2,7 +2,8 @@
  * web.c - browser (Emscripten) platform layer, used with -DTLG_WEB.
  *
  * - Networking: one WebSocket to /ws on the page's own server, which bridges
- *   it to the game server's TCP port (web/server.js). socket.c's send()/recv()
+ *   it to the game server's TCP port (web/server.js), or to the login
+ *   screen's Dev server when the page's server allows it. socket.c's send()/recv()
  *   are mapped onto web_send()/web_recv() in platform.h.
  * - Storage: TLG.dat and the unique ID live in /persist, an IndexedDB-backed
  *   folder, so settings survive page reloads.
@@ -36,8 +37,10 @@ void web_wait(int ms)
 
 /* ------------------------------------------------------------ websocket */
 
-EM_JS(void, js_ws_open, (void), {
+EM_JS(void, js_ws_open, (const char *host, int port), {
 	var url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws';
+	// a dev server: the page's server bridges to it if it allows that (server.js --allow-dev)
+	if (host) url += '?host=' + encodeURIComponent(UTF8ToString(host)) + '&port=' + port;
 	var s = { queue: [], qoff: 0, state: 0 };
 	Module.tlgSock = s;
 	try {
@@ -82,11 +85,11 @@ EM_JS(int, js_ws_recv, (void *buf, int len), {
 
 #define WEB_SOCK 1000	// dummy descriptor handed to socket.c
 
-int web_connect(void)
+int web_connect(const char *host,int port)
 {
 	int n;
 
-	js_ws_open();
+	js_ws_open(host,port);
 	for (n=0; n<15000/20 && js_ws_state()==0; n++) web_wait(20);
 
 	return js_ws_state()==1 ? WEB_SOCK : -1;

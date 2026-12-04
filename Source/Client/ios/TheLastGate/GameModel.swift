@@ -477,7 +477,8 @@ enum ItemSource: Equatable {
 struct LoginState {
 	var race = 1, sex = 1, gamemode = 0, season = 1
 	var sound = false, shadow = false, dark = false, existing = false, busy = false
-	var account = "", classname = "", name = "", pass = "", desc = "", status = ""
+	var dev = false	// Server: the Dev one at host, not the live one
+	var account = "", classname = "", name = "", pass = "", desc = "", status = "", host = ""
 	var display = [0, 0, 0, 0, 0]	// show_proz, show_stats, hide, show_names, show_bars (as GameState.toggles)
 
 	init?(json: String) {
@@ -485,9 +486,9 @@ struct LoginState {
 		      let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
 		race = int(o["race"]); sex = int(o["sex"]); gamemode = int(o["gamemode"]); season = int(o["season"])
 		sound = int(o["sound"]) != 0; shadow = int(o["shadow"]) != 0; dark = int(o["dark"]) != 0
-		existing = int(o["existing"]) != 0; busy = int(o["busy"]) != 0
+		existing = int(o["existing"]) != 0; busy = int(o["busy"]) != 0; dev = int(o["dev"]) != 0
 		account = str(o["account"]); classname = str(o["classname"])
-		name = str(o["name"]); pass = str(o["pass"]); desc = str(o["desc"]); status = str(o["status"])
+		name = str(o["name"]); pass = str(o["pass"]); desc = str(o["desc"]); status = str(o["status"]); host = str(o["host"])
 		display = ints(o["display"])
 	}
 }

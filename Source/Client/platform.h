@@ -187,7 +187,7 @@ void web_sleep(int ms);
 extern unsigned int web_last_yield;	/* SDL_GetTicks() of the last time the browser got a turn */
 
 /* socket.c's TCP connection becomes a WebSocket to the page's server */
-int  web_connect(void);
+int  web_connect(const char *host, int port);	// host NULL: the page server's own game server
 int  web_send(const void *buf, int len);
 int  web_recv(void *buf, int len);
 void web_wait(int ms);

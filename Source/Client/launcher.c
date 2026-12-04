@@ -21,6 +21,8 @@ extern int race,sex,gamemode,season;
 extern int domusic,dosound,do_shadow,do_darkmode;
 extern int screen_width,screen_height;
 extern short screen_windowed;
+extern int server_dev;
+extern char dev_host[84];
 
 void dd_showbar(int xf,int yf,int xs,int ys,unsigned short col);
 void dd_showbox(int xf,int yf,int xs,int ys,unsigned short col);
@@ -41,14 +43,14 @@ static SDL_atomic_t login_done;
 
 static int opsound,opshadow,opdarkmode;
 
-enum { F_NAME, F_PASS, F_DESC, F_COUNT };
+enum { F_NAME, F_PASS, F_DESC, F_HOST, F_COUNT };	// F_HOST: the Dev server's address
 static char fname[80],fpass[16],fdesc[160];
 static int focus=F_NAME;
-static const int field_max[F_COUNT]={ 38, 14, 150 };
+static const int field_max[F_COUNT]={ 38, 14, 150, 80 };
 
 static char *field_buf(int f)
 {
-	return f==F_NAME ? fname : f==F_PASS ? fpass : fdesc;
+	return f==F_NAME ? fname : f==F_PASS ? fpass : f==F_DESC ? fdesc : dev_host;
 }
 
 void launcher_set_text(int id,const char *text)
@@ -269,14 +271,22 @@ static void draw(void)
 	checkbox(IDC_DOSOUND,   x+4,y+78,"Sound Effects",opsound);
 	checkbox(IDC_DODARKMODE,x+4,y+94,"Dark GUI",opdarkmode);
 
+	// server: the live one, or a dev server at the address typed (kept for next time)
+	x=PX+16; y=PY+314;
+	text(x,y+5,FONT_TEXT,"Server:");
+	radio(IDC_PROD,x+52,y+5,"Prod",!server_dev,1);
+	radio(IDC_DEV,x+112,y+5,"Dev",server_dev,1);
+	if (server_dev) field(F_HOST,x+168,y,PW-32-168,1);
+	else text(x+168,y+5,FONT_DIM,dev_host[0] ? dev_host : "host or host:port");
+
 	// status box
-	x=PX+16; y=PY+330;
-	dd_showbar(x,y,PW-32,140,COL_FIELD);
-	dd_showbox(x,y,PW-32,140,COL_FRAME);
+	x=PX+16; y=PY+344;
+	dd_showbar(x,y,PW-32,126,COL_FIELD);
+	dd_showbox(x,y,PW-32,126,COL_FRAME);
 	SDL_LockMutex(status_lock);
 	snprintf(buf,sizeof(buf),"%s",status);
 	SDL_UnlockMutex(status_lock);
-	wrapped(x+8,y+8,(PW-48)/6,10,strstr(buf,"ERROR") ? FONT_ERR : FONT_TEXT,buf,1);
+	wrapped(x+8,y+8,(PW-48)/6,9,strstr(buf,"ERROR") ? FONT_ERR : FONT_TEXT,buf,1);
 
 	// buttons
 	y=PY+PH-36;
@@ -567,6 +577,17 @@ static void click(int id)
 			update_buttons();
 			return;
 
+		case IDC_PROD:
+			server_dev=0;
+			if (focus==F_HOST) focus=F_NAME;
+			save_options();
+			return;
+		case IDC_DEV:
+			server_dev=1;
+			focus=F_HOST;
+			save_options();
+			return;
+
 		case IDC_DOSOUND:    opsound=1-opsound; return;
 		case IDC_DOSHADOW:   opshadow=1-opshadow; return;
 		case IDC_DODARKMODE: opdarkmode=1-opdarkmode; return;
@@ -644,7 +665,7 @@ EMSCRIPTEN_KEEPALIVE void web_login_set(int f,const char *text)
 	for (; *text && n<field_max[f]; text++)
 		if ((unsigned char)*text>=32 && (unsigned char)*text<127) buf[n++]=*text;
 	buf[n]=0;
-	if (f!=F_PASS) pdata.changed=1;
+	if (f!=F_PASS && f!=F_HOST) pdata.changed=1;
 }
 
 static void json_str(char *out,int len,const char *key,const char *val,int last)
@@ -670,14 +691,15 @@ EMSCRIPTEN_KEEPALIVE const char *web_login_state(void)
 	SDL_UnlockMutex(status_lock);
 
 	snprintf(out,sizeof(out),"{\"race\":%d,\"sex\":%d,\"gamemode\":%d,\"season\":%d,\"sound\":%d,\"shadow\":%d,"
-		 "\"dark\":%d,\"existing\":%d,\"busy\":%d,\"display\":[%d,%d,%d,%d,%d],",
-		 race,sex,gamemode,season,opsound,opshadow,opdarkmode,okey.usnr!=0,so_status,
+		 "\"dark\":%d,\"existing\":%d,\"busy\":%d,\"dev\":%d,\"display\":[%d,%d,%d,%d,%d],",
+		 race,sex,gamemode,season,opsound,opshadow,opdarkmode,okey.usnr!=0,so_status,server_dev,
 		 pdata.show_proz,pdata.show_stats,pdata.hide,pdata.show_names,pdata.show_bars);
 	json_str(out,sizeof(out),"account",okey.name,0);
 	json_str(out,sizeof(out),"classname",class_name(),0);
 	json_str(out,sizeof(out),"name",fname,0);
 	json_str(out,sizeof(out),"pass",fpass,0);
 	json_str(out,sizeof(out),"desc",fdesc,0);
+	json_str(out,sizeof(out),"host",dev_host,0);
 	json_str(out,sizeof(out),"status",st,1);
 	strcat(out,"}");
 
@@ -696,7 +718,7 @@ static void type_text(const char *s)
 		if (len>=field_max[focus]) break;
 		buf[len++]=*s;
 		buf[len]=0;
-		if (focus!=F_PASS) pdata.changed=1;
+		if (focus!=F_PASS && focus!=F_HOST) pdata.changed=1;
 	}
 }
 
@@ -758,7 +780,8 @@ void options(void)
 				case SDL_KEYDOWN:
 					switch (ev.key.keysym.sym) {
 						case SDLK_TAB:
-							focus=(focus+((ev.key.keysym.mod&KMOD_SHIFT) ? F_COUNT-1 : 1))%F_COUNT;
+							do focus=(focus+((ev.key.keysym.mod&KMOD_SHIFT) ? F_COUNT-1 : 1))%F_COUNT;
+							while (focus==F_HOST && !server_dev);	// only while Dev is chosen
 							if (focus==F_DESC && !okey.usnr && race<4) autogen_description();
 							break;
 						case SDLK_BACKSPACE:

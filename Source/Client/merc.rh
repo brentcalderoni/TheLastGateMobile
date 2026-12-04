@@ -62,4 +62,8 @@ produced by Borland Resource Workshop
 #define IDC_SEASON         85
 #define IDC_LEGACY         86
 
+#define IDC_PROD           90
+#define IDC_DEV            91
+#define IDC_HOST           92
+
 #define IDX_FRAME          -1, "static", SS_BLACKFRAME | WS_CHILD | WS_VISIBLE

@@ -49,6 +49,7 @@
 	#login .opt { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 15px; }
 	#login .opt input { width: 20px; height: 20px; accent-color: var(--accent); margin: 0; }
 	#login .opt.dis { color: #5c5648; }
+	#login .srv { display: flex; gap: 14px; }
 	#login .acct { font-size: 15px; }
 	#login .acct b { color: var(--accent); font-weight: 600; }
 	#login #lg-status {
@@ -86,6 +87,13 @@
 			<input id="lg-pass" class="txt" type="password" maxlength="14" autocomplete="current-password" data-f="1">
 			<label class="f" for="lg-desc">Description</label>
 			<textarea id="lg-desc" class="txt" maxlength="150" data-f="2"></textarea>
+			<label class="f">Server</label>
+			<div class="srv">
+				<label class="opt"><input type="radio" name="lg-srv" data-id="90" data-v="0">Prod</label>
+				<label class="opt"><input type="radio" name="lg-srv" data-id="91" data-v="1">Dev</label>
+			</div>
+			<input id="lg-host" class="txt hidden" type="text" maxlength="80" placeholder="IP or domain, :port optional"
+				autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" inputmode="url" data-f="3">
 		</div>
 
 		<div class="card opts">
@@ -201,6 +209,7 @@
 		setText($('lg-name'), s.name);
 		setText($('lg-pass'), s.pass);
 		setText($('lg-desc'), s.desc);
+		setText($('lg-host'), s.host || '');
 		var check = function (name, v) {
 			document.querySelectorAll('input[name=' + name + ']').forEach(function (r) { r.checked = +r.dataset.v === v; });
 		};
@@ -208,6 +217,8 @@
 		check('lg-season', s.season);
 		check('lg-race', s.race);
 		check('lg-sex', s.sex);
+		check('lg-srv', s.dev ? 1 : 0);
+		$('lg-host').classList.toggle('hidden', !s.dev);
 		var arch = s.race >= 4;
 		$('lg-classes').classList.toggle('hidden', arch);
 		$('lg-arch').classList.toggle('hidden', !arch);
@@ -241,6 +252,11 @@
 		});
 	});
 	$('lg-pass').addEventListener('keydown', function (e) { if (e.key === 'Enter') loginClick(1); });
+	$('lg-host').addEventListener('keydown', function (e) { if (e.key === 'Enter') loginClick(1); });
+	// picking Dev: straight to its address
+	document.querySelector('#login [data-id="91"]').addEventListener('click', function () {
+		setTimeout(function () { $('lg-host').focus(); }, 80);
+	});
 </script>
 <script src="mobile-ui.js"></script>
 {{{ SCRIPT }}}

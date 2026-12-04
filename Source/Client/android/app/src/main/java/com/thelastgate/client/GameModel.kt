@@ -535,7 +535,9 @@ fun nextId(): Long = ++idCounter
 data class LoginState(
 	val race: Int = 1, val sex: Int = 1, val gamemode: Int = 0, val season: Int = 1,
 	val sound: Boolean = false, val shadow: Boolean = false, val dark: Boolean = false, val existing: Boolean = false, val busy: Boolean = false,
+	val dev: Boolean = false,	// Server: the Dev one at host, not the live one
 	val account: String = "", val classname: String = "", val name: String = "", val pass: String = "", val desc: String = "", val status: String = "",
+	val host: String = "",
 	val display: List<Int> = listOf(0, 0, 0, 0, 0),	// show_proz, show_stats, hide, show_names, show_bars (as GameState.toggles)
 ) {
 	companion object {
@@ -544,9 +546,10 @@ data class LoginState(
 			return LoginState(
 				race = int(o.opt("race")), sex = int(o.opt("sex")), gamemode = int(o.opt("gamemode")), season = int(o.opt("season")),
 				sound = int(o.opt("sound")) != 0, shadow = int(o.opt("shadow")) != 0, dark = int(o.opt("dark")) != 0,
-				existing = int(o.opt("existing")) != 0, busy = int(o.opt("busy")) != 0,
+				existing = int(o.opt("existing")) != 0, busy = int(o.opt("busy")) != 0, dev = int(o.opt("dev")) != 0,
 				account = str(o.opt("account")), classname = str(o.opt("classname")),
 				name = str(o.opt("name")), pass = str(o.opt("pass")), desc = str(o.opt("desc")), status = str(o.opt("status")),
+				host = str(o.opt("host")),
 				display = ints(o.opt("display")),
 			)
 		}

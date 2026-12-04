@@ -68,6 +68,8 @@ extern int do_alpha;
 extern int do_shadow;
 extern int do_darkmode;
 extern int gamma;
+extern int server_dev;
+extern char dev_host[84];
 
 extern int screen_width, screen_height, screen_tilexoff, screen_tileyoff, screen_viewsize, view_subedges;
 //extern int screen_overlay_sprite;
@@ -244,6 +246,10 @@ void load_options(void)
 		if (read(handle,&screen_windowed,sizeof(screen_windowed))!=sizeof(screen_windowed)) screen_windowed=1;
 		if (read(handle,&do_darkmode,sizeof(do_darkmode))!=sizeof(do_darkmode)) do_darkmode=0;
 		if (read(handle,&n,sizeof(n))!=sizeof(n)) n=0;	// an unused slot, kept so TLG.dat keeps its layout
+		if (read(handle,&server_dev,sizeof(server_dev))!=sizeof(server_dev)) server_dev=0;
+		if (read(handle,dev_host,sizeof(dev_host))!=sizeof(dev_host)) dev_host[0]=0;
+		dev_host[sizeof(dev_host)-1]=0;
+		server_dev=server_dev==1;
 		close(handle);
 	} else flag=1;
 	
@@ -255,6 +261,7 @@ void load_options(void)
 		memset(hist_len,0,sizeof(hist_len));
 		memset(words,0,sizeof(words));
 		domusic=0; dosound=1; do_alpha=0; do_shadow=1; screen_windowed=1; do_darkmode=0; gamma=5000;
+		server_dev=0; dev_host[0]=0;
 		memset(&pdata,0,sizeof(pdata));
 		pdata.show_names=1;
 		pdata.hide=1;
@@ -289,6 +296,8 @@ void save_options(void)
 		write(handle,&screen_windowed,sizeof(screen_windowed));
 		write(handle,&do_darkmode,sizeof(do_darkmode));
 		write(handle,&unused,sizeof(unused));	// an unused slot, kept so TLG.dat keeps its layout
+		write(handle,&server_dev,sizeof(server_dev));
+		write(handle,dev_host,sizeof(dev_host));
 		close(handle);
 	}
 }
@@ -631,12 +640,20 @@ void update_gamemode(HWND hwnd)
 	if (season == 1) CheckRadioButton(hwnd,IDC_SEASON,IDC_LEGACY,IDC_SEASON);
 }
 
+// the Server choice: Prod (the live server) or Dev (the address typed beside it)
+static void update_server(HWND hwnd)
+{
+	CheckRadioButton(hwnd,IDC_PROD,IDC_DEV,server_dev ? IDC_DEV : IDC_PROD);
+	EnableWindow(GetDlgItem(hwnd,IDC_HOST),server_dev);
+}
+
 void update_buttons(HWND hwnd)
 {
 	update_alpha(hwnd);
 	update_race(hwnd);
 	update_screenmode(hwnd);
 	update_gamemode(hwnd);
+	update_server(hwnd);	// the dialog's radio buttons are one group: each click unchecks the rest
 }
 
 #pragma argsused
@@ -672,6 +689,7 @@ APIENTRY OptionsProc(HWND hwnd,UINT message,WPARAM wParam,LPARAM lParam)
 
 			GetDlgItemText(hwnd,IDC_CNAME,pdata.cname,79);
 			GetDlgItemText(hwnd,IDC_DESC,pdata.desc,149);
+			GetDlgItemText(hwnd,IDC_HOST,dev_host,80);
 
 			save_options();
 			EndDialog(hwnd,0);
@@ -703,6 +721,7 @@ APIENTRY OptionsProc(HWND hwnd,UINT message,WPARAM wParam,LPARAM lParam)
 					GetDlgItemText(hwnd,IDC_CNAME,pdata.cname,79);
 					GetDlgItemText(hwnd,IDC_DESC,pdata.desc,158);
 					GetDlgItemText(hwnd,IDC_PASS,passwd,15);
+					GetDlgItemText(hwnd,IDC_HOST,dev_host,80);
 					
 					if (race==0||sex==0)
 					{
@@ -755,6 +774,7 @@ APIENTRY OptionsProc(HWND hwnd,UINT message,WPARAM wParam,LPARAM lParam)
 
 					GetDlgItemText(hwnd,IDC_CNAME,pdata.cname,79);
 					GetDlgItemText(hwnd,IDC_DESC,pdata.desc,149);
+					GetDlgItemText(hwnd,IDC_HOST,dev_host,80);
 
 					save_options();
 					EndDialog(hwnd,0);
@@ -810,6 +830,16 @@ APIENTRY OptionsProc(HWND hwnd,UINT message,WPARAM wParam,LPARAM lParam)
 				/*case IDC_DOMUSIC:
 					opmusic=1-opmusic; CheckDlgButton(hwnd,IDC_DOMUSIC,opmusic);
 					return 1;*/
+				case IDC_PROD:
+					server_dev=0;
+					update_buttons(hwnd);
+					return 1;
+				case IDC_DEV:
+					server_dev=1;
+					update_buttons(hwnd);
+					SetFocus(GetDlgItem(hwnd,IDC_HOST));
+					return 1;
+
 				case IDC_DOSOUND:
 					opsound=1-opsound; CheckDlgButton(hwnd,IDC_DOSOUND,opsound);
 					return 1;
@@ -1000,6 +1030,9 @@ APIENTRY OptionsProc(HWND hwnd,UINT message,WPARAM wParam,LPARAM lParam)
 
 			SetDlgItemText(hwnd,IDC_CNAME,pdata.cname);
 			SetDlgItemText(hwnd,IDC_DESC,pdata.desc);			
+
+			SendDlgItemMessage(hwnd,IDC_HOST,EM_LIMITTEXT,80,0);
+			SetDlgItemText(hwnd,IDC_HOST,dev_host);
 
 			translate_okey2race(&race,&sex,&gamemode,&season);
 
