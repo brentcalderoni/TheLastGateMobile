@@ -736,7 +736,8 @@
 		setHTML($('.vitals'), h);
 
 		var c = '';
-		if (st.target_nr) c += '<div class="chip target"><button data-c="look" title="Look at them">🔍</button><span>🎯</span><b>' +
+		if (st.target_nr) c += '<div class="chip target"><button data-c="look" title="Look at them">🔍</button><span>🎯</span>' +
+			(st.target_badge ? img(st.target_badge, 'rk', true) : '') + '<b>' +	// their rank insignia, once known
 			esc(st.target || 'Selected') + '</b><button data-c="untarget" title="Clear the spell target">✕</button></div>';
 		if (st.citem) c += '<div class="chip" data-c="hand" role="button" title="What you hold">' + img(st.citem) + '<b>In hand</b><span>▾</span></div>';
 		setHTML($('.chips'), c);

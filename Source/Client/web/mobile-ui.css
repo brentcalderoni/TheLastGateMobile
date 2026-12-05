@@ -72,6 +72,7 @@
 .chip button { background: none; border: 0; padding: .2rem .4rem; font-size: 1.6rem; }
 .chip img { width: 3.2rem; height: 3.2rem; object-fit: contain; }
 .chip.target { border-color: #c0605a; cursor: default; }
+.chip img.rk { width: 1.8rem; height: 1.8rem; }	/* the selected character's rank insignia */
 
 /* ---------------- top right: panel buttons ---------------- */
 .topbar { position: absolute; right: var(--padr); top: var(--padt); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .6rem; padding-left: 1.8rem; }
