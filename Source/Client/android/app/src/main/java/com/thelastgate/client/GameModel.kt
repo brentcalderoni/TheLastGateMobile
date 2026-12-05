@@ -87,6 +87,7 @@ data class StatRow(
 	val show: Int,	// skills: 1 can be raised, 2 / 4 colored (see mobile-ui.js)
 	val nr: Int = -1,	// skills: the server's skill number (what a macro casts)
 	val used: Boolean = false,	// skills: one you cast (its description starts "Use"), not a passive
+	val max: Int = 0,	// the most the base can be raised to (0 not known)
 )
 
 /** A line of the server's stat page (the desktop's Cooldown Duration, Spell Aptitude,
@@ -390,13 +391,14 @@ data class GameState(
 				xbuttons = arr(o.opt("xb")).map { val a = arr(it); XButton(str(a.firstOrNull()), int(a.getOrNull(1))) },
 				attrs = arr(o.opt("attr")).mapIndexed { i, v ->
 					val a = arr(v)
-					StatRow(i, str(a.getOrNull(0)), int(a.getOrNull(1)), int(a.getOrNull(2)), int(a.getOrNull(3)), int(a.getOrNull(4)), 1)
+					StatRow(i, str(a.getOrNull(0)), int(a.getOrNull(1)), int(a.getOrNull(2)), int(a.getOrNull(3)), int(a.getOrNull(4)), 1,
+						max = int(a.getOrNull(5)))
 				},
 				skills = arr(o.opt("skills")).map { v ->
 					val a = arr(v)
 					StatRow(100 + int(a.getOrNull(0)), str(a.getOrNull(1)), int(a.getOrNull(2)), int(a.getOrNull(3)),
 						int(a.getOrNull(4)), int(a.getOrNull(5)), int(a.getOrNull(6)),
-						nr = int(a.getOrNull(7)), used = int(a.getOrNull(8)) != 0)
+						nr = int(a.getOrNull(7)), used = int(a.getOrNull(8)) != 0, max = int(a.getOrNull(9)))
 				},
 				meta = arr(o.opt("meta")).map { v ->
 					val a = arr(v)

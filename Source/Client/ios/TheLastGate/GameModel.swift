@@ -46,6 +46,7 @@ struct StatRow: Identifiable {
 	let show: Int	// skills: 1 can be raised, 2 / 4 colored (see mobile-ui.js)
 	var nr = -1	// skills: the server's skill number (what a macro casts)
 	var used = false	// skills: one you cast (its description starts "Use"), not a passive
+	var max = 0	// the most the base can be raised to (0 not known)
 }
 
 /// A line of the server's stat page (the desktop's Cooldown Duration, Spell Aptitude,
@@ -281,13 +282,13 @@ struct GameState {
 		attrs = arr(o["attr"]).enumerated().map { i, v in
 			let a = arr(v)
 			return StatRow(id: i, name: str(a[safe: 0]), value: int(a[safe: 1]), base: int(a[safe: 2]),
-				       cost: int(a[safe: 3]), raised: int(a[safe: 4]), show: 1)
+				       cost: int(a[safe: 3]), raised: int(a[safe: 4]), show: 1, max: int(a[safe: 5]))
 		}
 		skills = arr(o["skills"]).map { v in
 			let a = arr(v)
 			return StatRow(id: 100 + int(a[safe: 0]), name: str(a[safe: 1]), value: int(a[safe: 2]), base: int(a[safe: 3]),
 				       cost: int(a[safe: 4]), raised: int(a[safe: 5]), show: int(a[safe: 6]),
-				       nr: int(a[safe: 7]), used: int(a[safe: 8]) != 0)
+				       nr: int(a[safe: 7]), used: int(a[safe: 8]) != 0, max: int(a[safe: 9]))
 		}
 		meta = arr(o["meta"]).map { v in
 			let a = arr(v)

@@ -1366,7 +1366,7 @@ private fun HeroStats(st: GameState) {
 		}
 		SectionTitle("Attributes — tap a name for details, hold +/− for ×10")
 		if ((st.toggles.getOrNull(1) ?: 0) != 0) {
-			PanelText("Blue: base value (what you raised it to); white: with gear and buffs", 11f, color = Theme.dim)
+			PanelText("Blue: base value (what you raised it to) / the most it can be raised to; white: with gear and buffs", 11f, color = Theme.dim)
 		}
 		for (a in st.attrs) {
 			key(a.id) {
@@ -1402,6 +1402,9 @@ private fun HeroRow(st: GameState, r: StatRow, color: Color, raisable: Boolean =
 		}
 		if ((st.toggles.getOrNull(1) ?: 0) != 0) {	// Show base values: what you raised it to, before gear and buffs
 			PanelText("${r.base}", 12f, color = hex(0x8fb4ff), align = TextAlign.End, modifier = Modifier.width(30.dp))
+			// the most it can be raised to (gold once it's there)
+			PanelText(if (r.max > 0) "/${r.max}" else "", 11f, color = if (r.max > 0 && r.base >= r.max) Theme.accent else Theme.dim,
+				maxLines = 1, minScale = 0.8f, modifier = Modifier.width(30.dp))
 		}
 		PanelText("${r.value}", 14f, color = if (r.raised != 0) Theme.good else Theme.text, align = TextAlign.End, modifier = Modifier.width(36.dp))
 		PanelText(if (raisable && r.cost >= 0) r.cost.formatted() else "", 11f, color = Theme.dim, maxLines = 1, minScale = 0.8f,

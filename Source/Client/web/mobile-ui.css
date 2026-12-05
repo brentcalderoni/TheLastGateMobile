@@ -308,6 +308,8 @@
 #mui .stat .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
 #mui .stat .nm:hover { text-decoration: underline; }
 #mui .stat .base { width: 3.4rem; text-align: right; font-size: 1.25rem; color: #8fb4ff; }
+#mui .stat .max { width: 3.2rem; font-size: 1.1rem; color: var(--dim); white-space: nowrap; }
+#mui .stat .max.top { color: var(--accent); }
 #mui .stat .val { width: 4rem; text-align: right; }
 #mui .stat .val.up { color: var(--good); }
 #mui .stat .cost { width: 6.4rem; text-align: right; font-size: 1.15rem; color: var(--dim); white-space: nowrap; }

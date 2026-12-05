@@ -1044,7 +1044,7 @@ struct HeroSheet: View {
 				}
 				SectionTitle(text: "Attributes — tap a name for details, hold +/− for ×10")
 				if (st.toggles[safe: 1] ?? 0) != 0 {
-					Text("Blue: base value (what you raised it to); white: with gear and buffs")
+					Text("Blue: base value (what you raised it to) / the most it can be raised to; white: with gear and buffs")
 						.font(.system(size: 11)).foregroundColor(Theme.dim)
 				}
 				ForEach(st.attrs) { a in
@@ -1079,6 +1079,11 @@ struct HeroSheet: View {
 			}
 			if (st.toggles[safe: 1] ?? 0) != 0 {	// Show base values: what you raised it to, before gear and buffs
 				Text("\(r.base)").font(.system(size: 12)).foregroundColor(Color(hex: 0x8fb4ff)).frame(width: 30, alignment: .trailing)
+				// the most it can be raised to (gold once it's there)
+				Text(r.max > 0 ? "/\(r.max)" : "").font(.system(size: 11))
+					.foregroundColor(r.max > 0 && r.base >= r.max ? Theme.accent : Theme.dim)
+					.lineLimit(1).minimumScaleFactor(0.8)
+					.frame(width: 30, alignment: .leading)
 			}
 			Text("\(r.value)").foregroundColor(r.raised != 0 ? Theme.good : Theme.text).frame(width: 36, alignment: .trailing)
 			Text(raisable && r.cost >= 0 ? r.cost.formatted() : "").font(.system(size: 11)).foregroundColor(Theme.dim)
