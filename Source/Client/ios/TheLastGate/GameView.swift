@@ -292,6 +292,7 @@ struct ChipsView: View {
 					Button { m.q(.lookChar); Haptics.tap() } label: { Text("🔍").font(.system(size: 15)).padding(.horizontal, 2) }
 						.accessibilityLabel("Look")
 					Text("🎯")
+					if st.targetBadge != 0 { SpriteView(nr: st.targetBadge, size: 18, trim: true) }	// their rank insignia
 					Text(st.target.isEmpty ? "Selected" : st.target).bold().lineLimit(1)
 					Button { m.q(.untarget) } label: { Text("✕").font(.system(size: 15)).padding(.horizontal, 4) }
 				}

@@ -1700,6 +1700,7 @@ struct looks {
 	char name[21];
 	char proz;
 	unsigned short id;
+	unsigned int points;	// their experience, for the rank badge (valid while known)
 };
 
 struct looks *looks=NULL;
@@ -1754,7 +1755,7 @@ char *lookup(int nr,unsigned short id)
 	else return "";
 }
 
-void add_look(unsigned short nr,char *name,unsigned short id)
+void add_look(unsigned short nr,char *name,unsigned short id,unsigned int points)
 {
 	int n;
 
@@ -1779,6 +1780,15 @@ void add_look(unsigned short nr,char *name,unsigned short id)
 	looks[nr].known=1;
 	looks[nr].proz=0;
 	looks[nr].id=id;
+	looks[nr].points=points;
+}
+
+// Their experience as the last look (or autolook) gave it, -1 not known yet.
+// Call lookup(nr,id) first so a different character in that slot isn't mistaken for them.
+int lookup_points(int nr)
+{
+	if (nr<=0 || nr>=lookmax || !looks[nr].known) return -1;
+	return looks[nr].points;
 }
 
 void set_look_proz(unsigned short nr,unsigned short id,int proz)

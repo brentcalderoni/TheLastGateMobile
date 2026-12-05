@@ -1317,7 +1317,7 @@ void sv_look5(unsigned char *buf)
 			look=tmplook;
 			look_timer=10*TICKS/TICKMULTI;
 		}
-		add_look(tmplook.nr,tmplook.name,tmplook.id);
+		add_look(tmplook.nr,tmplook.name,tmplook.id,tmplook.points);
 	}
 }
 

@@ -307,7 +307,7 @@ data class GameState(
 	val meta: List<MetaStat> = emptyList(),
 	val buffs: List<Int> = emptyList(),
 	val buffLeft: List<Int> = emptyList(),	// per buff, how much is left: 0..16
-	val targetNr: Int = 0, val target: String = "",
+	val targetNr: Int = 0, val target: String = "", val targetBadge: Int = 0,	// targetBadge: their rank insignia sprite, 0 not known yet
 	val attackNr: Int = 0,	// who you're fighting (the server's attack target), 0 none
 	val shop: Int = 0, val dialog: Boolean = false, val look: Boolean = false,
 	val toggles: List<Int> = listOf(0, 0, 0, 0, 0),	// show_proz, show_stats, hide, show_names, show_bars
@@ -407,7 +407,7 @@ data class GameState(
 				},
 				buffs = ints(o.opt("buffs")),
 				buffLeft = ints(o.opt("buffl")),
-				targetNr = int(o.opt("target_nr")), target = str(o.opt("target")), attackNr = int(o.opt("attack_nr")),
+				targetNr = int(o.opt("target_nr")), target = str(o.opt("target")), targetBadge = int(o.opt("target_badge")), attackNr = int(o.opt("attack_nr")),
 				shop = int(o.opt("shop")), dialog = int(o.opt("dialog")) != 0, look = int(o.opt("look")) != 0,
 				toggles = ints(o.opt("toggles")),
 				net = int(o.opt("net")), exited = int(o.opt("exit")) != 0,

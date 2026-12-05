@@ -768,7 +768,8 @@ static void put_meta(void)
 
 EMSCRIPTEN_KEEPALIVE const char *ui_state(void)
 {
-	int n,m,avail;
+	int n,m,avail,pts;
+	const char *name;
 
 	begin();
 	avail=pl.points-stat_points_used;
@@ -840,7 +841,10 @@ EMSCRIPTEN_KEEPALIVE const char *ui_state(void)
 	put("],\"buffl\":[");	// how much of each buff is left, 0..16 (the server only sends sixteenths)
 	for (n=m=0; n<MAXBUFFS; n++) if (pl.spell[n]) put("%s%d",m++?",":"",pl.active[n]);
 
-	put("],\"target_nr\":%d,\"target\":",selected_char); put_str(char_name(selected_char));
+	put("],\"target_nr\":%d,\"target\":",selected_char); put_str(name=char_name(selected_char));
+	// their rank badge, 0 until an autolook has told us their experience (or they're off screen)
+	pts=*name ? lookup_points(selected_char) : -1;
+	put(",\"target_badge\":%d",pts>=0 ? eng_rank_sprite(pts) : 0);
 	put(",\"attack_nr\":%d",pl.attack_cn);	// who you're fighting (the server's attack target), 0 none
 	put(",\"shop\":%d,\"dialog\":%d,\"look\":%d,",show_shop,
 	    ((show_shop && !mobile_native_shop())||(show_wps && !mobile_native_wps())||show_tree||(!mobile_native_note() && (show_book||show_motd||show_newp||show_tuto))) ? 1 : 0,

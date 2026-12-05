@@ -131,7 +131,8 @@ extern struct cmap *map;
 void mouse(int x,int y,int state);
 
 void cmd1s(int cmd,int val);
-void add_look(unsigned short nr,char *name,unsigned short id);
+void add_look(unsigned short nr,char *name,unsigned short id,unsigned int points);
+int lookup_points(int nr);
 int attrib_needed(int n,int v);
 int hp_needed(int v);
 int mana_needed(int v);

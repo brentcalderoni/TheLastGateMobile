@@ -251,7 +251,7 @@ struct GameState {
 	var meta: [MetaStat] = []
 	var buffs: [Int] = []
 	var buffLeft: [Int] = []	// per buff, how much is left: 0..16
-	var targetNr = 0, target = ""
+	var targetNr = 0, target = "", targetBadge = 0	// targetBadge: their rank insignia sprite, 0 not known yet
 	var attackNr = 0	// who you're fighting (the server's attack target), 0 none
 	var shop = 0, dialog = false, look = false
 	var toggles = [0, 0, 0, 0, 0]	// show_proz, show_stats, hide, show_names, show_bars
@@ -297,7 +297,7 @@ struct GameState {
 		}
 		buffs = ints(o["buffs"])
 		buffLeft = ints(o["buffl"])
-		targetNr = int(o["target_nr"]); target = str(o["target"]); attackNr = int(o["attack_nr"])
+		targetNr = int(o["target_nr"]); target = str(o["target"]); targetBadge = int(o["target_badge"]); attackNr = int(o["attack_nr"])
 		shop = int(o["shop"]); dialog = int(o["dialog"]) != 0; look = int(o["look"]) != 0
 		toggles = ints(o["toggles"])
 		net = int(o["net"]); exited = int(o["exit"]) != 0

@@ -413,6 +413,7 @@ internal fun ChipsView(st: GameState) {
 				// look at them, wherever they've run to
 				Text("🔍", fontSize = 15.sp, modifier = Modifier.clickable { m.q(Op.LOOK_CHAR); Haptics.tap() }.padding(horizontal = 2.dp))
 				Text("🎯", fontSize = 13.sp)
+				if (st.targetBadge != 0) SpriteView(st.targetBadge, size = 18.dp, trim = true)	// their rank insignia
 				Text(st.target.ifEmpty { "Selected" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
 				Text("✕", fontSize = 15.sp, modifier = Modifier.clickable { m.q(Op.UNTARGET) }.padding(horizontal = 4.dp))
 			}
