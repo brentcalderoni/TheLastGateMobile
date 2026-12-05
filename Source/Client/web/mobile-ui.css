@@ -340,6 +340,26 @@
 #mui .sellheld { padding: .8rem; border-radius: 1rem; background: #1d1a22; border: 1px solid rgba(110, 100, 63, .6); margin-top: .6rem; }
 #mui .sellheld img { width: 3.4rem; height: 3.4rem; object-fit: contain; }
 
+/* the blacksmith */
+#mui .anvil { display: flex; align-items: center; justify-content: center; gap: 1rem; padding: 1rem; border-radius: 1rem; background: #1d1a22; border: 1px solid rgba(110, 100, 63, .6); }
+#mui .anvil .col { display: flex; flex-direction: column; gap: .6rem; }
+#mui .anvil .arrow { font-size: 2.2rem; color: var(--dim); }
+#mui .smslot { display: flex; flex-direction: column; align-items: center; gap: .2rem; }
+#mui .smslot .slot { width: 5.4rem; }
+#mui .smslot.done .slot { border-color: var(--good); }
+#mui .smslot small { font-size: 1rem; color: var(--dim); }
+#mui .smnext { margin: .8rem 0; font-size: 1.3rem; }
+#mui .smbtns { display: flex; gap: .6rem; }
+#mui .smbtns .m-btn { flex: 1; display: flex; flex-direction: column; align-items: center; gap: .2rem; }
+#mui .smbtns .m-btn small { font-size: 1rem; font-weight: 400; color: var(--dim); text-align: center; }
+#mui .smhelp { margin-top: .8rem; padding: .8rem; border-radius: .9rem; background: #15131a; border: 1px solid rgba(110, 100, 63, .4); font-size: 1.2rem; }
+#mui .smhelp .smhd { display: flex; width: 100%; justify-content: space-between; background: none; border: 0; color: var(--text); font: inherit; font-size: 1.3rem; cursor: pointer; padding: 0; }
+#mui .smhelp ol { padding-left: 1.8rem; margin: .4rem 0; }
+#mui .smhelp p { margin: .5rem 0; }
+#mui .smstone { display: flex; gap: .6rem; align-items: flex-start; }
+#mui .smstone img { width: 2.6rem; height: 2.6rem; object-fit: contain; flex: none; }
+#mui .smstone p { margin: 0 0 .5rem; }
+
 /* notices */
 #mui .note .mono { font: 1.35rem/1.4 ui-monospace, Menlo, Consolas, monospace; }
 #mui .note .mono div { white-space: pre-wrap; }

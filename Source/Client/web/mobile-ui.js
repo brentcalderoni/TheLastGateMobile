@@ -31,7 +31,9 @@
 	var A = { MAP: 1, INV: 2, WORN: 3, GOLD: 4, TRASH: 5, GEARSWAP: 6, STAT: 7, UPDATE: 8, SKILL: 9, XBUTTON: 10,
 		  BUTTON: 11, MODE: 12, UNTARGET: 13, ATTRINFO: 14, KEY: 15, SHOP: 16, DEPOT: 17, DEPOTPAGE: 18, QSHOP: 19,
 		  SHOPCLOSE: 20, NOTE: 21, PENTS: 22, XUSE: 23, WPS: 24, WPSCLOSE: 25, SELECTGC: 26, PENT: 27,
-		  QUESTS: 28, MAPLOCK: 29, META: 30, LOOKCHAR: 31 };
+		  QUESTS: 28, MAPLOCK: 29, META: 30, LOOKCHAR: 31, SMITH: 32, SMITHPUT: 33 };
+	// A_SMITH: on a blacksmith slot or button
+	var SMA = { PUT: 0, LOOK: 1, TAKEBACK: 2 };
 	var IA = { USE: 0, TAKE: 1, LOOK: 2, SPLIT_SELL: 3, SHORTCUT: 4, DONATE: 5 };
 	var SHIFT = 1, CTRL = 2, ALT = 4;
 	var COLORS = ['#ff6a5c', '#ffd76a', '#7fe07f', '#7fb4ff', '#ff8fd0', '#ffae5c', '#c6ff5c', '#8fe3ff', '#c49cff', '#eeeeee'];
@@ -133,7 +135,7 @@
 		dock: load('dock', true),	// wide windows: backpack and gear docked top left, vitals beside them (the iPad held sideways)
 		packFolded: load('packFolded', false), gearFolded: load('gearFolded', false),
 		volume: load('volume', 100),
-		blast: load('blast', false), pent: load('pent', false),
+		blast: load('blast', false), pent: load('pent', false), smithHelp: load('smithHelp', true),
 		macros: load('macros', null)
 	};
 	if (!Array.isArray(cfg.macros) || cfg.macros.length !== MACRO_DEFAULTS.length) cfg.macros = JSON.parse(JSON.stringify(MACRO_DEFAULTS));
@@ -476,7 +478,10 @@
 			} else if (s.kind === 'depot' && sh && there(sh.items, i) && !st.citem) {
 				add('✋ Take', function () { q(A.DEPOT, i, 0); });
 			} else if (s.kind === 'sinv' && sh && there(st.inv, i) && !st.citem) {
-				add(sh.kind === 3 ? '🏦 Store' : '💰 Sell', function () { q(A.QSHOP, i); });
+				if (sh.kind === 4) add('🔨 To the smith', function () { q(A.SMITHPUT, i); });
+				else add(sh.kind === 3 ? '🏦 Store' : '💰 Sell', function () { q(A.QSHOP, i); });
+			} else if (s.kind === 'smith' && sh && sh.slots && there(sh.slots, i) && !st.citem) {
+				add('🎒 Take back', function () { q(A.SMITH, i, SMA.TAKEBACK); });
 			}
 		}
 		// holding an item and knowing Identify: cast it, the properties come back on a new card
@@ -1635,6 +1640,8 @@
 			case 'note': q(A.NOTE, v); break;
 			case 'dpage': q(A.DEPOTPAGE, v); break;
 			case 'sell': q(A.SHOP, 0, 0); break;
+			case 'smith': q(A.SMITH, v, SMA.PUT); break;
+			case 'smithhelp': cfg.smithHelp = !cfg.smithHelp; store('smithHelp', cfg.smithHelp); renderAll(); break;
 			case 'wps': if (b.dataset.known === '1') q(A.WPS, v, 0); else hint('Find and use this waypoint in the world first'); break;
 			case 'wpsinfo': e.stopPropagation(); q(A.WPS, v, 1); break;
 			case 'medit': editMacro = editMacro === v ? -1 : v; renderAll(); break;
@@ -1699,6 +1706,12 @@
 			if (!dp) return;
 			if (kind === 'alt') { if (dp[0]) lookItem(dp[0], { kind: 'depot', i: i }, function () { q(A.DEPOT, i, 1); }); return; }
 			if (dp[0] || holding) q(A.DEPOT, i, 0);
+		} else if (what === 'smith' && sh && sh.slots) {
+			var sm = sh.slots[i];
+			if (!sm) return;
+			if (kind === 'alt') { if (sm[0]) lookItem(sm[0], { kind: 'smith', i: i }, function () { q(A.SMITH, i, SMA.LOOK); }); return; }
+			if (holding && i !== 3) q(A.SMITH, i, SMA.PUT);		// put down what you hold
+			else if (sm[0]) q(A.SMITH, i, SMA.TAKEBACK);		// back into the backpack
 		} else if (what === 'sinv' && sh) {
 			var s = st.inv[i];
 			if (!s) return;
@@ -1706,6 +1719,7 @@
 			if (kind === 'more') { if (s[0]) q(A.INV, i, holding ? IA.USE : IA.TAKE); return; }
 			if (holding) q(A.INV, i, IA.TAKE);
 			else if (!s[0]) return;
+			else if (sh.kind === 4) q(A.SMITHPUT, i);	// onto the blacksmith's anvil
 			else if (sh.kind === 3) q(A.QSHOP, i);	// straight into the depot
 			else q(A.INV, i, IA.TAKE);		// in hand: the shop names its price
 		}
@@ -1873,9 +1887,67 @@
 		return h;
 	}
 
+	// What the blacksmith's buttons do and how it all works (the same words in Sheets.swift and Sheets.kt)
+	var SMITH = {
+		slots: ['Item', 'Stones', 'Look', 'Result'],
+		buttons: function (stone, armor) {	// [button number (A_SMITH 4-6), label, what it does]
+			switch (stone) {
+			case 1: return armor ? [[4, 'Smooth', '+2 Parry, −1 Armor'], [5, 'Polish', '+1 Parry'], [6, 'Thicken', '+2 Armor, −1 Parry']]
+				: [[4, 'Grind', '+2 Hit, −1 Weapon'], [5, 'Hone', '+1 Hit'], [6, 'Sharpen', '+2 Weapon, −1 Hit']];
+			case 2: return [[5, 'Transform', 'takes on the look-alike\'s appearance']];
+			case 3: return [[5, 'Upgrade', 'to the next tier']];
+			case 4: return [[5, 'Improve', 'into a better version']];
+			default: return [[5, 'Smith', 'add smithing stones first']];
+			}
+		},
+		next: function (sh) {	// what to do next, from what's on the anvil
+			var has = function (n) { return sh.slots[n] && sh.slots[n][0]; };
+			if (has(3)) return 'Done! Click the result to put it back in your backpack.';
+			if (!has(0)) return 'Click the weapon or armor you want worked on in your backpack below.';
+			if (!sh.stone) return 'Now click a stack of smithing stones in your backpack.';
+			if (sh.stone === 2 && !has(2)) return 'Now click an item of the same type that has the look you want.';
+			return 'Ready: choose what the blacksmith should do.';
+		},
+		intro: 'The blacksmith improves your weapons and armor with smithing stones, which you find on your travels.',
+		steps: ['Click the item to work on in your backpack: it goes on the anvil (Item).',
+			'Click a stack of smithing stones: they go in the Stones slot.',
+			'Press a button. The finished item comes out on the right (Result): click it to take it back.'],
+		stones: [['Whetstone', 17356, 'Weapons, shields, helmets and body armor, once per item. Hone or Polish: +1 Hit or Parry. Grind or Smooth: +2 Hit or Parry for −1 Weapon or Armor Value. Sharpen or Thicken: +2 Weapon or Armor Value for −1 Hit or Parry.'],
+			['Claystone', 17357, 'Changes how an item looks. Add a second item of the same type with the look you want (Look); it is used up.'],
+			['Magestone', 17358, 'Upgrades a magic weapon or armor to its next tier: steel, gold, emerald, crystal and on.'],
+			['Gradestone', 17359, 'Improves certain weapons, shields and books. Items with a soulstone, enchantment or other changes can\'t be improved.']],
+		footer: 'An item takes 1 to 10 stones depending on how strong it is; if you don\'t have enough, the blacksmith says how many it needs. Click an item on the anvil to take it back. Anything you leave stays with the blacksmith until you come back for it.'
+	};
+
+	// the blacksmith: the anvil, the buttons its stones allow, how it works, your backpack
+	function smithHTML(sh) {
+		var has = function (n) { return sh.slots[n] && sh.slots[n][0]; };
+		var slot = function (n) {
+			var x = sh.slots[n] || [0, 0, 0];
+			return '<div class="smslot' + (n === 3 && x[0] ? ' done' : '') + '">' + tile(x[0], { what: 'smith', i: n, stack: x[1], flags: x[2] }) + '<small>' + SMITH.slots[n] + '</small></div>';
+		};
+		var ready = has(0) && sh.stone && (sh.stone !== 2 || has(2));
+		var h = '<div class="anvil">' + slot(0) + '<div class="col">' + slot(1) + (sh.stone === 2 ? slot(2) : '') + '</div><span class="arrow">→</span>' + slot(3) + '</div>';
+		h += '<p class="acc smnext">' + esc(SMITH.next(sh)) + '</p>';
+		h += '<div class="smbtns">' + SMITH.buttons(sh.stone, sh.armor).map(function (b) {
+			return btn('🔨 ' + b[1] + '<small>' + esc(b[2]) + '</small>', 'smith', b[0], { pri: ready && b[0] === 5, dis: !ready });
+		}).join('') + '</div>';
+		h += '<div class="smhelp"><button class="smhd" data-a="smithhelp"><b>How the blacksmith works</b><span class="dim">' + (cfg.smithHelp ? '▴' : '▾') + '</span></button>';
+		if (cfg.smithHelp) {
+			h += '<p>' + esc(SMITH.intro) + '</p><ol>' + SMITH.steps.map(function (t) { return '<li>' + esc(t) + '</li>'; }).join('') + '</ol>';
+			h += SMITH.stones.map(function (s) { return '<div class="smstone">' + img(s[1]) + '<p><b class="acc">' + s[0] + '</b>: ' + esc(s[2]) + '</p></div>'; }).join('');
+			h += '<p class="dim">' + esc(SMITH.footer) + '</p>';
+		}
+		h += '</div>';
+		h += sec(st.citem ? 'Backpack — click a slot to put down what you hold' : 'Backpack — click to hand to the smith · right click to look');
+		h += '<div class="inv">' + st.inv.map(function (it, i) { return tile(it[0], { what: 'sinv', i: i, stack: it[1], locked: it[2] }); }).join('') + '</div>';
+		return h;
+	}
+
 	function shopHTML() {
 		var sh = st.shp;
 		if (!sh) return '';
+		if (sh.kind === 4) return smithHTML(sh);
 		var h = '<div class="row shophd">' + (sh.sprite ? '<div class="who">' + img(sh.sprite) + '</div>' : '') + '<div>';
 		if (sh.kind === 1) h += '<small class="dim">Your ' + ['money', 'Stronghold points', 'tokens', 'contract points', 'unspent exp'][Math.max(0, Math.min(4, sh.cur))] + '</small><b>' + (sh.cur === 0 ? '💰 ' : '') + priceText(sh, sh.have) + '</b>';
 		else if (sh.kind === 2) h += '<span class="dim">' + (sh.items.some(function (x) { return x[0]; }) ? 'Click to take · right click to look' : 'Nothing left to take') + '</span>';
@@ -2014,7 +2086,7 @@
 		case 'guide': return 'Gear Guide';
 		case 'wps': return 'Waypoints';
 		case 'note': return { 2: 'Welcome', 3: 'Tutorial', 4: 'Book' }[st.note && st.note.kind] || 'News';
-		case 'shop': var sh = st.shp; return sh ? (sh.name || (sh.kind === 3 ? 'Depot' : sh.kind === 2 ? 'Loot' : 'Shop')) : 'Shop';
+		case 'shop': var sh = st.shp; return sh ? (sh.name || (sh.kind === 4 ? 'Blacksmith' : sh.kind === 3 ? 'Depot' : sh.kind === 2 ? 'Loot' : 'Shop')) : 'Shop';
 		}
 		return '';
 	}

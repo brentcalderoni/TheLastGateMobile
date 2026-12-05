@@ -199,7 +199,7 @@ The explored map around you. **➖ / ➕** or pinch to zoom.
 
 Opens when you look at someone: their portrait, rank, HP / End / Mana and equipment.
 
-### Shop, grave and depot
+### Shop, grave, depot and blacksmith
 
 * What you can spend (money, Stronghold points, tokens, contract points or exp).
 * **Shops**: tap a ware to buy it, hold to look (Buy ten is on its card). Holding an item, the shop
@@ -207,7 +207,12 @@ Opens when you look at someone: their portrait, rank, HP / End / Mana and equipm
 * **Graves**: tap to take.
 * **Depot**: pages 1–8 with how much each holds; tap to take, tap a backpack slot to store.
 * Your backpack sits beside the wares, to sell or store from.
-* Closing the panel closes the game's window. The blacksmith still uses the game's own window.
+* **Blacksmith**: the anvil (Item, Stones, Look for a claystone, Result) with the buttons your stones
+  allow (Grind / Hone / Sharpen or Smooth / Polish / Thicken for a whetstone; Transform, Upgrade,
+  Improve) and a line saying what to do next. Tap a backpack item to hand it over (stones go on the
+  Stones slot by themselves), tap an anvil slot to take it back, hold to look. **How the blacksmith
+  works** explains the steps and each stone (tap it to fold it away).
+* Closing the panel closes the game's window.
 
 ### Gear Guide
 
@@ -247,7 +252,7 @@ with its corners free, so the interface moves into them. Upright, a tablet looks
 | Bottom left | A live **minimap**: tap it for the Map panel, ➖ / ➕ to zoom it |
 | Bottom right | Action buttons above a two-row spell bar |
 
-Game windows (the blacksmith) open clear of the bag.
+Game windows (the skill tree) open clear of the bag.
 
 ### Touchpad mode
 

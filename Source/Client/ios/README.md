@@ -45,7 +45,7 @@ run `xcodegen` here after changing it (or after adding a C source file).
   tap the open tab to fold it away), a live minimap sits bottom left (tap it for the Map panel), Hero,
   Chat, Map, zoom and Settings are buttons along the top right (no ☰) above eight lines of chat, and
   the spell bar is a two-row block in the bottom right instead of a strip across the map. Game windows
-  (the blacksmith) open clear of the bag (`mobile_set_inset_left`). Upright, an iPad looks like a phone.
+  (the skill tree) open clear of the bag (`mobile_set_inset_left`). Upright, an iPad looks like a phone.
 * **Respell macros** fill the spell bar's sixth column on every page (Respell Other on top, Respell
   Self below): **Respell Self** casts Bless, Protect, Enhance, Haste and Magic Shield on
   you, **Respell Other** casts Bless, Protect and Enhance on your target, skipping spells you don't
@@ -54,9 +54,9 @@ run `xcodegen` here after changing it (or after adding a C source file).
   Enhance, and remembers that until your gear changes. The server keeps one pending skill per character, so `macro_tick()` in `mobile_ui.c` sends
   the next cast only after the last one's Skill Exhaustion has come and gone (or 2.5 s passed
   without it: the cast failed).
-* Shops, graves and the depot open in a native **Shop** panel (buy / take, sell or put away from the
-  backpack beside it, depot pages); closing the panel closes the game's window. The blacksmith still
-  uses the game's own window.
+* Shops, graves, the depot and the blacksmith open in a native **Shop** panel (buy / take, sell or put away from the
+  backpack beside it, depot pages; the blacksmith's anvil, its buttons and how it works, a backpack tap
+  handing an item over: `smith_put()` in `mobile_ui.c`); closing the panel closes the game's window.
 * Looking at an item (🔍 on the map, in the bag, gear, shop or depot) shows its description on an
   **item card** on the main screen (tap to close) instead of only in chat. The server sends it as
   chat lines, so the app catches the lines that arrive right after the 🔍; they stay in the Chat

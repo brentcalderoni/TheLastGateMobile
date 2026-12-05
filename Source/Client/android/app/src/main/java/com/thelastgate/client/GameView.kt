@@ -635,7 +635,14 @@ private fun itemCardSlotActions(card: ItemCard, st: GameState): List<Pair<String
 			val i = src.i
 			val sh = st.shopInfo
 			if (sh == null || !there(st.inv, i) || st.citem != 0) return emptyList()
-			add(if (sh.kind == ShopInfo.Kind.DEPOT) "🏦 Store" else "💰 Sell") { m.q(Op.QSHOP, i) }
+			if (sh.kind == ShopInfo.Kind.SMITH) add("🔨 To the smith") { m.q(Op.SMITH_PUT, i) }
+			else add(if (sh.kind == ShopInfo.Kind.DEPOT) "🏦 Store" else "💰 Sell") { m.q(Op.QSHOP, i) }
+		}
+		is ItemSource.Smith -> {
+			val i = src.i
+			val sh = st.shopInfo
+			if (sh == null || !there(sh.slots, i) || st.citem != 0) return emptyList()
+			add("🎒 Take back") { m.q(Op.SMITH, i, SmithAction.TAKE_BACK) }
 		}
 	}
 	return out

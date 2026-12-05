@@ -41,7 +41,8 @@ enum class Op(val v: Int) {
 	MAP(1), INV(2), WORN(3), GOLD(4), TRASH(5), GEARSWAP(6), STAT(7), UPDATE(8), SKILL(9), XBUTTON(10),
 	BUTTON(11), MODE(12), UNTARGET(13), ATTRINFO(14), KEY(15),
 	SHOP(16), DEPOT(17), DEPOT_PAGE(18), QSHOP(19), SHOP_CLOSE(20), NOTE(21), PENTS(22), XUSE(23), WPS(24),
-	WPS_CLOSE(25), SELECT_GC(26), PENT(27), QUESTS(28), MAP_LOCK(29), META(30), LOOK_CHAR(31)
+	WPS_CLOSE(25), SELECT_GC(26), PENT(27), QUESTS(28), MAP_LOCK(29), META(30), LOOK_CHAR(31),
+	SMITH(32), SMITH_PUT(33)
 }
 
 /** A_NOTE buttons */
@@ -49,6 +50,9 @@ object NoteButton { const val CLOSE = 0; const val OK = 1; const val TUTORIAL = 
 
 /** A_SHOP actions */
 object ShopAction { const val TAKE = 0; const val LOOK = 1; const val TAKE_TEN = 2 }
+
+/** A_SMITH: on a blacksmith slot or button */
+object SmithAction { const val PUT = 0; const val LOOK = 1; const val TAKE_BACK = 2 }
 
 /** actions on bag / equipment slots */
 object ItemAction { const val USE = 0; const val TAKE = 1; const val LOOK = 2; const val SPLIT_SELL = 3; const val SHORTCUT = 4; const val DONATE = 5 }
@@ -116,8 +120,13 @@ data class ShopInfo(
 	val sell: Int,	// the shop's price for what you hold
 	val page: Int, val pages: List<Int>,	// depot: current page, items on each page
 	val items: List<List<Int>>,	// shop/grave: [sprite, price, flags, catalyst]; depot: [sprite, stack, flags, catalyst]
+	// blacksmith: slots [sprite, stack, flags]: 0 the item, 1 the stones, 2 the claystone's look-alike, 3 the result;
+	// stone 1 whetstone, 2 claystone, 3 magestone, 4 gradestone (0 none); armor: the item is armor
+	val slots: List<List<Int>> = emptyList(),
+	val stone: Int = 0,
+	val armor: Boolean = false,
 ) {
-	enum class Kind { SHOP, LOOT, DEPOT }
+	enum class Kind { SHOP, LOOT, DEPOT, SMITH }
 
 	/** a price as the game words it: 12G 30S, 500 Stronghold points, ... */
 	fun price(p: Int, short: Boolean = false): String = when (cur) {
@@ -143,11 +152,13 @@ data class ShopInfo(
 
 	companion object {
 		fun parse(o: JSONObject) = ShopInfo(
-			kind = when (int(o.opt("kind"))) { 2 -> Kind.LOOT; 3 -> Kind.DEPOT; else -> Kind.SHOP },
+			kind = when (int(o.opt("kind"))) { 2 -> Kind.LOOT; 3 -> Kind.DEPOT; 4 -> Kind.SMITH; else -> Kind.SHOP },
 			name = str(o.opt("name")), sprite = int(o.opt("sprite")),
 			cur = int(o.opt("cur")), have = int(o.opt("have")), sell = int(o.opt("sell")),
 			page = int(o.opt("page")), pages = ints(o.opt("pages")),
 			items = arr(o.opt("items")).map { ints(it) },
+			slots = arr(o.opt("slots")).map { ints(it) },
+			stone = int(o.opt("stone")), armor = int(o.opt("armor")) != 0,
 		)
 	}
 }
@@ -527,6 +538,7 @@ sealed class ItemSource {
 	data class Ware(val i: Int) : ItemSource()		// a shop's or grave's wares
 	data class Depot(val i: Int) : ItemSource()		// a depot slot
 	data class ShopInv(val i: Int) : ItemSource()		// your backpack beside a shop or depot
+	data class Smith(val i: Int) : ItemSource()		// a blacksmith slot
 }
 
 private var idCounter = 0L

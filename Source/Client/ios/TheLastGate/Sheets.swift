@@ -1,6 +1,6 @@
 /*
  * Sheets.swift - the panels that slide in from the right: Bag, Hero (attributes
- * and skills), Chat, Map, Look, Shop (shops, graves, the depot) Notice (message of the day,
+ * and skills), Chat, Map, Look, Shop (shops, graves, the depot, the blacksmith) Notice (message of the day,
  * tutorials, books), Waypoints and Settings. Mostly the same contents and actions as the sheets in
  * web/mobile-ui.js.
  */
@@ -34,7 +34,8 @@ struct SheetHost: View {
 					case .map: MapSheet()
 					case .look: LookSheet(lk: st.lookInfo)
 					case .shop:
-						if let sh = st.shopInfo { ShopSheet(st: st, sh: sh).scrollDisabled(m.radial != nil) }
+						if let sh = st.shopInfo, sh.kind == .smith { SmithSheet(st: st, sh: sh).scrollDisabled(m.radial != nil) }
+						else if let sh = st.shopInfo { ShopSheet(st: st, sh: sh).scrollDisabled(m.radial != nil) }
 						else { Spacer() }
 					case .note:
 						if let n = st.noteInfo { NoteSheet(n: n) } else { Spacer() }
@@ -62,7 +63,7 @@ struct SheetHost: View {
 		case .shop:
 			guard let sh = st.shopInfo else { return "Shop" }
 			if !sh.name.isEmpty { return sh.name }
-			return sh.kind == .depot ? "Depot" : sh.kind == .loot ? "Loot" : "Shop"
+			return sh.kind == .smith ? "Blacksmith" : sh.kind == .depot ? "Depot" : sh.kind == .loot ? "Loot" : "Shop"
 		case .bag: return "Bag"
 		case .hero: return "Character"
 		case .chat: return "Chat"
@@ -577,6 +578,7 @@ struct ShopSheet: View {
 				switch sh.kind {
 				case .depot: depot
 				case .shop, .loot: wares
+				case .smith: EmptyView()	// SmithSheet
 				}
 				if sh.kind != .loot { backpack }
 			}
@@ -603,6 +605,8 @@ struct ShopSheet: View {
 						.font(.system(size: 13)).foregroundColor(Theme.dim)
 				case .depot:
 					Text("\(sh.pages.reduce(0, +)) items stored").font(.system(size: 13)).foregroundColor(Theme.dim)
+				case .smith:
+					EmptyView()
 				}
 			}
 			Spacer(minLength: 0)
@@ -724,6 +728,199 @@ struct ShopSheet: View {
 							   },
 							   half: full ? { m.lookItem(sprite: sprite, source: .shopInv(i)) { m.q(.inv, i, ItemAction.look.rawValue) } } : nil,
 							   full: full ? { m.q(.inv, i, (holding ? ItemAction.use : .take).rawValue) } : nil)
+				}
+			}
+		}
+	}
+}
+
+// MARK: - blacksmith
+
+/// What the blacksmith's buttons do and how it all works (the same words in Sheets.kt and web/mobile-ui.js)
+enum Smith {
+	/// the slots (Server do_blacksmith): the item, the stones, the claystone's look-alike, the result
+	static let slotNames = ["Item", "Stones", "Look", "Result"]
+
+	/// the buttons for these stones: [button number (A_SMITH 4-6), label, what it does]
+	static func buttons(stone: Int, armor: Bool) -> [(nr: Int, label: String, effect: String)] {
+		switch stone {
+		case 1:
+			return armor
+				? [(4, "Smooth", "+2 Parry, −1 Armor"), (5, "Polish", "+1 Parry"), (6, "Thicken", "+2 Armor, −1 Parry")]
+				: [(4, "Grind", "+2 Hit, −1 Weapon"), (5, "Hone", "+1 Hit"), (6, "Sharpen", "+2 Weapon, −1 Hit")]
+		case 2: return [(5, "Transform", "takes on the look-alike's appearance")]
+		case 3: return [(5, "Upgrade", "to the next tier")]
+		case 4: return [(5, "Improve", "into a better version")]
+		default: return [(5, "Smith", "add smithing stones first")]
+		}
+	}
+
+	/// what to do next, from what's on the anvil
+	static func next(_ sh: ShopInfo) -> String {
+		func has(_ n: Int) -> Bool { (sh.slots[safe: n]?[safe: 0] ?? 0) != 0 }
+		if has(3) { return "Done! Tap the result to put it back in your backpack." }
+		if !has(0) { return "Tap the weapon or armor you want worked on in your backpack below." }
+		if sh.stone == 0 { return "Now tap a stack of smithing stones in your backpack." }
+		if sh.stone == 2 && !has(2) { return "Now tap an item of the same type that has the look you want." }
+		return "Ready: choose what the blacksmith should do."
+	}
+
+	static let intro = "The blacksmith improves your weapons and armor with smithing stones, which you find on your travels."
+	static let steps = [
+		"Tap the item to work on in your backpack: it goes on the anvil (Item).",
+		"Tap a stack of smithing stones: they go in the Stones slot.",
+		"Press a button. The finished item comes out on the right (Result): tap it to take it back.",
+	]
+	static let stones: [(name: String, sprite: Int, text: String)] = [
+		("Whetstone", 17356, "Weapons, shields, helmets and body armor, once per item. Hone or Polish: +1 Hit or Parry. Grind or Smooth: +2 Hit or Parry for −1 Weapon or Armor Value. Sharpen or Thicken: +2 Weapon or Armor Value for −1 Hit or Parry."),
+		("Claystone", 17357, "Changes how an item looks. Add a second item of the same type with the look you want (Look); it is used up."),
+		("Magestone", 17358, "Upgrades a magic weapon or armor to its next tier: steel, gold, emerald, crystal and on."),
+		("Gradestone", 17359, "Improves certain weapons, shields and books. Items with a soulstone, enchantment or other changes can't be improved."),
+	]
+	static let footer = "An item takes 1 to 10 stones depending on how strong it is; if you don't have enough, the blacksmith says how many it needs. Tap an item on the anvil to take it back. Anything you leave stays with the blacksmith until you come back for it."
+}
+
+/// The blacksmith, natively: the anvil (item, stones, the claystone's look-alike,
+/// the result), the buttons the stones allow, your backpack (tap an item to hand
+/// it over) and how it all works.
+struct SmithSheet: View {
+	@EnvironmentObject var m: GameModel
+	let st: GameState
+	let sh: ShopInfo
+	@AppStorage("smithHelpOpen") private var helpOpen = true
+
+	private var size: CGFloat { min(52, max(36, ((m.sheetWidth - 20 - 4 * 4) / 5).rounded(.down))) }
+	private var columns: Int { max(5, Int((m.sheetWidth - 20 + 4) / (size + 4))) }
+	private var grid: [GridItem] { Array(repeating: GridItem(.fixed(size), spacing: 4), count: columns) }
+
+	var body: some View {
+		ScrollView {
+			VStack(alignment: .leading, spacing: 8) {
+				anvil
+				Text(Smith.next(sh)).font(.system(size: 13)).foregroundColor(Theme.accent)
+					.fixedSize(horizontal: false, vertical: true)
+				buttons
+				help
+				backpack
+			}
+		}
+	}
+
+	private func has(_ n: Int) -> Bool { (sh.slots[safe: n]?[safe: 0] ?? 0) != 0 }
+
+	// MARK: the anvil
+
+	private var anvil: some View {
+		HStack(alignment: .center, spacing: 10) {
+			slot(0)
+			VStack(spacing: 6) {
+				slot(1)
+				if sh.stone == 2 { slot(2) }	// a claystone: the item whose look it takes
+			}
+			Text("→").font(.system(size: 22)).foregroundColor(Theme.dim)
+			slot(3)
+		}
+		.frame(maxWidth: .infinity)
+		.padding(10)
+		.background(RoundedRectangle(cornerRadius: 10).fill(Color(hex: 0x1d1a22)))
+		.overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line.opacity(0.6)))
+	}
+
+	private func slot(_ n: Int) -> some View {
+		let it = sh.slots[safe: n] ?? [], sprite = it[safe: 0] ?? 0, holding = st.citem != 0
+		return VStack(spacing: 2) {
+			ItemTile(sprite: sprite, size: 54, stack: it[safe: 1] ?? 0, flags: it[safe: 2] ?? 0)
+				.frame(width: 54, height: 54)
+				.overlay(RoundedRectangle(cornerRadius: 7).stroke(n == 3 && sprite != 0 ? Theme.good : Theme.line.opacity(0.5)))
+				// tap: put down what you hold, else take it back; hold: the look card
+				.itemPress(enabled: sprite != 0 || (holding && n != 3),
+					   tap: {
+						if holding && n != 3 { m.q(.smith, n, SmithAction.put.rawValue) }
+						else { m.q(.smith, n, SmithAction.takeBack.rawValue) }
+						Haptics.tap()
+					   },
+					   half: sprite != 0 ? { m.lookItem(sprite: sprite, source: .smith(n)) { m.q(.smith, n, SmithAction.look.rawValue) } } : nil)
+			Text(Smith.slotNames[n]).font(.system(size: 10)).foregroundColor(Theme.dim)
+		}
+	}
+
+	// MARK: the buttons
+
+	private var buttons: some View {
+		let list = Smith.buttons(stone: sh.stone, armor: sh.armor)
+		let ready = has(0) && sh.stone != 0 && (sh.stone != 2 || has(2))
+		return HStack(spacing: 6) {
+			ForEach(Array(list.enumerated()), id: \.offset) { _, b in
+				Button {
+					m.q(.smith, b.nr, SmithAction.put.rawValue)
+					Haptics.tap(.medium)
+				} label: {
+					VStack(spacing: 2) {
+						Text("🔨 " + b.label).font(.system(size: 13, weight: .semibold))
+						Text(b.effect).font(.system(size: 10)).foregroundColor(Theme.dim)
+							.multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.8)
+					}
+					.frame(maxWidth: .infinity).padding(.vertical, 6).padding(.horizontal, 4)
+					.background(RoundedRectangle(cornerRadius: 8).fill(ready && b.nr == 5 ? Color(hex: 0x5b4d2a) : Theme.button))
+					.overlay(RoundedRectangle(cornerRadius: 8).stroke(ready ? Theme.accent : Theme.line))
+				}
+				.disabled(!ready)
+				.opacity(ready ? 1 : 0.5)
+			}
+		}
+	}
+
+	// MARK: how it works
+
+	private var help: some View {
+		VStack(alignment: .leading, spacing: 6) {
+			Button { withAnimation(.easeOut(duration: 0.15)) { helpOpen.toggle() } } label: {
+				HStack {
+					Text("How the blacksmith works").font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.text)
+					Spacer()
+					Text(helpOpen ? "▴" : "▾").foregroundColor(Theme.dim)
+				}
+			}
+			if helpOpen {
+				Text(Smith.intro)
+				ForEach(Array(Smith.steps.enumerated()), id: \.offset) { i, t in
+					HStack(alignment: .top, spacing: 6) {
+						Text("\(i + 1).").foregroundColor(Theme.accent)
+						Text(t)
+					}
+				}
+				ForEach(Array(Smith.stones.enumerated()), id: \.offset) { _, s in
+					HStack(alignment: .top, spacing: 6) {
+						SpriteView(nr: s.sprite, size: 24).frame(width: 26, height: 26)
+						(Text(s.name).bold().foregroundColor(Theme.accent) + Text(": " + s.text))
+					}
+				}
+				Text(Smith.footer).foregroundColor(Theme.dim)
+			}
+		}
+		.font(.system(size: 12))
+		.foregroundColor(Theme.text)
+		.fixedSize(horizontal: false, vertical: true)
+		.padding(8)
+		.background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0x15131a)))
+		.overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.line.opacity(0.4)))
+	}
+
+	// MARK: your backpack: hand items over
+
+	private var backpack: some View {
+		VStack(alignment: .leading, spacing: 4) {
+			SectionTitle(text: st.citem != 0 ? "Backpack — tap a slot to put down what you hold" : "Backpack — tap to hand to the smith, hold to look")
+			LazyVGrid(columns: grid, spacing: 4) {
+				ForEach(Array(st.inv.enumerated()), id: \.offset) { i, it in
+					let sprite = it[safe: 0] ?? 0, full = sprite != 0, holding = st.citem != 0
+					ItemTile(sprite: sprite, size: size, stack: it[safe: 1] ?? 0, locked: (it[safe: 2] ?? 0) != 0)
+						.itemPress(enabled: full || holding,
+							   tap: {
+								if holding { m.q(.inv, i, ItemAction.take.rawValue) }	// put it (back) here
+								else { m.q(.smithPut, i); Haptics.tap() }	// onto the anvil
+							   },
+							   half: full ? { m.lookItem(sprite: sprite, source: .shopInv(i)) { m.q(.inv, i, ItemAction.look.rawValue) } } : nil)
 				}
 			}
 		}

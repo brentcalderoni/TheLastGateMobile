@@ -194,7 +194,7 @@ fun SheetHost() {
 							Sheet.CHAT -> ChatSheet()
 							Sheet.MAP -> MapSheet()
 							Sheet.LOOK -> LookSheet(gs.lookInfo)
-							Sheet.SHOP -> gs.shopInfo?.let { ShopSheet(gs, it) }
+							Sheet.SHOP -> gs.shopInfo?.let { if (it.kind == ShopInfo.Kind.SMITH) SmithSheet(gs, it) else ShopSheet(gs, it) }
 							Sheet.NOTE -> gs.noteInfo?.let { NoteSheet(it) }
 							Sheet.WPS -> gs.waypoints?.let { WaypointSheet(it) }
 							Sheet.SETTINGS -> SettingsSheet(gs)
@@ -213,6 +213,7 @@ private fun sheetTitle(s: Sheet, st: GameState): String = when (s) {
 		when {
 			sh == null -> "Shop"
 			sh.name.isNotEmpty() -> sh.name
+			sh.kind == ShopInfo.Kind.SMITH -> "Blacksmith"
 			sh.kind == ShopInfo.Kind.DEPOT -> "Depot"
 			sh.kind == ShopInfo.Kind.LOOT -> "Loot"
 			else -> "Shop"
@@ -860,6 +861,7 @@ private fun ShopSheet(st: GameState, sh: ShopInfo) {
 		when (sh.kind) {
 			ShopInfo.Kind.DEPOT -> ShopDepot(st, sh, size, columns)
 			ShopInfo.Kind.SHOP, ShopInfo.Kind.LOOT -> ShopWares(st, sh, size, columns)
+			ShopInfo.Kind.SMITH -> {}	// SmithSheet
 		}
 		if (sh.kind != ShopInfo.Kind.LOOT) ShopBackpack(st, sh, size, columns)
 	}
@@ -887,6 +889,7 @@ private fun ShopHeader(sh: ShopInfo) {
 						13f, color = Theme.dim)
 				ShopInfo.Kind.DEPOT ->
 					PanelText("${sh.pages.sum()} items stored", 13f, color = Theme.dim)
+				ShopInfo.Kind.SMITH -> {}
 			}
 		}
 	}
@@ -1029,6 +1032,215 @@ private fun ShopBackpack(st: GameState, sh: ShopInfo, size: Float, columns: Int)
 					},
 					half = if (full) ({ m.lookItem(sprite, ItemSource.ShopInv(i)) { m.q(Op.INV, i, ItemAction.LOOK) } }) else null,
 					full = if (full) ({ m.q(Op.INV, i, if (holding) ItemAction.USE else ItemAction.TAKE) }) else null,
+				))
+		}
+	}
+}
+
+// ---------------------------------------------------------------- blacksmith
+
+/** What the blacksmith's buttons do and how it all works (the same words in Sheets.swift and web/mobile-ui.js) */
+object Smith {
+	/** the slots (Server do_blacksmith): the item, the stones, the claystone's look-alike, the result */
+	val slotNames = listOf("Item", "Stones", "Look", "Result")
+
+	data class Button(val nr: Int, val label: String, val effect: String)
+
+	/** the buttons for these stones (button number: A_SMITH 4-6) */
+	fun buttons(stone: Int, armor: Boolean): List<Button> = when (stone) {
+		1 -> if (armor) listOf(Button(4, "Smooth", "+2 Parry, −1 Armor"), Button(5, "Polish", "+1 Parry"), Button(6, "Thicken", "+2 Armor, −1 Parry"))
+			else listOf(Button(4, "Grind", "+2 Hit, −1 Weapon"), Button(5, "Hone", "+1 Hit"), Button(6, "Sharpen", "+2 Weapon, −1 Hit"))
+		2 -> listOf(Button(5, "Transform", "takes on the look-alike's appearance"))
+		3 -> listOf(Button(5, "Upgrade", "to the next tier"))
+		4 -> listOf(Button(5, "Improve", "into a better version"))
+		else -> listOf(Button(5, "Smith", "add smithing stones first"))
+	}
+
+	/** what to do next, from what's on the anvil */
+	fun next(sh: ShopInfo): String {
+		fun has(n: Int) = (sh.slots.getOrNull(n)?.getOrNull(0) ?: 0) != 0
+		return when {
+			has(3) -> "Done! Tap the result to put it back in your backpack."
+			!has(0) -> "Tap the weapon or armor you want worked on in your backpack below."
+			sh.stone == 0 -> "Now tap a stack of smithing stones in your backpack."
+			sh.stone == 2 && !has(2) -> "Now tap an item of the same type that has the look you want."
+			else -> "Ready: choose what the blacksmith should do."
+		}
+	}
+
+	const val INTRO = "The blacksmith improves your weapons and armor with smithing stones, which you find on your travels."
+	val steps = listOf(
+		"Tap the item to work on in your backpack: it goes on the anvil (Item).",
+		"Tap a stack of smithing stones: they go in the Stones slot.",
+		"Press a button. The finished item comes out on the right (Result): tap it to take it back.",
+	)
+	data class Stone(val name: String, val sprite: Int, val text: String)
+	val stones = listOf(
+		Stone("Whetstone", 17356, "Weapons, shields, helmets and body armor, once per item. Hone or Polish: +1 Hit or Parry. Grind or Smooth: +2 Hit or Parry for −1 Weapon or Armor Value. Sharpen or Thicken: +2 Weapon or Armor Value for −1 Hit or Parry."),
+		Stone("Claystone", 17357, "Changes how an item looks. Add a second item of the same type with the look you want (Look); it is used up."),
+		Stone("Magestone", 17358, "Upgrades a magic weapon or armor to its next tier: steel, gold, emerald, crystal and on."),
+		Stone("Gradestone", 17359, "Improves certain weapons, shields and books. Items with a soulstone, enchantment or other changes can't be improved."),
+	)
+	const val FOOTER = "An item takes 1 to 10 stones depending on how strong it is; if you don't have enough, the blacksmith says how many it needs. Tap an item on the anvil to take it back. Anything you leave stays with the blacksmith until you come back for it."
+}
+
+/** The blacksmith, natively: the anvil (item, stones, the claystone's look-alike,
+ *  the result), the buttons the stones allow, your backpack (tap an item to hand
+ *  it over) and how it all works. */
+@Composable
+private fun SmithSheet(st: GameState, sh: ShopInfo) {
+	val m = GameModel
+	val size = slotSize()
+	val columns = slotColumns(size)
+	Column(
+		Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = m.radial == null),
+		verticalArrangement = Arrangement.spacedBy(8.dp),
+	) {
+		SmithAnvil(st, sh)
+		PanelText(Smith.next(sh), 13f, color = Theme.accent)
+		SmithButtons(sh)
+		SmithHelp()
+		SmithBackpack(st, size, columns)
+	}
+}
+
+private fun smithHas(sh: ShopInfo, n: Int) = (sh.slots.getOrNull(n)?.getOrNull(0) ?: 0) != 0
+
+@Composable
+private fun SmithAnvil(st: GameState, sh: ShopInfo) {
+	val shape = RoundedCornerShape(10.dp)
+	Row(
+		Modifier
+			.fillMaxWidth()
+			.background(hex(0x1d1a22), shape)
+			.border(1.dp, Theme.line.copy(alpha = 0.6f), shape)
+			.padding(10.dp),
+		horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		SmithSlot(st, sh, 0)
+		Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+			SmithSlot(st, sh, 1)
+			if (sh.stone == 2) SmithSlot(st, sh, 2)	// a claystone: the item whose look it takes
+		}
+		PanelText("→", 22f, color = Theme.dim)
+		SmithSlot(st, sh, 3)
+	}
+}
+
+@Composable
+private fun SmithSlot(st: GameState, sh: ShopInfo, n: Int) {
+	val m = GameModel
+	val it = sh.slots.getOrNull(n) ?: emptyList()
+	val sprite = it.getOrNull(0) ?: 0
+	val holding = st.citem != 0
+	Column(verticalArrangement = Arrangement.spacedBy(2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+		ItemTile(sprite, 54f, stack = it.getOrNull(1) ?: 0, flags = it.getOrNull(2) ?: 0,
+			modifier = Modifier
+				.border(1.dp, if (n == 3 && sprite != 0) Theme.good else Theme.line.copy(alpha = 0.5f), RoundedCornerShape(7.dp))
+				// tap: put down what you hold, else take it back; hold: the look card
+				.itemPress(
+					enabled = sprite != 0 || (holding && n != 3),
+					tap = {
+						if (holding && n != 3) m.q(Op.SMITH, n, SmithAction.PUT)
+						else m.q(Op.SMITH, n, SmithAction.TAKE_BACK)
+						Haptics.tap()
+					},
+					half = if (sprite != 0) ({ m.lookItem(sprite, ItemSource.Smith(n)) { m.q(Op.SMITH, n, SmithAction.LOOK) } }) else null,
+				))
+		PanelText(Smith.slotNames[n], 10f, color = Theme.dim)
+	}
+}
+
+@Composable
+private fun SmithButtons(sh: ShopInfo) {
+	val m = GameModel
+	val ready = smithHas(sh, 0) && sh.stone != 0 && (sh.stone != 2 || smithHas(sh, 2))
+	Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+		for (b in Smith.buttons(sh.stone, sh.armor)) {
+			val shape = RoundedCornerShape(8.dp)
+			Column(
+				Modifier
+					.weight(1f)
+					.alpha(if (ready) 1f else 0.5f)
+					.background(if (ready && b.nr == 5) hex(0x5b4d2a) else Theme.button, shape)
+					.border(1.dp, if (ready) Theme.accent else Theme.line, shape)
+					.clickable(enabled = ready) {
+						m.q(Op.SMITH, b.nr, SmithAction.PUT)
+						Haptics.tap(Haptics.MEDIUM)
+					}
+					.padding(vertical = 6.dp, horizontal = 4.dp),
+				verticalArrangement = Arrangement.spacedBy(2.dp),
+				horizontalAlignment = Alignment.CenterHorizontally,
+			) {
+				PanelText("🔨 " + b.label, 13f, weight = FontWeight.SemiBold)
+				PanelText(b.effect, 10f, color = Theme.dim, align = TextAlign.Center, maxLines = 2, minScale = 0.8f)
+			}
+		}
+	}
+}
+
+@Composable
+private fun SmithHelp() {
+	var open by remember { mutableStateOf(Prefs.p.getBoolean("smithHelpOpen", true)) }
+	val shape = RoundedCornerShape(9.dp)
+	Column(
+		Modifier
+			.fillMaxWidth()
+			.background(hex(0x15131a), shape)
+			.border(1.dp, Theme.line.copy(alpha = 0.4f), shape)
+			.padding(8.dp),
+		verticalArrangement = Arrangement.spacedBy(6.dp),
+	) {
+		Row(
+			Modifier.fillMaxWidth().clickable { open = !open; Prefs.p.edit().putBoolean("smithHelpOpen", open).apply() },
+			verticalAlignment = Alignment.CenterVertically,
+		) {
+			PanelText("How the blacksmith works", 13f, weight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+			PanelText(if (open) "▴" else "▾", 13f, color = Theme.dim)
+		}
+		if (open) {
+			PanelText(Smith.INTRO, 12f)
+			Smith.steps.forEachIndexed { i, t ->
+				Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+					PanelText("${i + 1}.", 12f, color = Theme.accent)
+					PanelText(t, 12f, modifier = Modifier.weight(1f))
+				}
+			}
+			for (s in Smith.stones) {
+				Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+					Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) { SpriteView(s.sprite, size = 24.dp) }
+					Text(buildAnnotatedString {
+						withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Theme.accent)) { append(s.name) }
+						append(": " + s.text)
+					}, fontSize = 12.sp, color = Theme.text, modifier = Modifier.weight(1f))
+				}
+			}
+			PanelText(Smith.FOOTER, 12f, color = Theme.dim)
+		}
+	}
+}
+
+// -------- your backpack: hand items over
+
+@Composable
+private fun SmithBackpack(st: GameState, size: Float, columns: Int) {
+	val m = GameModel
+	Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+		SectionTitle(if (st.citem != 0) "Backpack — tap a slot to put down what you hold" else "Backpack — tap to hand to the smith, hold to look")
+		FixedGrid(st.inv.size, columns, size.dp) { i ->
+			val it = st.inv[i]
+			val sprite = it.getOrNull(0) ?: 0
+			val full = sprite != 0
+			val holding = st.citem != 0
+			ItemTile(sprite, size, stack = it.getOrNull(1) ?: 0, locked = (it.getOrNull(2) ?: 0) != 0,
+				modifier = Modifier.itemPress(
+					enabled = full || holding,
+					tap = {
+						if (holding) m.q(Op.INV, i, ItemAction.TAKE)	// put it (back) here
+						else { m.q(Op.SMITH_PUT, i); Haptics.tap() }	// onto the anvil
+					},
+					half = if (full) ({ m.lookItem(sprite, ItemSource.ShopInv(i)) { m.q(Op.INV, i, ItemAction.LOOK) } }) else null,
 				))
 		}
 	}

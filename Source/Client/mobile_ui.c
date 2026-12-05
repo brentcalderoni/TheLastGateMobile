@@ -131,11 +131,11 @@ static const char *char_name(int nr)
 }
 
 // The touch interfaces (the apps, and the browser's web/mobile-ui.js) show
-// shops, graves and the depot in their own panel (the blacksmith keeps the
-// game's window): mobile.c doesn't pop up the game's.
+// shops, graves, the depot and the blacksmith in their own panel: mobile.c
+// doesn't pop up the game's.
 int mobile_native_shop(void)
 {
-	return show_shop && show_shop!=110 && show_shop!=111;
+	return show_shop!=0;
 }
 
 // ... and the message of the day, the new player notice, the tutorials and books.
@@ -198,18 +198,39 @@ static void put_note(void)
 	put("]},");
 }
 
-// the open shop / grave / depot:
-//   kind 1 shop, 2 loot (a grave: no prices, or carried / worn / held items), 3 depot
+// The blacksmith's smithing stones, by sprite (the server's IT_SM_WHET..IT_SM_GRAD,
+// Server/numbers.h; engine.c draws the smith window by the first two):
+// 1 whetstone, 2 claystone, 3 magestone, 4 gradestone, 0 not a stone
+static int smith_stone(int sprite)
+{
+	return sprite>=17356 && sprite<=17359 ? sprite-17355 : 0;
+}
+
+// the open shop / grave / depot / blacksmith:
+//   kind 1 shop, 2 loot (a grave: no prices, or carried / worn / held items), 3 depot, 4 blacksmith
 //   shops and graves: items [sprite, price, flags (1 soulstone, 2 enchanted), catalyst],
 //     cur (0 gold, 1 Stronghold points, 2 tokens, 3 contract points, 4 exp), have, sell (price of the held item)
 //   depot: the current page's items [sprite, stack, flags (1 SS, 2 EN, 4 CR), catalyst], page, pages (items on each)
+//   blacksmith: slots [sprite, stack, flags] (0 the item, 1 the stone, 2 the claystone's
+//     look-alike, 3 the result: Server do_blacksmith), stone (smith_stone of slot 1),
+//     armor (1: the item is armor, the whetstone's buttons are Smooth / Polish / Thicken)
 static void put_shop(void)
 {
 	unsigned int v;
 	int n,m,c,priced=0,extra=0,cur,have;
+	const char *name;
 
 	put("\"shp\":");
 	if (!mobile_native_shop()) { put("null,"); return; }
+
+	if (show_shop==110 || show_shop==111) {
+		name=char_name(shop.nr);
+		put("{\"kind\":4,\"name\":"); put_str(*name ? name : "Blacksmith");
+		put(",\"stone\":%d,\"armor\":%d,\"slots\":[",pl.sitem[1] ? smith_stone(pl.sitem[1]) : 0,show_shop==111);
+		for (n=0; n<4; n++) put("%s[%d,%d,%d]",n?",":"",pl.sitem[n],pl.sitem[n] ? pl.sitem_s[n] : 0,pl.sitem[n] ? pl.sitem_f[n] : 0);
+		put("]},");
+		return;
+	}
 
 	if (show_shop==112) {
 		int page=dept_page<8 ? (int)dept_page : 0;
@@ -1443,6 +1464,8 @@ enum {
 	A_MAPLOCK,	// as A_MAP, on what the long press locked (map_locked); c<0 lets go of the lock
 	A_META,		// ask the server for the meta stats' names and descriptions (the Combat tab opened)
 	A_LOOKCHAR,	// look at the selected character (the target pill's 🔍): by number, wherever they are
+	A_SMITH,	// a=blacksmith slot 0-3 or button 4-6 (put_shop) b=0 put down what you hold / press / 1 look, explain / 2 take back
+	A_SMITHPUT,	// a=backpack slot: hand it to the blacksmith (smith_put)
 };
 
 /* ------------------------------------------------------------ respell macros */
@@ -1673,6 +1696,27 @@ EMSCRIPTEN_KEEPALIVE void ui_queue(int op,int a,int b,int c)
 {
 	if (op==A_MODE) { ui_mode=a; ui_lock=b; return; }	// pure UI state, no need to wait
 	if (qn<QMAX) { q[qn][0]=op; q[qn][1]=a; q[qn][2]=b; q[qn][3]=c; qn++; }
+}
+
+/* ------------------------------------------------------------ the blacksmith */
+
+// A tap on a backpack item beside the blacksmith hands it over: the server only
+// takes what you hold (Server do_blacksmith), so pick it up, put it down on the
+// smith's slot and put what comes back (the item that was there, or this one if
+// the smith won't take it) where it came from. A smithing stone goes on the
+// stone slot; anything else on the item slot, or beside a claystone, once the
+// item slot is taken, on the look-alike slot.
+static void smith_put(int slot)
+{
+	int nr;
+
+	if ((show_shop!=110 && show_shop!=111) || pl.citem || slot<0 || slot>=MAXITEMS || !pl.item[slot]) return;
+	if (smith_stone(pl.item[slot])) nr=1;
+	else if (smith_stone(pl.sitem[1])==2 && pl.sitem[0] && !pl.sitem[2]) nr=2;
+	else nr=0;
+	cmd3(CL_CMD_INV,0,slot,selected_char);
+	cmd(CL_CMD_SMITH,shop.nr,nr);
+	cmd3(CL_CMD_INV,0,slot,selected_char);
 }
 
 /* ------------------------------------------------------------ the Pent button: the nearest unlit pentagram */
@@ -1909,6 +1953,12 @@ static void run(int *c)
 		case A_SHOPCLOSE:
 			if (show_shop) { show_shop=0; noshop=QSIZE*3; }
 			break;
+		// the clicks of mouse_shop() on the blacksmith (inter.c): Server do_blacksmith
+		case A_SMITH:
+			if ((show_shop!=110 && show_shop!=111) || c[1]<0 || c[1]>6 || c[2]<0 || c[2]>2) break;
+			cmd(CL_CMD_SMITH,shop.nr,c[1]+c[2]*8);
+			break;
+		case A_SMITHPUT: smith_put(c[1]); break;
 		case A_NOTE:     do_note(c[1]); break;
 		case A_PENTS:    pents_request(); break;
 		case A_QUESTS:   quests_request(); break;

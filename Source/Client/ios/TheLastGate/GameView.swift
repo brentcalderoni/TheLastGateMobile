@@ -507,7 +507,11 @@ struct ItemCardActions: Identifiable {
 			add("✋ Take") { m.q(.depot, i, 0) }
 		case .shopInv(let i):
 			guard let sh = st.shopInfo, there(st.inv, i), st.citem == 0 else { return [] }
-			add(sh.kind == .depot ? "🏦 Store" : "💰 Sell") { m.q(.qshop, i) }
+			if sh.kind == .smith { add("🔨 To the smith") { m.q(.smithPut, i) } }
+			else { add(sh.kind == .depot ? "🏦 Store" : "💰 Sell") { m.q(.qshop, i) } }
+		case .smith(let i):
+			guard let sh = st.shopInfo, there(sh.slots, i), st.citem == 0 else { return [] }
+			add("🎒 Take back") { m.q(.smith, i, SmithAction.takeBack.rawValue) }
 		}
 		return out
 	}

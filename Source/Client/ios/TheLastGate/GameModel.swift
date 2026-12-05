@@ -13,6 +13,7 @@ import UIKit
 enum Op: Int32 {
 	case map = 1, inv, worn, gold, trash, gearswap, stat, update, skill, xbutton, button, mode, untarget, attrinfo, key
 	case shop, depot, depotPage, qshop, shopClose, note, pents, xuse, wps, wpsClose, selectGC, pent, quests, mapLock, meta, lookChar
+	case smith, smithPut
 }
 
 // A_NOTE buttons
@@ -20,6 +21,9 @@ enum NoteButton: Int { case close = 0, ok, tutorial, previous, next }
 
 // A_SHOP actions
 enum ShopAction: Int { case take = 0, look, takeTen }
+
+// A_SMITH: on a blacksmith slot or button
+enum SmithAction: Int { case put = 0, look, takeBack }
 
 // actions on bag / equipment slots
 enum ItemAction: Int { case use = 0, take, look, splitSell, shortcut, donate }
@@ -63,9 +67,9 @@ struct LookInfo {
 	var worn: [Int] = []
 }
 
-/// The open shop, grave or depot (the game's shop window), shown in the Shop panel.
+/// The open shop, grave, depot or blacksmith (the game's shop window), shown in the Shop panel.
 struct ShopInfo {
-	enum Kind: Int { case shop = 1, loot, depot }
+	enum Kind: Int { case shop = 1, loot, depot, smith }
 	var kind = Kind.shop
 	var name = ""
 	var sprite = 0
@@ -74,6 +78,11 @@ struct ShopInfo {
 	var sell = 0	// the shop's price for what you hold
 	var page = 0, pages: [Int] = []	// depot: current page, items on each page
 	var items: [[Int]] = []	// shop/grave: [sprite, price, flags, catalyst]; depot: [sprite, stack, flags, catalyst]
+	// blacksmith: slots [sprite, stack, flags]: 0 the item, 1 the stones, 2 the claystone's look-alike, 3 the result;
+	// stone 1 whetstone, 2 claystone, 3 magestone, 4 gradestone (0 none); armor: the item is armor
+	var slots: [[Int]] = []
+	var stone = 0
+	var armor = false
 
 	init(_ o: [String: Any]) {
 		kind = Kind(rawValue: int(o["kind"])) ?? .shop
@@ -81,6 +90,8 @@ struct ShopInfo {
 		cur = int(o["cur"]); have = int(o["have"]); sell = int(o["sell"])
 		page = int(o["page"]); pages = ints(o["pages"])
 		items = arr(o["items"]).map { ints($0) }
+		slots = arr(o["slots"]).map { ints($0) }
+		stone = int(o["stone"]); armor = int(o["armor"]) != 0
 	}
 
 	/// a price as the game words it: 12G 30S, 500 Stronghold points, ...
@@ -472,6 +483,7 @@ enum ItemSource: Equatable {
 	case inv(Int), worn(Int)	// backpack, equipment
 	case ware(Int), depot(Int)	// a shop's or grave's wares, a depot slot
 	case shopInv(Int)		// your backpack beside a shop or depot
+	case smith(Int)			// a blacksmith slot
 }
 
 struct LoginState {
