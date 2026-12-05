@@ -825,6 +825,7 @@ final class GameModel: ObservableObject {
 			shopWasOpen = false
 			noteWasOpen = false
 			wpsWasOpen = false
+			Background.shared.gameEnded()
 		}
 		updateTimer()
 	}

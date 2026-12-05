@@ -175,7 +175,7 @@ void so_session_check(void)
 {
 	static unsigned int next_try=0;
 
-	if (!so_lost || app_background || quit) return;
+	if (!so_lost || (app_background && !app_keepalive) || quit) return;	// kept running: reconnect in the background too
 	if ((int)(SDL_GetTicks()-next_try)<0) return;
 
 	so_net_state=2;

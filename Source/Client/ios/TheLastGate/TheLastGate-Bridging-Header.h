@@ -50,6 +50,7 @@ const char *web_login_state(void);
 void app_touch(int phase, long long finger, float x, float y);
 void app_file_done(int ok);
 void app_note_background(int on);
+void app_note_keepalive(int on);
 void app_leave_game(void);
 
 #endif

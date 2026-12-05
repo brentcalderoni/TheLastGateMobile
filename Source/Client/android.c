@@ -183,6 +183,7 @@ void app_wait(int ms)
  * Nothing may be drawn meanwhile: the window's surface is gone.
  */
 int app_background=0;
+int app_keepalive=0;	// iOS only (its silent audio); Android keeps running anyway
 static unsigned int fg_since=0;	// SDL_GetTicks() of the return to the foreground
 
 static void note_background(int on)

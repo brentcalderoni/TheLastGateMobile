@@ -92,12 +92,18 @@ void app_wait(int ms)
 }
 
 /* ------------------------------------------------------------ background
- * The Swift side (Background.swift) asks iOS for time to keep running when the
- * app goes to the background, so the game stays connected for a while (about
- * 30s; iOS decides). Nothing may be drawn meanwhile.
+ * The Swift side (Bridge.swift: Background, KeepAlive) keeps the app running
+ * when it goes to the background: background time, then silent audio for as
+ * long as you're in the game, so it stays connected. Nothing may be drawn meanwhile.
  */
 int app_background=0;
+int app_keepalive=0;	// Bridge.swift keeps the app running in the background (silent audio)
 static unsigned int fg_since=0;	// SDL_GetTicks() of the return to the foreground
+
+void app_note_keepalive(int on)
+{
+	app_keepalive=on;
+}
 
 void app_note_background(int on)
 {

@@ -7,6 +7,7 @@
  * interface) runs whenever the game loop pumps SDL events, so everything here
  * is on the main thread, between two steps of the game loop.
  */
+import AVFoundation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
@@ -213,11 +214,16 @@ final class TouchSurfaceView: UIView {
 
 // MARK: - keeping the connection while in the background
 
-/// When the player swipes away, iOS suspends the app after a few seconds. Ask
-/// for background time instead (iOS grants about 30 seconds): the game loop
-/// keeps running, without drawing, so the game stays connected and nobody
-/// notices a short trip to another app. If it takes longer, the game logs in
-/// again when the app comes back (socket.c).
+/// When the player swipes away, iOS suspends the app after a few seconds. Two
+/// things keep it running instead, so the game stays connected and the
+/// character stays connected while you're in another app:
+/// - background time (iOS grants about 30 seconds), to bridge the switch;
+/// - KeepAlive: silent audio, played on and on while you're in the game. An app
+///   playing audio isn't suspended (the "audio" background mode, project.yml),
+///   for as long as the player likes. It costs some battery.
+/// The game loop keeps running, without drawing. If iOS ends it all the same
+/// (low memory, a long phone call), the game logs in again when the app comes
+/// back (socket.c).
 @MainActor
 final class Background {
 	static let shared = Background()
@@ -234,19 +240,37 @@ final class Background {
 		nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { _ in
 			MainActor.assumeIsolated { Background.shared.returned() }
 		}
+		// the audio starts already on the way out (iOS is surer to let it start
+		// while the app is still in front), and stops if it didn't go after all
+		// (Control Center, a notification pulled down)
+		nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
+			MainActor.assumeIsolated { if GameModel.shared.gameVisible { KeepAlive.shared.start() } }
+		}
+		nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+			MainActor.assumeIsolated { KeepAlive.shared.stop() }
+		}
 	}
 
 	private func entered() {
 		app_note_background(1)
-		guard GameModel.shared.gameVisible, task == .invalid else { return }
-		task = UIApplication.shared.beginBackgroundTask(withName: "Stay connected") {
-			MainActor.assumeIsolated { Background.shared.end() }	// time's up: iOS suspends the app now
+		guard GameModel.shared.gameVisible else { return }
+		KeepAlive.shared.start()
+		if task == .invalid {
+			task = UIApplication.shared.beginBackgroundTask(withName: "Stay connected") {
+				MainActor.assumeIsolated { Background.shared.end() }	// time's up: KeepAlive holds it from here
+			}
 		}
 	}
 
 	private func returned() {
 		app_note_background(0)
+		KeepAlive.shared.stop()
 		end()
+	}
+
+	/// left the game (logged out): nothing to keep up
+	func gameEnded() {
+		KeepAlive.shared.stop()
 	}
 
 	private func end() {
@@ -255,6 +279,76 @@ final class Background {
 			task = .invalid
 		}
 	}
+}
+
+/// Plays one second of silence over and over while the app is in the
+/// background, which keeps iOS from suspending it. The audio session is
+/// switched to playback (needed in the background) mixed with others (your
+/// music keeps playing); back in the foreground it returns to SDL's ambient
+/// (sdl_main.c: follows the silent switch).
+@MainActor
+final class KeepAlive {
+	static let shared = KeepAlive()
+	private var player: AVAudioPlayer?
+	private var observing = false
+
+	func start() {
+		guard player == nil else { return }
+		let session = AVAudioSession.sharedInstance()
+		do {
+			try session.setCategory(.playback, options: [.mixWithOthers])
+			try session.setActive(true)
+			let p = try AVAudioPlayer(data: Self.silence)
+			p.numberOfLoops = -1
+			p.volume = 0.01		// silent samples anyway; not 0, which iOS may treat as not playing
+			guard p.play() else { restore(); return }
+			player = p
+		} catch {
+			restore()
+			return
+		}
+		app_note_keepalive(1)
+		if !observing {
+			observing = true
+			// a phone call or Siri stops it: start again once that's over
+			NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { n in
+				let ended = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.ended.rawValue
+				MainActor.assumeIsolated { if ended { KeepAlive.shared.resume() } }
+			}
+		}
+	}
+
+	func stop() {
+		guard let p = player else { return }
+		p.stop()
+		player = nil
+		app_note_keepalive(0)
+		restore()
+	}
+
+	private func resume() {
+		guard let p = player else { return }
+		try? AVAudioSession.sharedInstance().setActive(true)
+		p.play()
+	}
+
+	private func restore() {
+		try? AVAudioSession.sharedInstance().setCategory(.ambient)
+	}
+
+	/// one second of 8 kHz mono 16-bit silence, as a WAV file
+	private static let silence: Data = {
+		let rate: UInt32 = 8000, samples: UInt32 = 8000, bytes = samples * 2
+		var d = Data()
+		func u32(_ v: UInt32) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 4)) }
+		func u16(_ v: UInt16) { var x = v.littleEndian; d.append(Data(bytes: &x, count: 2)) }
+		d.append(contentsOf: Array("RIFF".utf8)); u32(36 + bytes)
+		d.append(contentsOf: Array("WAVEfmt ".utf8)); u32(16)
+		u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16)
+		d.append(contentsOf: Array("data".utf8)); u32(bytes)
+		d.append(Data(count: Int(bytes)))
+		return d
+	}()
 }
 
 // MARK: - character files and screenshots

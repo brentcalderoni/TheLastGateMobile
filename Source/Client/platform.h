@@ -226,6 +226,7 @@ void web_set_in_game(int flag);
 
 #ifdef TLG_APP
 extern int app_background;		/* the app is in the background: don't draw */
+extern int app_keepalive;		/* iOS: kept running in the background (silent audio): reconnect there too */
 void app_init_paths(void);		/* game data shipped with the app, settings in the app's own storage */
 const char *app_data_dir(void);
 const char *app_temp_dir(void);
