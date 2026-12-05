@@ -199,10 +199,36 @@ struct Quest: Identifiable {
 	]
 }
 
+/// The contract you hold, from the server's /contract (read with the quest list).
+struct Contract {
+	let mission: String
+	let tier: Int	// 0 none, 1 green, 2 blue, 3 red
+	let prog: Int, goal: Int
+	let mods: [String]
+
+	init(_ o: [String: Any]) {
+		mission = str(o["mission"]); tier = int(o["tier"])
+		prog = int(o["prog"]); goal = max(1, int(o["goal"]))
+		mods = arr(o["mods"]).map { str($0) }
+	}
+}
+
+/// A seasonal challenge, from the server's /challenges (seasonal characters only).
+struct Challenge: Identifiable {
+	let id: Int
+	let name: String
+	let done: Bool
+
+	/// what clearing 4, 8 and 12 of them gives (Server/helper.c check_challenge)
+	static let rewards = [(4, "Level 9 Soulstone"), (8, "Golden Grace Boots"), (12, "Ancient Belt Scroll")]
+}
+
 struct QuestList {
 	var seq = -1
 	var me = 0	// your rank number
 	var list: [Quest] = []
+	var contract: Contract?
+	var challenges: [Challenge]?	// nil: not a seasonal character
 
 	init() {}
 	init?(json: String) {
@@ -210,6 +236,10 @@ struct QuestList {
 		      let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
 		seq = int(o["seq"]); me = int(o["me"])
 		list = arr(o["list"]).enumerated().map { Quest(id: $0.offset, arr($0.element)) }
+		if let c = o["contract"] as? [String: Any] { contract = Contract(c) }
+		if let c = o["chal"] as? [Any] {
+			challenges = c.enumerated().map { let a = arr($0.element); return Challenge(id: $0.offset, name: str(a[safe: 0]), done: int(a[safe: 1]) != 0) }
+		}
 	}
 }
 
@@ -231,6 +261,7 @@ struct GameState {
 	var inPents = false, pentNext = 0, pentActive = -1
 	// the quest list (ui_quests): 0 never asked, 1 reading, 2 read, 3 no reply; seq counts finished reads
 	var questState = 0, questSeq = 0
+	var bsPoints = 0, contractPoints = 0	// Black Stronghold points, contract (Osiris) points
 	var shrine = false	// facing the gods' shrine: bag items can be donated
 	// /fightback and /spellignore: 1 on, 0 off, -1 not known yet (read from the server's replies)
 	var fightback = -1, spellIgnore = -1
@@ -274,6 +305,7 @@ struct GameState {
 		let pk = arr(o["pick"]); pick = (int(pk[safe: 0] ?? -1), str(pk[safe: 1]))
 		let p = ints(o["pents"]); inPents = (p[safe: 0] ?? 0) != 0; pentNext = p[safe: 1] ?? 0; pentActive = p[safe: 2] ?? -1
 		let qs = ints(o["quests"]); questState = qs[safe: 0] ?? 0; questSeq = qs[safe: 1] ?? 0
+		let bo = ints(o["bsos"]); bsPoints = bo[safe: 0] ?? 0; contractPoints = bo[safe: 1] ?? 0
 		rank = str(o["rank"]); rankSprite = int(o["rank_spr"]); rankNext = int(o["rank_next"])
 		rankFrom = int(o["rank_from"]); rankTo = int(o["rank_to"])
 		inv = arr(o["inv"]).map { ints($0) }

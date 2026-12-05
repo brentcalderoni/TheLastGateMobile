@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -1483,8 +1484,10 @@ private fun CombatView(st: GameState) {
 	}
 }
 
-/** The Character panel's Quests tab: the quests you haven't done (the server's
- *  /quest listing, read quietly when the tab opens), by rank. */
+/** The Character panel's Quests tab: your Stronghold and contract points, the contract
+ *  you hold and (seasonal characters) the season's challenges, then the quests you
+ *  haven't done (the server's /quest, /contract and /challenges, read quietly when the
+ *  tab opens), by rank. */
 @Composable
 private fun QuestsView(st: GameState) {
 	val m = GameModel
@@ -1515,6 +1518,12 @@ private fun QuestsView(st: GameState) {
 		if (ql.seq > 0 && ql.list.isEmpty() && !loading && st.questState != 3) {
 			PanelText("🏆 Nothing left — you've done every quest open to you.", 13f, color = Theme.good, modifier = Modifier.padding(vertical = 12.dp))
 		}
+		QuestPoints(st)
+		if (ql.seq > 0) {
+			QuestContract(ql.contract)
+			ql.challenges?.let { if (it.isNotEmpty()) QuestChallenges(it) }
+		}
+		if (ql.list.isNotEmpty()) QuestSectionHeader("Quests")
 		for (r in ranks) {
 			val list = groups[r] ?: emptyList()
 			if (list.isEmpty()) continue
@@ -1524,6 +1533,99 @@ private fun QuestsView(st: GameState) {
 		if (ql.list.isNotEmpty()) {
 			PanelText("Exp is what the quest gives at most. Quests above your rank are dimmed.", 11f, color = Theme.dim,
 				modifier = Modifier.padding(top = 6.dp))
+		}
+	}
+}
+
+@Composable
+private fun QuestSectionHeader(title: String, extra: String = "") {
+	Row(
+		Modifier.fillMaxWidth().padding(top = 10.dp),
+		horizontalArrangement = Arrangement.spacedBy(6.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		PanelText(title.uppercase(), 11f, weight = FontWeight.SemiBold, tracking = 0.6f, color = Theme.accent)
+		if (extra.isNotEmpty()) PanelText(extra, 11f, weight = FontWeight.Medium, color = Theme.dim)
+		Box(Modifier.weight(1f).height(1.dp).background(Theme.line))
+	}
+}
+
+@Composable
+private fun QuestCard(modifier: Modifier = Modifier, stroke: Color = hex(0x2e2a22), content: @Composable ColumnScope.() -> Unit) {
+	val shape = RoundedCornerShape(9.dp)
+	Column(
+		modifier
+			.background(hex(0x1a1720), shape)
+			.border(1.dp, stroke, shape)
+			.padding(horizontal = 10.dp, vertical = 8.dp),
+		verticalArrangement = Arrangement.spacedBy(5.dp),
+		content = content,
+	)
+}
+
+/** Black Stronghold and contract points (what the Stronghold and Osiris shops take) */
+@Composable
+private fun QuestPoints(st: GameState) {
+	Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+		for ((label, v) in listOf("🏰 Stronghold pts" to st.bsPoints, "📜 Contract pts" to st.contractPoints)) {
+			QuestCard(Modifier.weight(1f)) {
+				PanelText(label, 11f, color = Theme.dim, maxLines = 1)
+				PanelText(v.formatted(), 16f, weight = FontWeight.SemiBold, color = if (v > 0) Theme.accent else Theme.dim,
+					maxLines = 1, minScale = 0.7f)
+			}
+		}
+	}
+}
+
+/** the contract's tier as the game colors it (green, blue, red; yellow none) */
+private fun tierColor(tier: Int): Color = Theme.logColor(listOf(1, 2, 3, 0).getOrNull(tier) ?: 1)
+
+@Composable
+private fun QuestContract(c: Contract?) {
+	QuestSectionHeader("Contract")
+	if (c == null) {
+		PanelText("You aren't holding a contract. Osiris offers them.", 12f, color = Theme.dim)
+		return
+	}
+	val color = tierColor(c.tier)
+	QuestCard(Modifier.fillMaxWidth(), stroke = color.copy(alpha = 0.45f)) {
+		Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+			PanelText(c.mission, 14f, weight = FontWeight.SemiBold, color = color, modifier = Modifier.weight(1f))
+			if (c.tier > 0) QuestTag("TIER ${c.tier}", color)
+		}
+		Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+			val f = (c.prog.toFloat() / c.goal.toFloat()).coerceIn(0f, 1f)
+			Box(Modifier.weight(1f).height(5.dp).background(hex(0x2a2620), CircleShape)) {
+				Box(Modifier.fillMaxWidth(f).fillMaxHeight().background(color, CircleShape))
+			}
+			PanelText("${c.prog} / ${c.goal}", 12f, weight = FontWeight.Medium, color = Theme.text)
+		}
+		if (c.mods.isEmpty()) PanelText("No modifiers", 11f, color = Theme.dim)
+		else for (mod in c.mods) PanelText("• $mod", 11f, color = Theme.dim)
+	}
+}
+
+@Composable
+private fun QuestChallenges(list: List<Challenge>) {
+	val done = list.count { it.done }
+	QuestSectionHeader("Seasonal challenges", "$done / ${list.size}")
+	QuestCard(Modifier.fillMaxWidth()) {
+		for (c in list) key(c.id) {
+			Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.Top) {
+				PanelText(if (c.done) "✓" else "○", 13f, weight = FontWeight.Bold, color = if (c.done) Theme.good else Theme.dim,
+					align = TextAlign.Center, modifier = Modifier.width(14.dp))
+				PanelText(c.name, 13f, color = if (c.done) Theme.dim else Theme.text)
+			}
+		}
+	}
+	Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+		for ((n, item) in Challenge.rewards) {
+			val got = done >= n
+			val color = if (got) Theme.good else Theme.dim
+			PanelText("${if (got) "✓" else "🎁"} $n: $item", 10f, weight = FontWeight.Medium, color = color, maxLines = 1, minScale = 0.7f,
+				modifier = Modifier.weight(1f, fill = false)
+					.border(1.dp, color.copy(alpha = 0.5f), CircleShape)
+					.padding(horizontal = 6.dp, vertical = 2.dp))
 		}
 	}
 }

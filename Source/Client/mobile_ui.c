@@ -473,6 +473,27 @@ static int quest_page=0;	// the page asked for
 static int quest_in=0;		// inside that page's reply
 static time_t quest_asked=0;
 
+// After the quest pages the same read asks /contract and /challenges, quietly:
+//   /contract (svr_do.c do_showcontract, look_driver.c look_contract), nothing at all without one:
+//     "CONTRACT: <mission>"          in the tier's font (1 yellow, 2 green, 3 blue, 0 red)
+//     " "  then "Modifiers:" " " "  <modifier>"... " "  or "It has no other details." " "
+//     "Progress: %d out of %d."
+//   /challenges (do_showchallengelist), seasonal characters only, else "Unknown command #challenges":
+//     "Now listing seasonal challenges:" " "  "[X] <name>" / "[ ] <name>"...  " "
+// The challenges reply always comes, so it also ends the contract's.
+#define QX_MODS		16
+#define QX_CHAL		16
+struct quest_extra {
+	int contract,tier,prog,goal,nmod;	// contract: 1 one held
+	char mission[64],mod[QX_MODS][64];
+	int seasonal,nchal;			// seasonal: -1 unknown, 0 not a seasonal character, 1 one
+	char chal[QX_CHAL][64],chal_done[QX_CHAL];
+};
+static struct quest_extra qx={0,0,0,0,0,"",{{0}},-1},qx_new;
+static int quest_phase=0;	// 0 the /quest pages, 1 /contract and /challenges
+static int cont_font=-1;	// the contract's font while inside its reply, else -1
+static int chal_in=0;		// inside the challenge list
+
 static const char *who_rank_abbr[]={
 	"Pvt","PFC","LCp","Cpl","Sgt","SSg","MSg","1Sg","SgM","2Lieu","1Lieu","Captn",
 	"Major","LtCol","Colnl","BrGen","MaGen","LtGen","Genrl","FDMAR","KNIGT","BARON","EARL","MARQS","WARLD",NULL
@@ -496,18 +517,101 @@ static void quests_request(void)
 	if (quest_state==1 && time(NULL)-quest_asked<10) return;
 	quest_new_n=0;
 	quest_state=1;
+	quest_phase=0;
 	quest_ask(1);
+}
+
+// the quest pages are read: on to the contract and the challenges
+static void quest_ask_extra(void)
+{
+	static char buf[32];
+
+	memset(&qx_new,0,sizeof(qx_new));
+	qx_new.seasonal=-1;
+	quest_phase=1;
+	quest_in=0;
+	cont_font=-1;
+	chal_in=0;
+	quest_asked=time(NULL);
+	memset(buf,0,sizeof(buf)); strcpy(buf,"/contract"); say(buf);
+	memset(buf,0,sizeof(buf)); strcpy(buf,"/challenges"); say(buf);
 }
 
 static void quest_done(int state)
 {
-	if (state==2) {
+	if (state==2 || (state==3 && quest_phase==1)) {	// the quests were read even if the rest wasn't
 		memcpy(quest,quest_new,sizeof(quest[0])*quest_new_n);
 		quest_n=quest_new_n;
+		if (quest_phase==1) qx=qx_new;
+		state=2;
 	}
 	quest_state=state;
 	quest_in=0;
+	quest_phase=0;
+	cont_font=-1;
+	chal_in=0;
 	quest_seq++;
+}
+
+static void qx_copy(char *dst,int size,const char *text)
+{
+	int n;
+
+	while (*text==' ') text++;
+	for (n=0; n<size-1 && text[n]; n++) dst[n]=text[n];
+	while (n>0 && (dst[n-1]==' ' || dst[n-1]=='\n')) n--;
+	dst[n]=0;
+}
+
+// a line of the /contract or /challenges reply; -1 not ours
+static int quest_extra_log(const char *text,int font)
+{
+	int a,b;
+
+	if (!strncmp(text,"CONTRACT: ",10)) {
+		qx_new.contract=1;
+		qx_new.tier=font==2 ? 1 : font==3 ? 2 : font==0 ? 3 : 0;
+		qx_copy(qx_new.mission,sizeof(qx_new.mission),text+10);
+		cont_font=font;
+		return 1;
+	}
+	if (sscanf(text,"Progress: %d out of %d.",&a,&b)==2 && cont_font>=0) {
+		qx_new.prog=a; qx_new.goal=b;
+		cont_font=-1;
+		return 1;
+	}
+	if (!strncmp(text,"Now listing seasonal challenges",31)) {
+		qx_new.seasonal=1;
+		cont_font=-1;
+		chal_in=1;
+		return 1;
+	}
+	if (!strncmp(text,"Unknown command #ch",19)) {	// not a seasonal character
+		qx_new.seasonal=0;
+		quest_done(2);
+		return 1;
+	}
+	if (!strcmp(text," ") || !text[0]) {
+		if (chal_in && qx_new.nchal>0) quest_done(2);
+		return 1;	// the replies' spacing (and the quest list's last one)
+	}
+	if (chal_in && (!strncmp(text,"[X] ",4) || !strncmp(text,"[ ] ",4))) {
+		if (qx_new.nchal<QX_CHAL) {
+			qx_copy(qx_new.chal[qx_new.nchal],sizeof(qx_new.chal[0]),text+4);
+			qx_new.chal_done[qx_new.nchal]=text[1]=='X';
+			qx_new.nchal++;
+		}
+		return 1;
+	}
+	if (cont_font>=0 && font==cont_font) {
+		if (!strcmp(text,"Modifiers:") || !strncmp(text,"It has no other details",23)) return 1;
+		if (text[0]==' ' && qx_new.nmod<QX_MODS) {
+			qx_copy(qx_new.mod[qx_new.nmod],sizeof(qx_new.mod[0]),text);
+			qx_new.nmod++;
+			return 1;
+		}
+	}
+	return -1;	// chat in between
 }
 
 // copies text[from..from+len) without the padding
@@ -545,6 +649,7 @@ static int quest_log(const char *text,int font)
 
 	if (quest_state!=1) return -1;
 	if (time(NULL)-quest_asked>10) { quest_done(3); return -1; }
+	if (quest_phase==1) return quest_extra_log(text,font);
 
 	if (sscanf(text,"Now listing available quests (PAGE %d)",&a)==1) {
 		if (a!=quest_page) return -1;
@@ -555,7 +660,7 @@ static int quest_log(const char *text,int font)
 	if (!strcmp(text," ") || !text[0]) return 1;
 	if (sscanf(text,"Showing page %d of %d.",&a,&b)==2) {
 		if (a<b && a<QUEST_PAGES) quest_ask(a+1);
-		else quest_done(2);
+		else quest_ask_extra();
 		return 1;
 	}
 	if (quest_new_n<QUEST_MAX && quest_parse(text,font,&quest_new[quest_new_n])) {
@@ -565,7 +670,9 @@ static int quest_log(const char *text,int font)
 	return -1;	// chat in between
 }
 
-// the list: {"st":state,"seq":n,"me":your rank,"list":[[rank nr,"rank","badge sprite","who","where","reward",exp,font],...]}
+// the list: {"st":state,"seq":n,"me":your rank,"list":[[rank nr,"rank","badge sprite","who","where","reward",exp,font],...],
+//   "contract":null or {"mission":"...","tier":0-3,"prog":n,"goal":n,"mods":["...",...]},
+//   "chal":null (not seasonal, or unknown) or [["name",done 0/1],...]}
 EMSCRIPTEN_KEEPALIVE const char *ui_quests(void)
 {
 	int n,r;
@@ -583,7 +690,20 @@ EMSCRIPTEN_KEEPALIVE const char *ui_quests(void)
 		put_str(quest[n].reward);
 		put(",%d,%d]",quest[n].exp,quest[n].font);
 	}
-	put("]}");
+	put("],\"contract\":");
+	if (qx.contract) {
+		put("{\"mission\":"); put_str(qx.mission);
+		put(",\"tier\":%d,\"prog\":%d,\"goal\":%d,\"mods\":[",qx.tier,qx.prog,qx.goal);
+		for (n=0; n<qx.nmod; n++) { if (n) put(","); put_str(qx.mod[n]); }
+		put("]}");
+	} else put("null");
+	put(",\"chal\":");
+	if (qx.seasonal==1) {
+		put("[");
+		for (n=0; n<qx.nchal; n++) { put("%s[",n?",":""); put_str(qx.chal[n]); put(",%d]",qx.chal_done[n]); }
+		put("]");
+	} else put("null");
+	put("}");
 	return out;
 }
 
@@ -785,6 +905,7 @@ EMSCRIPTEN_KEEPALIVE const char *ui_state(void)
 	put("\"pents\":[%d,%d,%d],",in_pents(),pent_next,pent_active);
 	if (quest_state==1 && time(NULL)-quest_asked>10) quest_done(3);	// no reply
 	put("\"quests\":[%d,%d],",quest_state,quest_seq);
+	put("\"bsos\":[%d,%d],",pl.bs_points,pl.os_points);	// Black Stronghold and contract points
 	// what a spell button would take now (inter.c's assign: last_skill), as a
 	// button's skill number and name; the app keeps its extra buttons itself
 	if (last_skill>=0 && last_skill<60 && skilltab) {

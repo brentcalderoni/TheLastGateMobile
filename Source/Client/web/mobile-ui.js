@@ -1850,7 +1850,42 @@
 		'Surroun': 'Surround Hit', 'Sense M': 'Sense Magic', 'Resista': 'Resistance', 'Identif': 'Identify',
 		'Apprais': 'Appraise', 'Metabol': 'Metabolism', 'Precisi': 'Precision', 'Letharg': 'Lethargy',
 		'Compani': 'Companion Mastery', 'Spellkn': 'Spell Knowledge (#buffs)', 'Arch': 'Arch class', '1 SP': '1 skill point' };
-	var quests = { seq: -1, me: 0, list: [] };
+	var quests = { seq: -1, me: 0, list: [], contract: null, chal: null };
+	// what clearing 4, 8 and 12 seasonal challenges gives (Server/helper.c check_challenge)
+	var CHAL_REWARDS = [[4, 'Level 9 Soulstone'], [8, 'Golden Grace Boots'], [12, 'Ancient Belt Scroll']];
+	// a contract's tier as the game colors it: none yellow, 1 green, 2 blue, 3 red (the chat's font colors)
+	var TIER_COLOR = ['#ffd76a', '#7fe07f', '#7fb4ff', '#ff6a5c'];
+	// Black Stronghold and contract points, the contract you hold, the season's challenges
+	function questExtrasHTML(ql) {
+		var bo = st.bsos || [0, 0];
+		var h = '<div class="qpts">' + [['🏰 Stronghold pts', bo[0]], ['📜 Contract pts', bo[1]]].map(function (p) {
+			return '<div class="qcard"><span class="dim small">' + p[0] + '</span><b class="' + (p[1] > 0 ? 'acc' : 'dim') + '">' + num(p[1]) + '</b></div>';
+		}).join('') + '</div>';
+		if (ql.seq <= 0) return h;
+		h += '<div class="qrank qsec"><b class="acc">Contract</b><hr></div>';
+		var c = ql.contract;
+		if (!c) h += '<p class="dim small">You aren\'t holding a contract. Osiris offers them.</p>';
+		else {
+			var col = TIER_COLOR[c.tier] || TIER_COLOR[0], goal = Math.max(1, c.goal), f = Math.min(1, Math.max(0, c.prog / goal));
+			h += '<div class="qcard" style="--tc:' + col + '"><div class="row"><b style="color:' + col + '">' + esc(c.mission) + '</b><span class="grow"></span>' +
+				(c.tier > 0 ? '<span class="tag" style="color:' + col + '">TIER ' + c.tier + '</span>' : '') + '</div>' +
+				'<div class="row"><div class="qbar"><i style="width:' + (f * 100) + '%;background:' + col + '"></i></div><span class="small">' + c.prog + ' / ' + goal + '</span></div>' +
+				((c.mods || []).length ? c.mods.map(function (m) { return '<div class="dim small">• ' + esc(m) + '</div>'; }).join('') : '<div class="dim small">No modifiers</div>') +
+				'</div>';
+		}
+		if (ql.chal && ql.chal.length) {
+			var done = ql.chal.filter(function (x) { return x[1]; }).length;
+			h += '<div class="qrank qsec"><b class="acc">Seasonal challenges</b><span>' + done + ' / ' + ql.chal.length + '</span><hr></div><div class="qcard">' +
+				ql.chal.map(function (x) {
+					return '<div class="row"><b class="' + (x[1] ? 'good' : 'dim') + '">' + (x[1] ? '✓' : '○') + '</b><span class="' + (x[1] ? 'dim' : '') + '">' + esc(x[0]) + '</span></div>';
+				}).join('') + '</div><div class="row qrw">' + CHAL_REWARDS.map(function (r) {
+					var got = done >= r[0];
+					return '<span class="tag ' + (got ? 'good' : 'dim') + '">' + (got ? '✓' : '🎁') + ' ' + r[0] + ': ' + esc(r[1]) + '</span>';
+				}).join('') + '</div>';
+		}
+		if (ql.list.length) h += '<div class="qrank qsec"><b class="acc">Quests</b><hr></div>';
+		return h;
+	}
 	function quest(a) {
 		var w = a[3] || '', p = a[4] || '', raw = a[5] || '';
 		var qd = { rank: a[0], rankName: a[1] || '', badge: a[2] || 0, place: QPLACES[p] || p, raw: raw, exp: a[6] || 0,
@@ -1868,6 +1903,7 @@
 			'<span class="grow"></span>' + btn('↻ Refresh', 'quests', null, { dis: loading }) + '</div>';
 		if (st.quests[0] === 3) h += '<p class="bad small">The server didn\'t answer. Try Refresh.</p>';
 		if (ql.seq > 0 && !ql.list.length && !loading && st.quests[0] !== 3) h += '<p class="good">🏆 Nothing left — you\'ve done every quest open to you.</p>';
+		h += questExtrasHTML(ql);
 		var last = null;
 		ql.list.forEach(function (x) {
 			var above = x.rank > ql.me;
@@ -2434,7 +2470,7 @@
 	function gameState() {
 		if (st.quests[1] !== quests.seq) {
 			var ql = cjson('ui_quests');
-			if (ql) quests = { seq: ql.seq, me: ql.me, list: (ql.list || []).map(quest) };
+			if (ql) quests = { seq: ql.seq, me: ql.me, list: (ql.list || []).map(quest), contract: ql.contract || null, chal: ql.chal || null };
 		}
 		// looked at someone: the look card
 		var seq = st.lk.seq;

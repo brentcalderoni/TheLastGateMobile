@@ -179,8 +179,11 @@ Three tabs:
     Immunity and Resistance, Movement Speed, Buffing Aptitude Bonus, Underwater Degen.
   * **Your skills & spells**: damage, effect, duration and cooldown numbers for the ones you know
     (Cleave, Blast, Poison / Venom, Pulse, Bless, Protect, Magic Shield / Shell, Ghost Companion...).
-* **Quests**: the quests you haven't done, grouped by rank (yours highlighted, higher ones dimmed),
-  with where they are, the reward and the exp. **↻ Refresh** asks again.
+* **Quests**: your Black Stronghold and contract points; the contract you hold (its mission in its
+  tier's color, progress and modifiers, as `#contract` gives it); on a seasonal character, the
+  season's challenges (`#challenges`) with what clearing 4, 8 and 12 of them gives; then the quests
+  you haven't done, grouped by rank (yours highlighted, higher ones dimmed), with where they are,
+  the reward and the exp. **↻ Refresh** asks again.
 
 ### Chat
 

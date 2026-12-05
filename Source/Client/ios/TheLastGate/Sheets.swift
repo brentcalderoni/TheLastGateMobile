@@ -1172,8 +1172,10 @@ struct CombatView: View {
 
 // MARK: - quests
 
-/// The Character panel's Quests tab: the quests you haven't done (the server's
-/// /quest listing, read quietly when the tab opens), by rank.
+/// The Character panel's Quests tab: your Stronghold and contract points, the contract
+/// you hold and (seasonal characters) the season's challenges, then the quests you
+/// haven't done (the server's /quest, /contract and /challenges, read quietly when the
+/// tab opens), by rank.
 struct QuestsView: View {
 	@EnvironmentObject var m: GameModel
 	let st: GameState
@@ -1206,6 +1208,12 @@ struct QuestsView: View {
 					Text("🏆 Nothing left — you've done every quest open to you.")
 						.font(.system(size: 13)).foregroundColor(Theme.good).padding(.vertical, 12)
 				}
+				points
+				if ql.seq > 0 {
+					contract(ql.contract)
+					if let c = ql.challenges, !c.isEmpty { challenges(c) }
+				}
+				if !ql.list.isEmpty { header("Quests") }
 				ForEach(ranks, id: \.self) { r in
 					let list = groups[r] ?? []
 					rankHeader(list[0], above: r > ql.me, mine: r == ql.me)
@@ -1218,6 +1226,104 @@ struct QuestsView: View {
 			}
 		}
 		.onAppear { m.q(.quests) }
+	}
+
+	private func header(_ title: String, _ extra: String = "") -> some View {
+		HStack(spacing: 6) {
+			Text(title.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.6).foregroundColor(Theme.accent)
+			if !extra.isEmpty { Text(extra).font(.system(size: 11, weight: .medium)).foregroundColor(Theme.dim) }
+			Rectangle().fill(Theme.line).frame(height: 1)
+		}
+		.padding(.top, 10)
+	}
+
+	private func card<C: View>(_ stroke: Color = Color(hex: 0x2e2a22), @ViewBuilder _ content: () -> C) -> some View {
+		VStack(alignment: .leading, spacing: 5, content: content)
+			.frame(maxWidth: .infinity, alignment: .leading)
+			.padding(.horizontal, 10).padding(.vertical, 8)
+			.background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0x1a1720)))
+			.overlay(RoundedRectangle(cornerRadius: 9).stroke(stroke))
+	}
+
+	/// Black Stronghold and contract points (what the Stronghold and Osiris shops take)
+	private var points: some View {
+		HStack(spacing: 8) {
+			pointTile("🏰", "Stronghold pts", st.bsPoints)
+			pointTile("📜", "Contract pts", st.contractPoints)
+		}
+		.padding(.top, 4)
+	}
+
+	private func pointTile(_ icon: String, _ label: String, _ v: Int) -> some View {
+		card {
+			Text("\(icon) \(label)").font(.system(size: 11)).foregroundColor(Theme.dim).lineLimit(1)
+			Text(v.formatted()).font(.system(size: 16, weight: .semibold)).foregroundColor(v > 0 ? Theme.accent : Theme.dim)
+				.lineLimit(1).minimumScaleFactor(0.7)
+		}
+	}
+
+	/// the contract's tier as the game colors it (green, blue, red; yellow none)
+	private func tierColor(_ tier: Int) -> Color { Theme.logColor([1, 2, 3, 0][safe: tier] ?? 1) }
+
+	@ViewBuilder private func contract(_ c: Contract?) -> some View {
+		header("Contract")
+		if let c {
+			let color = tierColor(c.tier)
+			card(color.opacity(0.45)) {
+				HStack(alignment: .firstTextBaseline, spacing: 6) {
+					Text(c.mission).font(.system(size: 14, weight: .semibold)).foregroundColor(color)
+					Spacer(minLength: 4)
+					if c.tier > 0 { tag("TIER \(c.tier)", color) }
+				}
+				HStack(spacing: 8) {
+					let f = min(max(Double(c.prog) / Double(c.goal), 0), 1)
+					GeometryReader { g in
+						ZStack(alignment: .leading) {
+							Capsule().fill(Color(hex: 0x2a2620))
+							Capsule().fill(color).frame(width: g.size.width * f)
+						}
+					}
+					.frame(height: 5)
+					Text("\(c.prog) / \(c.goal)").font(.system(size: 12, weight: .medium)).foregroundColor(Theme.text)
+						.monospacedDigit()
+				}
+				if c.mods.isEmpty {
+					Text("No modifiers").font(.system(size: 11)).foregroundColor(Theme.dim)
+				} else {
+					ForEach(Array(c.mods.enumerated()), id: \.offset) { _, mod in
+						Text("• " + mod).font(.system(size: 11)).foregroundColor(Theme.dim)
+					}
+				}
+			}
+		} else {
+			Text("You aren't holding a contract. Osiris offers them.").font(.system(size: 12)).foregroundColor(Theme.dim)
+		}
+	}
+
+	private func challenges(_ list: [Challenge]) -> some View {
+		let done = list.filter(\.done).count
+		return VStack(alignment: .leading, spacing: 6) {
+			header("Seasonal challenges", "\(done) / \(list.count)")
+			card {
+				ForEach(list) { c in
+					HStack(alignment: .firstTextBaseline, spacing: 7) {
+						Text(c.done ? "✓" : "○").font(.system(size: 13, weight: .bold))
+							.foregroundColor(c.done ? Theme.good : Theme.dim).frame(width: 14)
+						Text(c.name).font(.system(size: 13)).foregroundColor(c.done ? Theme.dim : Theme.text)
+					}
+				}
+			}
+			HStack(spacing: 6) {
+				ForEach(Challenge.rewards.indices, id: \.self) { i in
+					let r = Challenge.rewards[i]
+					let got = done >= r.0
+					Text("\(got ? "✓" : "🎁") \(r.0): \(r.1)").font(.system(size: 10, weight: .medium))
+						.foregroundColor(got ? Theme.good : Theme.dim).lineLimit(1).minimumScaleFactor(0.7)
+						.padding(.horizontal, 6).padding(.vertical, 2)
+						.overlay(Capsule().stroke((got ? Theme.good : Theme.dim).opacity(0.5)))
+				}
+			}
+		}
 	}
 
 	private func rankHeader(_ q: Quest, above: Bool, mine: Bool) -> some View {

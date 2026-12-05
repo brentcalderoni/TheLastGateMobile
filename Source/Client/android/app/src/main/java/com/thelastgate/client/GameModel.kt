@@ -259,15 +259,46 @@ data class Quest(
 	}
 }
 
+/** The contract you hold, from the server's /contract (read with the quest list). */
+data class Contract(
+	val mission: String,
+	val tier: Int,	// 0 none, 1 green, 2 blue, 3 red
+	val prog: Int, val goal: Int,
+	val mods: List<String>,
+) {
+	companion object {
+		fun parse(o: JSONObject) = Contract(
+			mission = str(o.opt("mission")), tier = int(o.opt("tier")),
+			prog = int(o.opt("prog")), goal = maxOf(1, int(o.opt("goal"))),
+			mods = arr(o.opt("mods")).map { str(it) },
+		)
+	}
+}
+
+/** A seasonal challenge, from the server's /challenges (seasonal characters only). */
+data class Challenge(val id: Int, val name: String, val done: Boolean) {
+	companion object {
+		/** what clearing 4, 8 and 12 of them gives (Server/helper.c check_challenge) */
+		val rewards = listOf(4 to "Level 9 Soulstone", 8 to "Golden Grace Boots", 12 to "Ancient Belt Scroll")
+	}
+}
+
 data class QuestList(
 	val seq: Int = -1,
 	val me: Int = 0,	// your rank number
 	val list: List<Quest> = emptyList(),
+	val contract: Contract? = null,
+	val challenges: List<Challenge>? = null,	// null: not a seasonal character
 ) {
 	companion object {
 		fun parse(json: String): QuestList? {
 			val o = obj(json) ?: return null
-			return QuestList(int(o.opt("seq")), int(o.opt("me")), arr(o.opt("list")).mapIndexed { i, q -> Quest.parse(i, arr(q)) })
+			val c = o.opt("chal")
+			return QuestList(
+				int(o.opt("seq")), int(o.opt("me")), arr(o.opt("list")).mapIndexed { i, q -> Quest.parse(i, arr(q)) },
+				(o.opt("contract") as? JSONObject)?.let { Contract.parse(it) },
+				if (c is JSONArray) arr(c).mapIndexed { i, a -> val x = arr(a); Challenge(i, str(x.getOrNull(0)), int(x.getOrNull(1)) != 0) } else null,
+			)
 		}
 	}
 }
@@ -294,6 +325,7 @@ data class GameState(
 	val inPents: Boolean = false, val pentNext: Int = 0, val pentActive: Int = -1,
 	// the quest list (ui_quests): 0 never asked, 1 reading, 2 read, 3 no reply; seq counts finished reads
 	val questState: Int = 0, val questSeq: Int = 0,
+	val bsPoints: Int = 0, val contractPoints: Int = 0,	// Black Stronghold points, contract (Osiris) points
 	val shrine: Boolean = false,	// facing the gods' shrine: bag items can be donated
 	// /fightback and /spellignore: 1 on, 0 off, -1 not known yet (read from the server's replies)
 	val fightback: Int = -1, val spellIgnore: Int = -1,
@@ -384,6 +416,7 @@ data class GameState(
 				pickSkill = if (pk.isNotEmpty()) int(pk[0]) else -1, pickName = str(pk.getOrNull(1)),
 				inPents = (p.getOrNull(0) ?: 0) != 0, pentNext = p.getOrNull(1) ?: 0, pentActive = p.getOrNull(2) ?: -1,
 				questState = qs.getOrNull(0) ?: 0, questSeq = qs.getOrNull(1) ?: 0,
+				bsPoints = ints(o.opt("bsos")).getOrNull(0) ?: 0, contractPoints = ints(o.opt("bsos")).getOrNull(1) ?: 0,
 				rank = str(o.opt("rank")), rankSprite = int(o.opt("rank_spr")), rankNext = int(o.opt("rank_next")),
 				rankFrom = int(o.opt("rank_from")), rankTo = int(o.opt("rank_to")),
 				inv = arr(o.opt("inv")).map { ints(it) },

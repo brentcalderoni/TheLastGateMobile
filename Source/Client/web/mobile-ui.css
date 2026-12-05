@@ -333,6 +333,14 @@
 #mui .quest.rep { border-color: rgba(255, 174, 92, .45); }
 #mui .tag { font-size: .95rem; font-weight: 700; padding: 0 .5rem; border-radius: 1rem; border: 1px solid; }
 #mui .tag.orange { color: #ffae5c; }
+#mui .qpts { display: flex; gap: .8rem; margin-top: .6rem; }
+#mui .qpts .qcard { flex: 1; display: flex; flex-direction: column; gap: .2rem; }
+#mui .qpts .qcard b { font-size: 1.6rem; }
+#mui .qcard { padding: .8rem 1rem; border-radius: .9rem; background: #1a1720; border: 1px solid color-mix(in srgb, var(--tc, #2e2a22) 45%, transparent); margin-top: .6rem; display: flex; flex-direction: column; gap: .5rem; }
+#mui .qsec span { text-transform: none; }
+#mui .qbar { flex: 1; height: .5rem; border-radius: 1rem; background: #2a2620; overflow: hidden; }
+#mui .qbar i { display: block; height: 100%; border-radius: 1rem; }
+#mui .qrw { flex-wrap: wrap; gap: .5rem; margin-top: .6rem; }
 #mui .reward { font-size: 1.15rem; font-weight: 500; color: var(--rc); padding: .1rem .7rem; border-radius: 1rem; border: 1px solid color-mix(in srgb, var(--rc) 40%, transparent); background: color-mix(in srgb, var(--rc) 12%, transparent); white-space: nowrap; }
 
 /* shop */
