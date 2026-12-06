@@ -2119,13 +2119,18 @@ void eng_display(int init)	// optimize me!!!!!
 
 				display_floortile(map[m].back,map[m].light|tmp,x*32,y*32,xoff,yoff,map[x+y*screen_renderdist].x,map[x+y*screen_renderdist].y);
 
-				if (map[m].x<MAPX_MAX && map[m].y<MAPY_MAX && !(map[m].flags&INVIS)) 
+				// the explored map follows what is in sight now: a wall gone, a door opened, the
+				// ground changed. Its object's colour if it has one, else the floor's, so the pixel
+				// doesn't flip between the two every frame. A tile too dark to see (no floor sent)
+				// keeps what was seen before.
+				if (map[m].x<MAPX_MAX && map[m].y<MAPY_MAX && !(map[m].flags&INVIS))
 				{
-					if (!xmap[map[m].y+map[m].x*MAPX_MAX] || xmap[map[m].y+map[m].x*MAPX_MAX]==0xffff 
-						|| ymap[map[m].y+map[m].x*MAPX_MAX]==1)
+					int xi=map[m].y+map[m].x*MAPX_MAX;
+
+					if (map[m].back!=SPR_EMPTY || !xmap[xi] || xmap[xi]==0xffff || ymap[xi]==1)
 					{
-						xmap_set(map[m].y+map[m].x*MAPX_MAX,(unsigned short)get_avgcol(map[m].back));
-						ymap[map[m].y+map[m].x*MAPX_MAX]=0;
+						xmap_set(xi,(unsigned short)get_avgcol(map[m].obj1 ? map[m].obj1 : map[m].back));
+						ymap[xi]=0;
 					}
 				}
 
