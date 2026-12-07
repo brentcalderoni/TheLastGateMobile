@@ -521,7 +521,32 @@ class ChatSorter {
 
 		val groupNews = listOf(" added to your group.", " removed from your group.", "Two way group established.",
 			"You are now part of ", "You are no longer part of ", "Inactive player removed from your group.",
-			"You don't have a group to talk to!")
+			"You don't have a group to talk to!", " to add her/him to your group.")
+
+		/** an incoming tell's sender and words: `NAME tells you: "..."` (font 7; Somebody when you can't see them) */
+		fun tell(font: Int, text: String): Pair<String, String>? {
+			if (font != 7) return null
+			val t = text.trim()
+			val sep = " tells you: \""
+			val n = lead(t, sep) ?: return null
+			return n to unquote(t.substring(t.indexOf(sep) + sep.length))
+		}
+
+		fun unquote(text: String): String {
+			val t = text.trim()
+			return if (t.endsWith("\"")) t.dropLast(1) else t
+		}
+
+		/** who asked you into their group: the server's `Use "#group NAME" to add her/him to your group.`
+		 *  (svr_do.c: do_group), sent when someone adds you and you haven't added them */
+		fun inviter(text: String): String? {
+			val t = text.trim()
+			val pre = "Use \"#group "
+			val post = "\" to add her/him to your group."
+			if (!t.startsWith(pre) || !t.endsWith(post) || t.length <= pre.length + post.length) return null
+			val n = t.substring(pre.length, t.length - post.length)
+			return if (n.contains(" ") || n.contains("\"")) null else n
+		}
 
 		fun match(font: Int, t: String): ChatTab? {
 			if (font == 7) lead(t, " tells you: \"")?.let { n -> return if (n == "Somebody") ChatTab.Local else ChatTab.Dm(n) }
@@ -799,6 +824,16 @@ object GameModel {
 
 	/** A tablet held sideways: play with a touchpad (under the chat) that moves a cursor
 	 *  over the map, and Shift / Ctrl / Alt keys where the minimap was (Settings); remembered. */
+	/** Chat (Settings): answer a group invite by adding them back (#group NAME) right away; remembered. */
+	private var _autoGroup by mutableStateOf<Boolean?>(null)
+	var autoGroup: Boolean
+		get() = _autoGroup ?: Prefs.p.getBoolean("autoGroup", false).also { _autoGroup = it }
+		set(v) { _autoGroup = v; Prefs.p.edit().putBoolean("autoGroup", v).apply() }
+	/** Chat (Settings): a tell that comes in while the app is in the background shows as a notification; remembered, on at first. */
+	private var _notifyTells by mutableStateOf<Boolean?>(null)
+	var notifyTells: Boolean
+		get() = _notifyTells ?: Prefs.p.getBoolean("notifyTells", true).also { _notifyTells = it }
+		set(v) { _notifyTells = v; Prefs.p.edit().putBoolean("notifyTells", v).apply(); if (v) TellNotes.ask() }
 	private var _touchpadMode by mutableStateOf<Boolean?>(null)
 	var touchpadMode: Boolean
 		get() = _touchpadMode ?: Prefs.p.getBoolean("touchpadMode", false).also { _touchpadMode = it }
@@ -860,7 +895,12 @@ object GameModel {
 	// the Chat panel's tabs (remembered while the app runs)
 	var chatTab by mutableStateOf<ChatTab>(ChatTab.All)
 	var dmTabs by mutableStateOf<List<String>>(emptyList())
-	var unread by mutableStateOf<Set<ChatTab>>(emptySet())
+	private var _unread by mutableStateOf<Set<ChatTab>>(emptySet())
+	var unread: Set<ChatTab>
+		get() = _unread
+		set(v) { _unread = v; if (ChatTab.Group !in v) groupInvite = null }	// the Group tab was read
+	/** someone asked you into their group and you haven't looked at the Group tab since (the Chat button's red badge) */
+	var groupInvite by mutableStateOf<String?>(null); private set
 	var chatWho by mutableStateOf(false)	// the online list instead of the chat
 	var who by mutableStateOf<List<WhoEntry>>(emptyList()); private set
 	var whoTotal by mutableStateOf(0); private set
@@ -943,6 +983,7 @@ object GameModel {
 			// what ui_state() reads. The timer polls once the game loop is running.
 			lastState = ""
 			updateInsets()
+			if (notifyTells) TellNotes.ask()	// while the player is here to answer
 		} else {
 			sheet = null
 			menu = null
@@ -1224,8 +1265,20 @@ object GameModel {
 	private fun sortChat(added: MutableList<LogLine>) {
 		val s = sent
 		val recent = s != null && now() - s.second < 2
+		var note: Pair<String, String>? = null	// a tell for a notification, with the lines it was wrapped onto
 		for (i in added.indices) {
 			val l = added[i]
+			val t = ChatSorter.tell(l.font, l.text)
+			val prev = note
+			if (t != null) {
+				if (prev != null) postTell(prev)
+				note = t
+			} else if (prev != null && l.font == 7 && l.chan != null && l.chan != ChatTab.Group && l.chan != ChatTab.Shout) {
+				note = prev.first to prev.second + " " + ChatSorter.unquote(l.text)
+			} else if (prev != null) {
+				postTell(prev)
+				note = null
+			}
 			if (l.chan == null && !l.notice && recent && s != null && (l.font == 0 || l.font == 7)) {
 				added[i] = l.copy(chan = s.first)
 				continue
@@ -1234,8 +1287,19 @@ object GameModel {
 			if (quietLines.contains(l.id)) continue
 			var shown = tab
 			if (tab is ChatTab.Dm) { shown = ChatTab.Dm(addDM(tab.name)); added[i] = l.copy(chan = shown) }
-			if (shown != ChatTab.Local && !(sheet == Sheet.CHAT && !chatWho && chatTab == shown)) unread = unread + shown
+			val reading = sheet == Sheet.CHAT && !chatWho && chatTab == shown
+			if (shown != ChatTab.Local && !reading) unread = unread + shown
+			if (l.text.contains("Two way group established.")) groupInvite = null
+			ChatSorter.inviter(l.text)?.let { n ->
+				if (autoGroup) sayAloud("/group $n")	// the server's reply says they're added: no badge
+				else if (!reading) groupInvite = n
+			}
 		}
+		note?.let { postTell(it) }
+	}
+
+	private fun postTell(n: Pair<String, String>) {
+		if (notifyTells) TellNotes.post(n.first, n.second)
 	}
 
 	/** the tab for a player who talked: the one already open (maybe under the 10 letters #who shows), or a new one */

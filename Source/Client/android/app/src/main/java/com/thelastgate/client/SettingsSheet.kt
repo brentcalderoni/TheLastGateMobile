@@ -102,6 +102,13 @@ internal fun SettingsSheet(st: GameState) {
 		SettingsToggle("Hide walls", button = 5, on = st.toggles.getOrNull(2) ?: 0)
 		SettingsToggle("Show base values", button = 4, on = st.toggles.getOrNull(1) ?: 0)
 
+		SectionTitle("Chat")
+		SettingsToggle("Notify me of tells", on = if (m.notifyTells) 1 else 0) { m.notifyTells = !m.notifyTells }
+		PanelText("A tell that comes in while the game is in the background shows as a notification; tap it to answer. Android asks whether the game may notify you; to change your answer later, see the system settings.",
+			12f, color = Theme.dim)
+		SettingsToggle("Auto accept group invites", on = if (m.autoGroup) 1 else 0) { m.autoGroup = !m.autoGroup }
+		PanelText("When someone adds you to their group, add them back (#group) so the group works both ways. Off: the Chat button gets a red badge instead.",
+			12f, color = Theme.dim)
 		if (m.tablet) {
 			SectionTitle("Controls (tablet held sideways)")
 			SettingsToggle("Touchpad and Shift / Ctrl / Alt", on = if (m.touchpadMode) 1 else 0) { m.touchpadMode = !m.touchpadMode }

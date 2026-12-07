@@ -11,6 +11,8 @@
 
 	<uses-permission android:name="android.permission.INTERNET" />
 	<uses-permission android:name="android.permission.VIBRATE" />
+	<!-- tells that come in while the app is in the background (TellNotes, Platform.kt) -->
+	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
 	<application
 		android:label="@string/app_name"

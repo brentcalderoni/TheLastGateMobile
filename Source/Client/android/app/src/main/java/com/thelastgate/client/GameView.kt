@@ -688,6 +688,7 @@ private fun MenuButton() {
 			contentAlignment = Alignment.Center,
 		) {
 			Text("☰", fontSize = 22.sp)
+			if (!m.drawerOpen) ChatBadges(Modifier.align(Alignment.TopEnd).padding(3.dp), dot = 6)	// chat waiting
 		}
 		// straight down below the ☰ button
 		AnimatedVisibility(
@@ -708,6 +709,7 @@ private fun MenuButton() {
 						contentAlignment = Alignment.Center,
 					) {
 						Text(e.icon, fontSize = (size * 0.48f).sp)
+						if (e.id == "Chat") ChatBadges(Modifier.align(Alignment.TopEnd).padding(3.dp), dot = 6)
 					}
 				}
 			}

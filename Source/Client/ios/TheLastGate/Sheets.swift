@@ -2093,6 +2093,14 @@ struct SettingsSheet: View {
 				toggle("Hide walls", button: 5, on: st.toggles[safe: 2] ?? 0)
 				toggle("Show base values", button: 4, on: st.toggles[safe: 1] ?? 0)
 
+				SectionTitle(text: "Chat")
+				toggle("Notify me of tells", on: m.notifyTells ? 1 : 0) { m.notifyTells.toggle() }
+				Text("A tell that comes in while the game is in the background shows as a notification; tap it to answer. iOS asks once whether the game may notify you; to change your answer later, see the Settings app.")
+					.font(.system(size: 12)).foregroundColor(Theme.dim)
+				toggle("Auto accept group invites", on: m.autoGroup ? 1 : 0) { m.autoGroup.toggle() }
+				Text("When someone adds you to their group, add them back (#group) so the group works both ways. Off: the Chat button gets a red badge instead.")
+					.font(.system(size: 12)).foregroundColor(Theme.dim)
+
 				if UIDevice.current.userInterfaceIdiom == .pad {
 					SectionTitle(text: "Controls (iPad held sideways)")
 					toggle("Touchpad and Shift / Ctrl / Alt", on: m.touchpadMode ? 1 : 0) { m.touchpadMode.toggle() }

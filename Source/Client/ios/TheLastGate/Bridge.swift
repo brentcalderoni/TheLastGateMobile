@@ -11,6 +11,7 @@ import AVFoundation
 import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
+import UserNotifications
 
 // MARK: - called from C (ios.c)
 
@@ -84,6 +85,7 @@ enum Overlay {
 		h.didMove(toParent: root)
 		host = h
 		Background.shared.start()
+		TellNotes.shared.start()
 	}
 
 	/// where pickers and share sheets are presented from
@@ -209,6 +211,62 @@ final class TouchSurfaceView: UIView {
 		for t in touches { quiet.remove(ObjectIdentifier(t)); starts[ObjectIdentifier(t)] = nil }
 		MainActor.assumeIsolated { GameModel.shared.radialCancel(owner: "map") }
 		send(touches, 3)
+	}
+}
+
+// MARK: - tells as notifications
+
+/// A tell that comes in while the app isn't in front (in the background, or another
+/// app over it) shows as a notification, as long as "Notify me of tells" is on
+/// (Settings). Tapping it opens the tell's tab in Chat. Coming back to the app
+/// clears them, since they're all in the chat by then.
+@MainActor
+final class TellNotes: NSObject, UNUserNotificationCenterDelegate {
+	static let shared = TellNotes()
+	private var started = false
+
+	func start() {
+		guard !started else { return }
+		started = true
+		UNUserNotificationCenter.current().delegate = self
+		NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+			UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+		}
+	}
+
+	/// iOS asks the player once; after that this does nothing (they can change it in the Settings app)
+	func ask() {
+		UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+	}
+
+	func post(from: String, text: String) {
+		guard UIApplication.shared.applicationState != .active else { return }
+		let c = UNMutableNotificationContent()
+		c.title = from
+		c.body = text
+		c.sound = .default
+		c.threadIdentifier = "tell." + from.lowercased()	// one stack per player
+		c.userInfo = ["tell": from]
+		UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil))
+	}
+
+	// tapped: open their tab
+	nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+						withCompletionHandler done: @escaping () -> Void) {
+		let from = response.notification.request.content.userInfo["tell"] as? String
+		DispatchQueue.main.async {
+			MainActor.assumeIsolated {
+				let m = GameModel.shared
+				if let from, m.gameVisible { m.openChat(from == "Somebody" ? .local : .dm(from)) }
+			}
+			done()
+		}
+	}
+
+	// in front: the chat shows it already
+	nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+						withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+		done([])
 	}
 }
 

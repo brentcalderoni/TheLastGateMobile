@@ -7,7 +7,17 @@
  */
 package com.thelastgate.client
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
@@ -559,5 +569,60 @@ fun RadialMenuView(r: Radial) {
 				Text(item.icon, fontSize = 26.sp)
 			}
 		}
+	}
+}
+
+// ---------------------------------------------------------------- tells as notifications
+
+/** A tell that comes in while the app isn't in front shows as a notification, as long as
+ *  "Notify me of tells" is on (Settings). Tapping it opens the tell's tab in Chat
+ *  (MainActivity.onNewIntent). Coming back to the app clears them, since they're all
+ *  in the chat by then. Like TellNotes in Bridge.swift. */
+object TellNotes {
+	private const val CHANNEL = "tells"
+	const val EXTRA = "tell"
+	private var next = 1
+
+	private fun channel(a: MainActivity) {
+		val ch = NotificationChannel(CHANNEL, "Tells", NotificationManager.IMPORTANCE_HIGH)
+		ch.description = "Players telling you something while the game is in the background"
+		a.getSystemService(NotificationManager::class.java)?.createNotificationChannel(ch)
+	}
+
+	/** Android 13 and later ask the player (until they say no twice; then the system settings) */
+	fun ask() {
+		val a = MainActivity.instance ?: return
+		channel(a)
+		if (Build.VERSION.SDK_INT >= 33 &&
+			ContextCompat.checkSelfPermission(a, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+			ActivityCompat.requestPermissions(a, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7)
+		}
+	}
+
+	fun post(from: String, text: String) {
+		val a = MainActivity.instance ?: return
+		if (MainActivity.inFront) return
+		if (Build.VERSION.SDK_INT >= 33 &&
+			ContextCompat.checkSelfPermission(a, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
+		channel(a)
+		val open = Intent(a, MainActivity::class.java).putExtra(EXTRA, from).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+		val tap = PendingIntent.getActivity(a, from.lowercase().hashCode(), open,
+			PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+		val n = NotificationCompat.Builder(a, CHANNEL)
+			.setSmallIcon(R.drawable.ic_stat_tell)
+			.setContentTitle(from)
+			.setContentText(text)
+			.setStyle(NotificationCompat.BigTextStyle().bigText(text))
+			.setCategory(NotificationCompat.CATEGORY_MESSAGE)
+			.setPriority(NotificationCompat.PRIORITY_HIGH)
+			.setContentIntent(tap)
+			.setAutoCancel(true)
+			.setGroup("tell." + from.lowercase())	// one stack per player
+			.build()
+		try { NotificationManagerCompat.from(a).notify(next++, n) } catch (_: SecurityException) {}
+	}
+
+	fun clear() {
+		MainActivity.instance?.let { NotificationManagerCompat.from(it).cancelAll() }
 	}
 }

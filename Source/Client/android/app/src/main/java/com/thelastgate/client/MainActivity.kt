@@ -5,6 +5,7 @@
  */
 package com.thelastgate.client
 
+import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.view.ViewGroup
@@ -19,6 +20,9 @@ import java.io.File
 class MainActivity : SDLActivity() {
 	companion object {
 		var instance: MainActivity? = null
+			private set
+		/** in front (resumed): tells show in the chat, not as notifications (TellNotes) */
+		var inFront = false
 			private set
 		private const val TAG = "TLG"
 	}
@@ -79,13 +83,23 @@ class MainActivity : SDLActivity() {
 	// The game keeps running (connected, not drawing) while the app is in the
 	// background; if Android stops it meanwhile, it logs in again on return (socket.c).
 	override fun onPause() {
+		inFront = false
 		if (!SDLActivity.mBrokenLibraries) Native.appNoteBackground(true)
 		super.onPause()
 	}
 
 	override fun onResume() {
 		super.onResume()
+		inFront = true
 		if (!SDLActivity.mBrokenLibraries) Native.appNoteBackground(false)
+		TellNotes.clear()
+	}
+
+	// a tell's notification tapped (TellNotes): open their tab
+	override fun onNewIntent(intent: Intent) {
+		super.onNewIntent(intent)
+		val from = intent.getStringExtra(TellNotes.EXTRA) ?: return
+		if (GameModel.gameVisible) GameModel.openChat(if (from == "Somebody") ChatTab.Local else ChatTab.Dm(from))
 	}
 
 	override fun onDestroy() {

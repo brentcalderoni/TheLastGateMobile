@@ -594,7 +594,7 @@ struct PanelButtons: View {
 	var body: some View {
 		HStack(spacing: 6) {
 			button("📜", "Hero", on: m.sheet == .hero) { m.toggleSheet(.hero) }
-			button("💬", "Chat", on: m.sheet == .chat, dot: !m.unread.isEmpty) { m.toggleSheet(.chat) }
+			button("💬", "Chat", on: m.sheet == .chat, badges: true) { m.toggleSheet(.chat) }
 			button("🗺️", "Map", on: m.sheet == .map) { m.toggleSheet(.map) }
 			button("⚔️", "Fightback", on: m.st?.fightback == 1) { m.sayAloud("/fightback") }
 			button("🔮", "Ignore spells", short: "Spell ign.", on: m.st?.spellIgnore == 1) { m.sayAloud("/spellignore") }
@@ -603,7 +603,7 @@ struct PanelButtons: View {
 		.blocksMap("panelbuttons")
 	}
 
-	private func button(_ icon: String, _ name: String, short: String? = nil, on: Bool, dot: Bool = false,
+	private func button(_ icon: String, _ name: String, short: String? = nil, on: Bool, badges: Bool = false,
 			    _ act: @escaping () -> Void) -> some View {
 		Button(action: act) {
 			VStack(spacing: 1) {
@@ -614,10 +614,30 @@ struct PanelButtons: View {
 			.background(RoundedRectangle(cornerRadius: 10).fill(on ? Color(hex: 0x5b4d2a) : Theme.button))
 			.overlay(RoundedRectangle(cornerRadius: 10).stroke(on ? Theme.accent : Theme.line))
 			.overlay(alignment: .topTrailing) {
-				if dot { Circle().fill(Theme.accent).frame(width: 8, height: 8).padding(5) }	// unread chat
+				if badges { ChatBadges(dot: 7).padding(4) }	// unread chat
 			}
 		}
 		.accessibilityLabel(name)
+	}
+}
+
+/// The Chat button's badges, a dot for each kind of message waiting: blue shouts,
+/// green tells, purple group, red a group invite (until the Group tab is looked at).
+struct ChatBadges: View {
+	@EnvironmentObject var m: GameModel
+	var dot: CGFloat = 7
+
+	static let shout = Color(hex: 0x4a90e2), tell = Color(hex: 0x4cc36a), group = Color(hex: 0xa070e0), invite = Color(hex: 0xe0504a)
+
+	var body: some View {
+		let tells = m.unread.contains { $0.peer != nil }
+		HStack(spacing: 2) {
+			if m.unread.contains(.shout) { Circle().fill(Self.shout).frame(width: dot, height: dot) }
+			if tells { Circle().fill(Self.tell).frame(width: dot, height: dot) }
+			if m.unread.contains(.group) { Circle().fill(Self.group).frame(width: dot, height: dot) }
+			if m.groupInvite != nil { Circle().fill(Self.invite).frame(width: dot, height: dot) }
+		}
+		.allowsHitTesting(false)
 	}
 }
 
@@ -1013,6 +1033,7 @@ struct MenuButton: View {
 				Text("☰").font(.system(size: 22)).frame(width: 46, height: 42)
 					.background(RoundedRectangle(cornerRadius: 10).fill(m.drawerOpen ? Color(hex: 0x5b4d2a) : Theme.button))
 					.overlay(RoundedRectangle(cornerRadius: 10).stroke(m.drawerOpen ? Theme.accent : Theme.line))
+					.overlay(alignment: .topTrailing) { if !m.drawerOpen { ChatBadges(dot: 6).padding(3) } }	// chat waiting
 			}
 			.accessibilityLabel("Menu")
 			if m.drawerOpen {
@@ -1023,6 +1044,7 @@ struct MenuButton: View {
 							.frame(width: size, height: size)
 							.background(RoundedRectangle(cornerRadius: 10).fill(e.on ? Color(hex: 0x5b4d2a) : Theme.button))
 							.overlay(RoundedRectangle(cornerRadius: 10).stroke(e.on ? Theme.accent : Theme.line))
+							.overlay(alignment: .topTrailing) { if e.id == "Chat" { ChatBadges(dot: 6).padding(3) } }
 							.shadow(color: .black.opacity(0.5), radius: 4, y: 2)
 					}
 					.accessibilityLabel(e.id)

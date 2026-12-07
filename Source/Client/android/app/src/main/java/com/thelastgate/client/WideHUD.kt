@@ -136,7 +136,7 @@ fun PanelButtons() {
 	val m = GameModel
 	Row(Modifier.blocksMap("panelbuttons"), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
 		PanelButton("📜", "Hero", on = m.sheet == Sheet.HERO) { m.toggleSheet(Sheet.HERO) }
-		PanelButton("💬", "Chat", on = m.sheet == Sheet.CHAT, dot = m.unread.isNotEmpty()) { m.toggleSheet(Sheet.CHAT) }
+		PanelButton("💬", "Chat", on = m.sheet == Sheet.CHAT, badges = true) { m.toggleSheet(Sheet.CHAT) }
 		PanelButton("🗺️", "Map", on = m.sheet == Sheet.MAP) { m.toggleSheet(Sheet.MAP) }
 		PanelButton("⚔️", "Fightback", on = m.st?.fightback == 1) { m.sayAloud("/fightback") }
 		PanelButton("🔮", "Ignore spells", short = "Spell ign.", on = m.st?.spellIgnore == 1) { m.sayAloud("/spellignore") }
@@ -145,7 +145,7 @@ fun PanelButtons() {
 }
 
 @Composable
-private fun PanelButton(icon: String, name: String, short: String? = null, on: Boolean, dot: Boolean = false, act: () -> Unit) {
+private fun PanelButton(icon: String, name: String, short: String? = null, on: Boolean, badges: Boolean = false, act: () -> Unit) {
 	val shape = RoundedCornerShape(10.dp)
 	Box(
 		Modifier
@@ -161,10 +161,32 @@ private fun PanelButton(icon: String, name: String, short: String? = null, on: B
 			Text(short ?: name, fontSize = 9.sp, fontWeight = FontWeight.SemiBold, color = if (on) Theme.accent else Theme.dim,
 				maxLines = 1, softWrap = false)
 		}
-		if (dot) {	// unread chat
-			Box(Modifier.align(Alignment.TopEnd).padding(5.dp).size(8.dp).background(Theme.accent, CircleShape))
-		}
+		if (badges) ChatBadges(Modifier.align(Alignment.TopEnd).padding(4.dp), dot = 7)	// unread chat
 	}
+}
+
+/** The Chat button's badges, a dot for each kind of message waiting: blue shouts,
+ *  green tells, purple group, red a group invite (until the Group tab is looked at). */
+@Composable
+fun ChatBadges(modifier: Modifier = Modifier, dot: Int = 7) {
+	val m = GameModel
+	val dots = buildList {
+		if (ChatTab.Shout in m.unread) add(ChatBadgeColor.SHOUT)
+		if (m.unread.any { it is ChatTab.Dm }) add(ChatBadgeColor.TELL)
+		if (ChatTab.Group in m.unread) add(ChatBadgeColor.GROUP)
+		if (m.groupInvite != null) add(ChatBadgeColor.INVITE)
+	}
+	if (dots.isEmpty()) return
+	Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+		dots.forEach { Box(Modifier.size(dot.dp).background(it, CircleShape)) }
+	}
+}
+
+object ChatBadgeColor {
+	val SHOUT = hex(0x4a90e2)
+	val TELL = hex(0x4cc36a)
+	val GROUP = hex(0xa070e0)
+	val INVITE = hex(0xe0504a)
 }
 
 // ---------------------------------------------------------------- the minimap, always out

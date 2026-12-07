@@ -459,7 +459,29 @@ struct ChatSorter {
 
 	static let groupNews = [" added to your group.", " removed from your group.", "Two way group established.",
 	                        "You are now part of ", "You are no longer part of ", "Inactive player removed from your group.",
-	                        "You don't have a group to talk to!"]
+	                        "You don't have a group to talk to!", " to add her/him to your group."]
+
+	/// an incoming tell's sender and words: `NAME tells you: "..."` (font 7; Somebody when you can't see them)
+	static func tell(_ font: Int, _ text: String) -> (from: String, text: String)? {
+		let t = text.trimmingCharacters(in: .whitespaces)
+		guard font == 7, let n = lead(t, " tells you: \""), let r = t.range(of: " tells you: \"") else { return nil }
+		return (n, unquote(String(t[r.upperBound...])))
+	}
+
+	static func unquote(_ t: String) -> String {
+		let t = t.trimmingCharacters(in: .whitespaces)
+		return t.hasSuffix("\"") ? String(t.dropLast()) : t
+	}
+
+	/// who asked you into their group: the server's `Use "#group NAME" to add her/him to your group.`
+	/// (svr_do.c: do_group), sent when someone adds you and you haven't added them
+	static func inviter(_ t: String) -> String? {
+		let t = t.trimmingCharacters(in: .whitespaces)
+		let pre = "Use \"#group ", post = "\" to add her/him to your group."
+		guard t.hasPrefix(pre), t.hasSuffix(post), t.count > pre.count + post.count else { return nil }
+		let n = String(t.dropFirst(pre.count).dropLast(post.count))
+		return n.contains(" ") || n.contains("\"") ? nil : n
+	}
 
 	static func match(_ font: Int, _ t: String) -> ChatTab? {
 		if font == 7, let n = lead(t, " tells you: \"") {
@@ -723,6 +745,15 @@ final class GameModel: ObservableObject {
 	@Published var pentMode = UserDefaults.standard.bool(forKey: "pentMode") {
 		didSet { UserDefaults.standard.set(pentMode, forKey: "pentMode") }
 	}
+
+	/// Chat (Settings): answer a group invite by adding them back (#group NAME) right away; remembered.
+	@Published var autoGroup = UserDefaults.standard.bool(forKey: "autoGroup") {
+		didSet { UserDefaults.standard.set(autoGroup, forKey: "autoGroup") }
+	}
+	/// Chat (Settings): a tell that comes in while the app is in the background shows as a notification; remembered, on at first.
+	@Published var notifyTells = UserDefaults.standard.object(forKey: "notifyTells") as? Bool ?? true {
+		didSet { UserDefaults.standard.set(notifyTells, forKey: "notifyTells"); if notifyTells { TellNotes.shared.ask() } }
+	}
 	/// iPad held sideways: play with a touchpad (under the chat) that moves a cursor
 	/// over the map, and Shift / Ctrl / Alt keys where the minimap was (Settings); remembered.
 	@Published var touchpadMode = UserDefaults.standard.bool(forKey: "touchpadMode") {
@@ -780,7 +811,11 @@ final class GameModel: ObservableObject {
 	// the Chat panel's tabs (remembered while the app runs)
 	@Published var chatTab: ChatTab = .all
 	@Published var dmTabs: [String] = []
-	@Published var unread = Set<ChatTab>()
+	@Published var unread = Set<ChatTab>() {
+		didSet { if !unread.contains(.group) && groupInvite != nil { groupInvite = nil } }	// the Group tab was read
+	}
+	/// someone asked you into their group and you haven't looked at the Group tab since (the Chat button's red badge)
+	@Published private(set) var groupInvite: String?
 	@Published var chatWho = false	// the online list instead of the chat
 	@Published private(set) var who: [WhoEntry] = []
 	@Published private(set) var whoTotal = 0
@@ -850,6 +885,7 @@ final class GameModel: ObservableObject {
 			// what ui_state() reads. The timer polls once the game loop is running.
 			lastState = ""
 			updateInsets()
+			if notifyTells { TellNotes.shared.ask() }	// while the player is here to answer (only the first time asks)
 		} else {
 			sheet = nil
 			menu = nil
@@ -1126,8 +1162,19 @@ final class GameModel: ObservableObject {
 	/// after you sent something ("... is not listening") goes on the tab you sent it from.
 	private func sortChat(_ added: inout [LogLine]) {
 		let recent = sent.map { Date().timeIntervalSince($0.at) < 2 } ?? false
+		var note: (from: String, text: String)?	// a tell for a notification, with the lines it was wrapped onto
+		defer { if let n = note { postTell(n) } }
 		for i in added.indices {
 			let l = added[i]
+			if let t = ChatSorter.tell(l.font, l.text) {
+				if let n = note { postTell(n) }
+				note = t
+			} else if note != nil, l.font == 7, l.chan != nil, l.chan != .group, l.chan != .shout {
+				note!.text += " " + ChatSorter.unquote(l.text)
+			} else if let n = note {
+				postTell(n)
+				note = nil
+			}
 			if l.chan == nil, !l.notice, recent, let s = sent, l.font == 0 || l.font == 7 {
 				added[i].chan = s.tab
 				continue
@@ -1135,8 +1182,18 @@ final class GameModel: ObservableObject {
 			guard let tab = l.chan, !quietLines.contains(l.id) else { continue }
 			var shown = tab
 			if case .dm(let n) = tab { shown = .dm(addDM(n)); added[i].chan = shown }
-			if shown != .local, !(sheet == .chat && !chatWho && chatTab == shown) { unread.insert(shown) }
+			let reading = sheet == .chat && !chatWho && chatTab == shown
+			if shown != .local, !reading { unread.insert(shown) }
+			if l.text.contains("Two way group established.") { groupInvite = nil }
+			if let n = ChatSorter.inviter(l.text) {
+				if autoGroup { sayAloud("/group \(n)") }	// the server's reply says they're added: no badge
+				else if !reading { groupInvite = n }
+			}
 		}
+	}
+
+	private func postTell(_ n: (from: String, text: String)) {
+		if notifyTells { TellNotes.shared.post(from: n.from, text: n.text) }
 	}
 
 	/// the tab for a player who talked: the one already open (maybe under the 10 letters #who shows), or a new one
