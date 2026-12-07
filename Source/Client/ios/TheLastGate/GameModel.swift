@@ -442,6 +442,8 @@ struct ChatSorter {
 		if let tab = Self.match(l.font, t) {
 			carry = t.contains("\"") && !t.hasSuffix("\"") ? tab : nil
 			carried = 0
+			// an invite wrapped onto a second line ("group."): just that one more line
+			if Self.inviter(t) != nil { carry = t.hasSuffix("group.") ? nil : tab; carried = 3 }
 			return tab
 		}
 		guard let c = carry else { return nil }
@@ -459,7 +461,7 @@ struct ChatSorter {
 
 	static let groupNews = [" added to your group.", " removed from your group.", "Two way group established.",
 	                        "You are now part of ", "You are no longer part of ", "Inactive player removed from your group.",
-	                        "You don't have a group to talk to!", " to add her/him to your group."]
+	                        "You don't have a group to talk to!"]
 
 	/// an incoming tell's sender and words: `NAME tells you: "..."` (font 7; Somebody when you can't see them)
 	static func tell(_ font: Int, _ text: String) -> (from: String, text: String)? {
@@ -474,13 +476,17 @@ struct ChatSorter {
 	}
 
 	/// who asked you into their group: the server's `Use "#group NAME" to add her/him to your group.`
-	/// (svr_do.c: do_group), sent when someone adds you and you haven't added them
-	static func inviter(_ t: String) -> String? {
-		let t = t.trimmingCharacters(in: .whitespaces)
+	/// (svr_do.c: do_group), sent when someone adds you and you haven't added them. The game wraps
+	/// log lines at 48 letters (engine.c: tlog), so this is usually only its first line.
+	static func inviter(_ text: String) -> String? {
+		let t = text.trimmingCharacters(in: .whitespaces)
 		let pre = "Use \"#group ", post = "\" to add her/him to your group."
-		guard t.hasPrefix(pre), t.hasSuffix(post), t.count > pre.count + post.count else { return nil }
-		let n = String(t.dropFirst(pre.count).dropLast(post.count))
-		return n.contains(" ") || n.contains("\"") ? nil : n
+		guard t.hasPrefix(pre) else { return nil }
+		let rest = t.dropFirst(pre.count)
+		guard let q = rest.firstIndex(of: "\"") else { return nil }
+		let n = String(rest[..<q]), tail = String(rest[q...])
+		guard !n.isEmpty, !n.contains(" "), tail.count >= 4, post.hasPrefix(tail) else { return nil }
+		return n
 	}
 
 	static func match(_ font: Int, _ t: String) -> ChatTab? {
@@ -491,7 +497,7 @@ struct ChatSorter {
 		if t.hasPrefix("Told "), let n = lead(String(t.dropFirst(5)), ": \""), !n.contains(" ") { return .dm(n) }
 		if lead(t, " group-tells: \"") != nil { return .group }
 		if lead(t, " shouts: \"") != nil { return .shout }
-		if groupNews.contains(where: { t.contains($0) }) { return .group }
+		if groupNews.contains(where: { t.contains($0) }) || inviter(t) != nil { return .group }
 		if let n = lead(t, ": \""), !n.contains(":") { return .local }
 		return nil
 	}

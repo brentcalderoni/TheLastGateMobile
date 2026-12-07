@@ -502,6 +502,8 @@ class ChatSorter {
 		match(l.font, t)?.let { tab ->
 			carry = if (t.contains("\"") && !t.endsWith("\"")) tab else null
 			carried = 0
+			// an invite wrapped onto a second line ("group."): just that one more line
+			if (inviter(t) != null) { carry = if (t.endsWith("group.")) null else tab; carried = 3 }
 			return tab
 		}
 		val c = carry ?: return null
@@ -521,7 +523,7 @@ class ChatSorter {
 
 		val groupNews = listOf(" added to your group.", " removed from your group.", "Two way group established.",
 			"You are now part of ", "You are no longer part of ", "Inactive player removed from your group.",
-			"You don't have a group to talk to!", " to add her/him to your group.")
+			"You don't have a group to talk to!")
 
 		/** an incoming tell's sender and words: `NAME tells you: "..."` (font 7; Somebody when you can't see them) */
 		fun tell(font: Int, text: String): Pair<String, String>? {
@@ -538,14 +540,19 @@ class ChatSorter {
 		}
 
 		/** who asked you into their group: the server's `Use "#group NAME" to add her/him to your group.`
-		 *  (svr_do.c: do_group), sent when someone adds you and you haven't added them */
+		 *  (svr_do.c: do_group), sent when someone adds you and you haven't added them. The game wraps
+		 *  log lines at 48 letters (engine.c: tlog), so this is usually only its first line. */
 		fun inviter(text: String): String? {
 			val t = text.trim()
 			val pre = "Use \"#group "
 			val post = "\" to add her/him to your group."
-			if (!t.startsWith(pre) || !t.endsWith(post) || t.length <= pre.length + post.length) return null
-			val n = t.substring(pre.length, t.length - post.length)
-			return if (n.contains(" ") || n.contains("\"")) null else n
+			if (!t.startsWith(pre)) return null
+			val rest = t.substring(pre.length)
+			val q = rest.indexOf('"')
+			if (q <= 0) return null
+			val n = rest.substring(0, q)
+			val tail = rest.substring(q)
+			return if (!n.contains(" ") && tail.length >= 4 && post.startsWith(tail)) n else null
 		}
 
 		fun match(font: Int, t: String): ChatTab? {
@@ -554,7 +561,7 @@ class ChatSorter {
 			if (t.startsWith("Told ")) lead(t.substring(5), ": \"")?.let { n -> if (!n.contains(" ")) return ChatTab.Dm(n) }
 			if (lead(t, " group-tells: \"") != null) return ChatTab.Group
 			if (lead(t, " shouts: \"") != null) return ChatTab.Shout
-			if (groupNews.any { t.contains(it) }) return ChatTab.Group
+			if (groupNews.any { t.contains(it) } || inviter(t) != null) return ChatTab.Group
 			lead(t, ": \"")?.let { n -> if (!n.contains(":")) return ChatTab.Local }
 			return null
 		}
