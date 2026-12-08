@@ -136,7 +136,9 @@
 		packFolded: load('packFolded', false), gearFolded: load('gearFolded', false),
 		volume: load('volume', 100),
 		blast: load('blast', false), pent: load('pent', false), smithHelp: load('smithHelp', true),
-		macros: load('macros', null)
+		macros: load('macros', null),
+		autoGroup: load('autoGroup', false),	// answer a group invite with #group NAME right away
+		notifyTells: load('notifyTells', true)	// a tell while the page is hidden: a browser notification
 	};
 	if (!Array.isArray(cfg.macros) || cfg.macros.length !== MACRO_DEFAULTS.length) cfg.macros = JSON.parse(JSON.stringify(MACRO_DEFAULTS));
 	function saveMacros() { store('macros', cfg.macros); }
@@ -185,7 +187,7 @@
 	/* ================================================================ chat: channels, tabs, the online list */
 
 	// a tab: 'all', 'shout', 'local', 'group' or 'dm:<name>'
-	var chat = { tab: 'all', dms: [], unread: {}, who: false, lines: [], nextId: 1, logN: 0, history: load('sent', []), hpos: -1, draft: '' };
+	var chat = { tab: 'all', dms: [], unread: {}, invite: null, who: false, lines: [], nextId: 1, logN: 0, history: load('sent', []), hpos: -1, draft: '' };
 	var TAB_COLOR = { all: 'var(--accent)', shout: COLORS[3], local: COLORS[1], group: COLORS[6], dm: COLORS[7] };
 	function tabKind(t) { return t.indexOf('dm:') === 0 ? 'dm' : t; }
 	function tabPeer(t) { return t.indexOf('dm:') === 0 ? t.slice(3) : null; }
@@ -199,6 +201,24 @@
 	var GROUP_NEWS = [' added to your group.', ' removed from your group.', 'Two way group established.',
 			  'You are now part of ', 'You are no longer part of ', 'Inactive player removed from your group.',
 			  "You don't have a group to talk to!"];
+	// the unread dots: blue shouts, green tells, purple group, red a group invite (as the apps' Chat button)
+	var BADGE = { shout: '#4a90e2', dm: '#4cc36a', group: '#a070e0', invite: '#e0504a' };
+	// who asked you into their group: the server's `Use "#group NAME" to add her/him to your group.`
+	// (svr_do.c: do_group). The game wraps log lines at 48 letters (engine.c: tlog), so this is usually only its first line.
+	function inviter(text) {
+		var t = text.trim(), pre = 'Use "#group ', post = '" to add her/him to your group.';
+		if (t.indexOf(pre) !== 0) return null;
+		var rest = t.slice(pre.length), q = rest.indexOf('"');
+		if (q <= 0) return null;
+		var n = rest.slice(0, q), tail = rest.slice(q);
+		return n.indexOf(' ') < 0 && tail.length >= 4 && post.indexOf(tail) === 0 ? n : null;
+	}
+	function unquote(text) { var t = text.trim(); return t[t.length - 1] === '"' ? t.slice(0, -1) : t; }
+	// an incoming tell's sender and words: `NAME tells you: "..."` (font 7; Somebody when you can't see them)
+	function tellOf(font, text) {
+		var t = text.trim(), sep = ' tells you: "', n = font === 7 ? lead(t, sep) : null;
+		return n ? { from: n, text: unquote(t.slice(t.indexOf(sep) + sep.length)) } : null;
+	}
 	function lead(t, sep) {
 		var i = t.indexOf(sep);
 		if (i <= 0) return null;
@@ -212,7 +232,7 @@
 		if (t.indexOf('Told ') === 0 && (n = lead(t.slice(5), ': "')) && n.indexOf(' ') < 0) return 'dm:' + n;
 		if (lead(t, ' group-tells: "')) return 'group';
 		if (lead(t, ' shouts: "')) return 'shout';
-		if (GROUP_NEWS.some(function (g) { return t.indexOf(g) >= 0; })) return 'group';
+		if (GROUP_NEWS.some(function (g) { return t.indexOf(g) >= 0; }) || inviter(t)) return 'group';
 		if ((n = lead(t, ': "')) && n.indexOf(':') < 0) return 'local';
 		return null;
 	}
@@ -222,6 +242,8 @@
 		if (tab) {
 			sorter.carry = t.indexOf('"') >= 0 && t[t.length - 1] !== '"' ? tab : null;
 			sorter.carried = 0;
+			// an invite wrapped onto a second line ("group."): just that one more line
+			if (inviter(t)) { sorter.carry = /group\.$/.test(t) ? null : tab; sorter.carried = 3; }
 			return tab;
 		}
 		if (!sorter.carry) return null;
@@ -250,13 +272,54 @@
 	var sent = null;	// the last line sent from a channel tab: its errors go there too
 	function sortChat(added) {
 		var recent = sent && Date.now() - sent.at < 2000;
+		var note = null;	// a tell for a notification, with the lines it was wrapped onto
 		added.forEach(function (l) {
+			var t = tellOf(l.font, l.text);
+			if (t) { if (note) notifyTell(note); note = t; }
+			else if (note && l.font === 7 && l.chan && l.chan !== 'group' && l.chan !== 'shout') note.text += ' ' + unquote(l.text);
+			else if (note) { notifyTell(note); note = null; }
 			if (!l.chan && !l.kind && recent && (l.font === 0 || l.font === 7)) { l.chan = sent.tab; return; }
 			if (!l.chan || quiet[l.id]) return;
 			if (tabKind(l.chan) === 'dm') l.chan = 'dm:' + addDM(tabPeer(l.chan));
-			if (l.chan !== 'local' && !(chat.tab === l.chan && !chat.who)) chat.unread[l.chan] = 1;
+			var reading = chat.tab === l.chan && !chat.who;
+			if (l.chan !== 'local' && !reading) chat.unread[l.chan] = 1;
+			if (l.text.indexOf('Two way group established.') >= 0) chat.invite = null;
+			var n = inviter(l.text);
+			if (n) {
+				if (cfg.autoGroup) sayAloud('/group ' + n);	// the server's reply says they're added: no red dot
+				else if (!reading) chat.invite = n;
+			}
 		});
+		if (note) notifyTell(note);
 	}
+
+	/* ---------------- tells as browser notifications ---------------- */
+	// A tell that comes in while the page is hidden (another tab, minimized) shows as a
+	// notification, as long as "Notify me of tells" is on; clicking it comes back to the
+	// tell's tab. Coming back to the page clears them. (Bridge.swift / Platform.kt: TellNotes)
+	var tellNotes = [];
+	function notesOk() { return typeof Notification !== 'undefined'; }
+	// browsers only ask from a click or key press: the first one in the game, or the switch
+	function askNotes() {
+		if (cfg.notifyTells && notesOk() && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (e) {} }
+	}
+	function notifyTell(n) {
+		if (!cfg.notifyTells || !notesOk() || Notification.permission !== 'granted') return;
+		if (!document.hidden && document.hasFocus()) return;	// the chat shows it already
+		try {
+			var no = new Notification(n.from, { body: n.text, tag: 'tell.' + n.from.toLowerCase() + '.' + Date.now() });
+			no.onclick = function () {
+				window.focus();
+				if (n.from === 'Somebody') selectTab('local'); else selectTab('dm:' + addDM(n.from));
+				no.close();
+			};
+			tellNotes.push(no);
+		} catch (e) {}
+	}
+	function clearNotes() { tellNotes.forEach(function (no) { try { no.close(); } catch (e) {} }); tellNotes = []; }
+	document.addEventListener('visibilitychange', function () { if (!document.hidden) clearNotes(); });
+	window.addEventListener('focus', clearNotes);
+	document.addEventListener('pointerdown', function first() { document.removeEventListener('pointerdown', first, true); askNotes(); }, true);
 
 	function sendChat(text) {
 		var t = text.trim();
@@ -276,6 +339,7 @@
 		chat.tab = t;
 		chat.who = false;
 		delete chat.unread[t];
+		if (t === 'group') chat.invite = null;
 		renderChat(true);
 	}
 	function closeDM(n) {
@@ -853,7 +917,8 @@
 		var h = ['all', 'shout', 'local', 'group'].concat(chat.dms.map(function (d) { return 'dm:' + d; })).map(function (t) {
 			var on = !chat.who && chat.tab === t, c = TAB_COLOR[tabKind(t)], peer = tabPeer(t);
 			return '<button data-tab="' + esc(t) + '" class="' + (on ? 'on' : '') + '" style="--tc:' + c + '">' + (peer ? '✉︎ ' : '') + esc(tabLabel(t)) +
-				(chat.unread[t] ? '<i></i>' : '') + (peer ? '<span data-x="' + esc(peer) + '" title="Close">✕</span>' : '') + '</button>';
+				(chat.unread[t] ? '<i style="background:' + BADGE[tabKind(t)] + '"></i>' : '') +
+				(t === 'group' && chat.invite ? '<i style="background:' + BADGE.invite + '" title="' + esc(chat.invite) + ' asked you into their group"></i>' : '') + (peer ? '<span data-x="' + esc(peer) + '" title="Close">✕</span>' : '') + '</button>';
 		}).join('');
 		h += '<button data-tab="who" class="' + (chat.who ? 'on' : '') + '" style="--tc:var(--accent)">👥 Online</button>';
 		setHTML($('.chat-tabs'), h);
@@ -1639,6 +1704,12 @@
 			case 'classic': if (confirm('Switch to the classic desktop layout? (Reload the page to come back.)')) classic(); break;
 			case 'exit': q(A.BUTTON, 11); hint('Leaving outside a tavern costs health. Click Exit again to leave anyway.'); break;
 			case 'note': q(A.NOTE, v); break;
+			case 'notetells': cfg.notifyTells = !cfg.notifyTells; store('notifyTells', cfg.notifyTells); askNotes(); renderAll(); break;
+			case 'autogroup': cfg.autoGroup = !cfg.autoGroup; store('autoGroup', cfg.autoGroup);
+				hint(cfg.autoGroup ? 'Group invites are accepted right away' : 'Group invites: a red dot on the Group tab'); renderAll(); break;
+			case 'bgtoggle': bgToggle(); break;
+			case 'bglearn': try { M.ccall('ui_buffgear_learn', null, [], []); } catch (e2) {} soon(); break;
+			case 'bgforget': bgForget(); break;
 			case 'dpage': q(A.DEPOTPAGE, v); break;
 			case 'sell': q(A.SHOP, 0, 0); break;
 			case 'smith': q(A.SMITH, v, SMA.PUT); break;
@@ -1809,6 +1880,54 @@
 
 	var openMeta = -1;
 
+	/* ---------------------------------------------------------------- buff gear */
+
+	// Settings' buff gear: respell macros swap to it to cast a buff (mobile_ui.c bg_skill),
+	// and back afterwards (bg_ready / bg_tick). The game learns what both sets look like ("Save buff
+	// gear", ui_buffgear_learn); the sets and the switch are kept per character. (GameModel.swift: buff gear)
+	// st.bgear: [on, both sets known, wearing 1 the buff gear / 2 the other set / 0 can't tell, 1 saving / 2 in the buff gear to cast / 0]
+	var bgName = null;
+	function bgSend(on, sets) { try { M.ccall('ui_buffgear', null, ['number', 'string'], [on ? 1 : 0, sets || '']); } catch (e) {} }
+	// after a state update: a character just logged in gets its saved sets; after that the game's are kept
+	function bgSync() {
+		if (!st.bgear || !st.name) return;
+		var n = st.name.toLowerCase();
+		if (bgName !== st.name) { bgName = st.name; bgSend(load('buffgearOn.' + n, false), load('buffgear.' + n, '')); soon(); return; }
+		if (st.bgear_sets && st.bgear_sets !== load('buffgear.' + n, '')) store('buffgear.' + n, st.bgear_sets);
+	}
+	function bgToggle() {
+		if (!st.bgear) return;
+		var on = !st.bgear[0];
+		store('buffgearOn.' + st.name.toLowerCase(), on);
+		bgSend(on, st.bgear_sets);
+		hint(on ? 'Macros swap to your buff gear to cast' : 'Buff gear swapping off');
+		soon();
+	}
+	function bgForget() {
+		if (!st.bgear) return;
+		store('buffgear.' + st.name.toLowerCase(), '');
+		bgSend(st.bgear[0], '');
+		soon();
+	}
+	function bgStatus(bg) {
+		if (bg[3] === 1) return 'Saving: swapping to your other set and back...';
+		if (!bg[1]) return 'Not saved yet. Put on the gear you want to cast buffs in, then click Save buff gear: it swaps to your other set and back to learn what both look like.';
+		if (bg[2] === 1) return 'You\'re wearing your buff gear.' + (bg[3] === 2 ? ' It swaps back once the casting is done.' : '');
+		if (bg[2] === 2) return 'You\'re wearing your other set.';
+		return 'Can\'t tell which set you\'re wearing: the gear that told them apart has changed. Put on your buff gear and save it again.';
+	}
+	function bgHTML() {
+		var bg = st.bgear;
+		if (!bg) return '';
+		var have = !!bg[1], idle = !bg[3];
+		return sec('Buff gear') + toggleRow('Swap to buff gear to cast', 'bgtoggle', null, bg[0]) +
+			'<p class="dim small">' + esc(bgStatus(bg)) + '</p>' +
+			'<div class="grid2">' + btn('Save buff gear', 'bglearn', null, { pri: !have, dis: !idle }) + btn('Forget', 'bgforget', null, { dis: !(have && idle) }) + '</div>' +
+			'<p class="dim small">With it on, respell macros swap to your buff gear before they cast Bless, Protect, Enhance, ' +
+			'Magic Shield, Haste or Pulse, and swap back to your other set once the last one has gone off. Heal, Light and the rest ' +
+			'are cast in whatever you have on. ' +
+			'Charms aren\'t swapped. It follows small changes to your gear; if it can\'t tell your sets apart any more, save it again.</p>';
+	}
 	function combatHTML() {
 		var groups = [], seen = {};
 		for (var sec_ = 0; sec_ < 3; sec_++) {
@@ -2077,6 +2196,16 @@
 		h += toggleRow('Show names', 'tog', 6, t[3], 'F7') + toggleRow('Health bars', 'tog', 7, t[4], 'F8') + toggleRow('Health in %', 'tog', 3, t[0], 'F4') +
 			toggleRow('Hide walls', 'tog', 5, t[2], 'F6');
 		h += toggleRow('Show base values', 'tog', 4, t[1], 'F5');
+
+		h += sec('Chat');
+		h += toggleRow('Notify me of tells', 'notetells', null, cfg.notifyTells, 'A tell while this page is hidden shows as a notification');
+		h += '<p class="dim small">A tell that comes in while this page is in the background or minimized shows as a notification; click it to answer. ' +
+			(!notesOk() ? 'This browser doesn\'t offer notifications.' : Notification.permission === 'denied' ? 'The browser has notifications for this page turned off: allow them in its site settings.' :
+			'The browser asks once whether the game may notify you.') + '</p>';
+		h += toggleRow('Auto accept group invites', 'autogroup', null, cfg.autoGroup, 'When someone adds you to their group, add them back (#group)');
+		h += '<p class="dim small">When someone adds you to their group, add them back (#group) so the group works both ways. Off: the Group tab gets a red dot instead.</p>';
+
+		h += bgHTML();
 
 		h += sec('Macros — the spell bar\'s last two buttons, two per page');
 		cfg.macros.forEach(function (m, slot) {
@@ -2456,6 +2585,7 @@
 			if (s) {
 				stJson = j;
 				st = s;
+				bgSync();
 				gameState();
 				renderAll();
 			}
