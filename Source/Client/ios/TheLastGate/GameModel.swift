@@ -942,8 +942,7 @@ final class GameModel: ObservableObject {
 		readGuide(&added)
 		sortChat(&added)
 		lines += added
-		if lines.count > 300 { lines.removeFirst(lines.count - 300) }
-		log = lines
+		log = Self.trimLog(lines)
 		if let first = lines.first?.id, quietLines.contains(where: { $0 < first }) { quietLines = quietLines.filter { $0 >= first } }
 		catchLook(added)
 		showToasts(added)
@@ -1025,6 +1024,21 @@ final class GameModel: ObservableObject {
 	}
 
 	// MARK: - chat channels
+
+	/// The log keeps the newest `logMax` lines, and besides them the newest `chanMax` lines of shout,
+	/// group and tells, so a busy fight or a crowd talking nearby doesn't push those out.
+	private static let logMax = 300, chanMax = 1000
+	private static func trimLog(_ lines: [LogLine]) -> [LogLine] {
+		guard lines.count > logMax else { return lines }
+		var other = 0, chan = 0
+		var keep: [LogLine] = []
+		for l in lines.reversed() {	// newest first
+			let kept: Bool
+			if let c = l.chan, c != .local { chan += 1; kept = chan <= chanMax } else { other += 1; kept = other <= logMax }
+			if kept { keep.append(l) }
+		}
+		return keep.reversed()
+	}
 
 	/// Send a line from the Chat panel: on a channel tab it goes to that channel,
 	/// unless it is a command of its own (/... or #...).

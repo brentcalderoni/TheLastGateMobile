@@ -907,6 +907,20 @@
 		setHTML($('.chat-who'), h);
 	}
 
+	// The log keeps the newest LOG_MAX lines, and besides them the newest CHAN_MAX lines of shout,
+	// group and tells, so a busy fight or a crowd talking nearby doesn't push those out.
+	var LOG_MAX = 600, CHAN_MAX = 1000;
+	function kept(l) { return l.chan && l.chan !== 'local'; }
+	function trimLog(lines) {
+		if (lines.length <= LOG_MAX) return lines;
+		var other = 0, chan = 0, keep = [];
+		for (var i = lines.length - 1; i >= 0; i--) {	// newest first
+			var l = lines[i];
+			if (kept(l) ? ++chan <= CHAN_MAX : ++other <= LOG_MAX) keep.push(l);
+		}
+		return keep.reverse();
+	}
+
 	function pollLog() {
 		var r = cjson('ui_log', ['number'], [chat.logN]);
 		if (!r || r.n === chat.logN) return;
@@ -920,7 +934,7 @@
 		readGuide(added);
 		sortChat(added);
 		chat.lines = chat.lines.concat(added);
-		if (chat.lines.length > 600) chat.lines = chat.lines.slice(-600);
+		chat.lines = trimLog(chat.lines);
 		catchLook(added);
 		showToasts(added);
 		appendChat(added);

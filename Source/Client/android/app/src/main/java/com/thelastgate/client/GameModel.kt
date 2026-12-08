@@ -1025,8 +1025,7 @@ object GameModel {
 		readGuide(added)
 		sortChat(added)
 		lines += added
-		if (lines.size > 300) repeat(lines.size - 300) { lines.removeAt(0) }
-		log = lines
+		log = trimLog(lines)
 		lines.firstOrNull()?.id?.let { first -> if (quietLines.any { it < first }) quietLines = quietLines.filter { it >= first }.toSet() }
 		catchLook(added)
 		showToasts(added)
@@ -1121,6 +1120,21 @@ object GameModel {
 	}
 
 	// ---------------------------------------------------------------- chat channels
+
+	/** The log keeps the newest [LOG_MAX] lines, and besides them the newest [CHAN_MAX] lines of shout,
+	 *  group and tells, so a busy fight or a crowd talking nearby doesn't push those out. */
+	private const val LOG_MAX = 300
+	private const val CHAN_MAX = 1000
+
+	private fun trimLog(lines: List<LogLine>): List<LogLine> {
+		if (lines.size <= LOG_MAX) return lines
+		var other = 0
+		var chan = 0
+		return lines.asReversed().filter { l ->	// newest first
+			val c = l.chan
+			if (c != null && c != ChatTab.Local) ++chan <= CHAN_MAX else ++other <= LOG_MAX
+		}.asReversed()
+	}
 
 	/** Send a line from the Chat panel: on a channel tab it goes to that channel,
 	 *  unless it is a command of its own (/... or #...). */
