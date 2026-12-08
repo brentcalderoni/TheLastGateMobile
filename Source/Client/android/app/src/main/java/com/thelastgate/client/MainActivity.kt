@@ -81,10 +81,16 @@ class MainActivity : SDLActivity() {
 	}
 
 	// The game keeps running (connected, not drawing) while the app is in the
-	// background; if Android stops it meanwhile, it logs in again on return (socket.c).
+	// background, held up by KeepAlive (Platform.kt) while you're in the game; if
+	// Android stops it all the same, it logs in again on return (socket.c).
+	// KeepAlive starts here, while the app is still in front: Android refuses
+	// a foreground service started from the background.
 	override fun onPause() {
 		inFront = false
-		if (!SDLActivity.mBrokenLibraries) Native.appNoteBackground(true)
+		if (!SDLActivity.mBrokenLibraries) {
+			Native.appNoteBackground(true)
+			KeepAlive.start()
+		}
 		super.onPause()
 	}
 
@@ -92,6 +98,7 @@ class MainActivity : SDLActivity() {
 		super.onResume()
 		inFront = true
 		if (!SDLActivity.mBrokenLibraries) Native.appNoteBackground(false)
+		KeepAlive.stop()
 		TellNotes.clear()
 	}
 

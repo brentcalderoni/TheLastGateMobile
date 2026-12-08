@@ -179,11 +179,13 @@ void app_wait(int ms)
 
 /* ------------------------------------------------------------ background
  * Android keeps the game loop running when the player switches away (SDL is
- * told not to block on pause), so the game stays connected for a while.
+ * told not to block on pause). On its own that lasts only until Android
+ * freezes the app or cuts its network (screen locked, Doze), so while you're
+ * in the game a foreground service (KeepAlive, Platform.kt) holds it up.
  * Nothing may be drawn meanwhile: the window's surface is gone.
  */
 int app_background=0;
-int app_keepalive=0;	// iOS only (its silent audio); Android keeps running anyway
+int app_keepalive=0;	// KeepAlive (Platform.kt) runs: reconnect in the background too
 static unsigned int fg_since=0;	// SDL_GetTicks() of the return to the foreground
 
 static void note_background(int on)
@@ -493,4 +495,5 @@ JNI(void,appFileDone)(JNIEnv *env,jclass c,jboolean ok) { (void)env; (void)c; fi
 JNI(void,appNoteBackground)(JNIEnv *env,jclass c,jboolean on) { (void)env; (void)c; lock(); note_background(on); unlock(); }
 
 // "Back to login" while reconnecting or after the server ended the game
+JNI(void,appNoteKeepalive)(JNIEnv *env,jclass c,jboolean on) { (void)env; (void)c; lock(); app_keepalive=on; unlock(); }
 JNI(void,appLeaveGame)(JNIEnv *env,jclass c) { extern int quit; (void)env; (void)c; lock(); quit=1; unlock(); }

@@ -70,6 +70,7 @@ object Native {
 	@JvmStatic external fun appTouch(phase: Int, finger: Long, x: Float, y: Float)
 	@JvmStatic external fun appFileDone(ok: Boolean)
 	@JvmStatic external fun appNoteBackground(on: Boolean)
+	@JvmStatic external fun appNoteKeepalive(on: Boolean)
 	@JvmStatic external fun appLeaveGame()
 
 	// ---------------------------------------------------------------- called by the game (tlg_ui_* on iOS)

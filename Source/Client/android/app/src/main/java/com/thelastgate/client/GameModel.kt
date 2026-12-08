@@ -1061,6 +1061,7 @@ object GameModel {
 			updateInsets()
 			if (notifyTells) TellNotes.ask()	// while the player is here to answer
 		} else {
+			KeepAlive.stop()	// left the game (logged out): nothing to keep up
 			sheet = null
 			menu = null
 			drawerOpen = false

@@ -18,6 +18,7 @@ import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import org.libsdl.app.SDLActivity
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
@@ -624,5 +625,111 @@ object TellNotes {
 
 	fun clear() {
 		MainActivity.instance?.let { NotificationManagerCompat.from(it).cancelAll() }
+	}
+}
+
+// ---------------------------------------------------------------- keeping the connection while in the background
+
+/** When the player swipes away or locks the phone, Android soon freezes the app and
+ *  cuts its network (cached apps, Doze), and the game drops off the server. A
+ *  foreground service keeps it up instead, so the character stays connected while
+ *  you're elsewhere, like KeepAlive in Bridge.swift: it
+ *  runs from leaving the app while in the game until you're back (or log out), with a
+ *  notification that says so, and holds the CPU and Wi-Fi awake. The game loop keeps
+ *  running, without drawing. If Android ends it all the same (low memory, a phone
+ *  maker's battery saver), the game logs in again when the app comes back (socket.c). */
+class KeepAlive : android.app.Service() {
+	companion object {
+		private const val CHANNEL = "playing"
+		private const val ID = 1_000_000	// apart from TellNotes' numbers
+		var running = false
+			private set
+
+		fun start() {
+			val a = MainActivity.instance ?: return
+			if (running || !GameModel.gameVisible) return
+			try {
+				ContextCompat.startForegroundService(a, Intent(a, KeepAlive::class.java))
+			} catch (e: Exception) {	// Android refused (it's already in the background): nothing to hold
+				android.util.Log.w("TLG", "keepalive not started: $e")
+			}
+		}
+
+		fun stop() {
+			val a = MainActivity.instance ?: return
+			a.stopService(Intent(a, KeepAlive::class.java))
+		}
+	}
+
+	private var wake: android.os.PowerManager.WakeLock? = null
+	private var wifi: android.net.wifi.WifiManager.WifiLock? = null
+
+	override fun onBind(intent: Intent?) = null
+
+	override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+		val nm = getSystemService(NotificationManager::class.java)
+		nm?.createNotificationChannel(NotificationChannel(CHANNEL, "Playing in the background", NotificationManager.IMPORTANCE_LOW).apply {
+			description = "Shown while the game stays connected with the app in the background"
+			setShowBadge(false)
+		})
+		val open = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+		val n = NotificationCompat.Builder(this, CHANNEL)
+			.setSmallIcon(R.drawable.ic_stat_tell)
+			.setContentTitle(getString(R.string.app_name))
+			.setContentText("Still connected. Tap to return to the game.")
+			.setOngoing(true)
+			.setSilent(true)
+			.setCategory(NotificationCompat.CATEGORY_SERVICE)
+			.setContentIntent(PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE))
+			.build()
+		try {
+			if (Build.VERSION.SDK_INT >= 34)
+				startForeground(ID, n, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+			else
+				startForeground(ID, n)
+		} catch (e: Exception) {
+			android.util.Log.w("TLG", "keepalive not in the foreground: $e")
+			stopSelf()
+			return START_NOT_STICKY
+		}
+
+		if (wake == null) {
+			val pm = getSystemService(android.os.PowerManager::class.java)
+			wake = pm?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "TheLastGate:connected")?.apply {
+				setReferenceCounted(false)
+				acquire()
+			}
+		}
+		if (wifi == null) {
+			val wm = applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)
+			@Suppress("DEPRECATION")	// still keeps Wi-Fi from sleeping with the screen off
+			wifi = wm?.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "TheLastGate:connected")?.apply {
+				setReferenceCounted(false)
+				acquire()
+			}
+		}
+		if (!running) {
+			running = true
+			if (!SDLActivity.mBrokenLibraries) Native.appNoteKeepalive(true)
+		}
+		return START_NOT_STICKY	// if Android ends the app, there's no game left to hold
+	}
+
+	override fun onDestroy() {
+		if (running) {
+			running = false
+			if (!SDLActivity.mBrokenLibraries) Native.appNoteKeepalive(false)
+		}
+		wake?.let { if (it.isHeld) it.release() }
+		wake = null
+		wifi?.let { if (it.isHeld) it.release() }
+		wifi = null
+		super.onDestroy()
+	}
+
+	/** swiped out of the recent apps: the game ends with it */
+	override fun onTaskRemoved(rootIntent: Intent?) {
+		stopSelf()
+		super.onTaskRemoved(rootIntent)
 	}
 }
