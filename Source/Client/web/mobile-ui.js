@@ -710,6 +710,7 @@
 			'<button class="burger" data-t="burger" title="Menu"><b>☰</b>Menu</button></div>' +
 			'<div class="chat"><div class="chat-tabs"></div>' +
 			'<div class="chat-log" tabindex="-1"></div><div class="chat-who hidden"></div>' +
+			'<div class="chat-cmds hidden"></div>' +
 			'<form class="chat-say" autocomplete="off"><span class="pfx"></span>' +
 			'<input type="text" maxlength="119" spellcheck="false" enterkeyhint="send" placeholder="">' +
 			'<button class="m-btn pri">Send</button></form></div>' +
@@ -821,6 +822,143 @@
 	}
 
 	/* ---------------- chat ---------------- */
+	/* ---------------- /commands: offered while you type one (Sheets.swift ChatCommand) ---------------- */
+	// The server's player commands (Source/Server/svr_do.c, the player pages of its #help): name, what it takes, what it does.
+	var COMMANDS = [
+		["afk", "<message>", "mark yourself away from keyboard"],
+		["allow", "<player>", "let a player into your grave"],
+		["allpoles", "<page>", "list all poles"],
+		["allquests", "<page>", "list all quests"],
+		["amethyst", "", "list amethyst rings"],
+		["appraise", "", "toggle appraise skill"],
+		["aquamarine", "", "list aquamarine rings"],
+		["area", "", "toggle area skills"],
+		["armor", "", "list armor stats"],
+		["autodepot", "", "automatic grave depoting"],
+		["autoloot", "", "automatic grave looting"],
+		["axe", "", "list axe stats"],
+		["belt", "", "list belt stats"],
+		["beryl", "", "list beryl rings"],
+		["bow", "", "take a bow"],
+		["bs", "", "display BS points"],
+		["buffs", "", "display buff timers"],
+		["challenges", "", "list seasonal challenges"],
+		["change", "<thing> <val>", "adjust your house"],
+		["chars", "", "list your chars and xp"],
+		["citrine", "", "list citrine rings"],
+		["claw", "", "list claw stats"],
+		["contract", "", "list current contract"],
+		["dagger", "", "list dagger stats"],
+		["diamond", "", "list diamond rings"],
+		["dualsword", "", "list dualsword stats"],
+		["emerald", "", "list emerald rings"],
+		["fightback", "", "toggle auto-fightback"],
+		["follow", "<player|self>", "follow a player (self to stop)"],
+		["garbage", "", "delete item from cursor"],
+		["gcbuff", "", "display gc buff timers"],
+		["gcmax", "", "list ghostcomp maximums"],
+		["gctome", "", "gc travels with you"],
+		["gold", "<amount>", "take gold out as coins"],
+		["greataxe", "", "list greataxe stats"],
+		["group", "<player>", "group with a player"],
+		["gtell", "<message>", "say to your group"],
+		["help", "<page>", "list the commands, a page at a time"],
+		["home", "", "go home"],
+		["ignore", "<player>", "ignore that player"],
+		["iignore", "<player>", "ignore normal talk too"],
+		["knowspells", "", "toggle knowledge skill"],
+		["lag", "<seconds>", "lag control"],
+		["lapse", "", "clear braver immunize"],
+		["listskills", "<page>", "list skill attributes"],
+		["max", "", "list character maximums"],
+		["noshout", "", "you won't hear shouts"],
+		["notell", "", "you won't hear tells"],
+		["opal", "", "list opal rings"],
+		["override", "", "you always spell self"],
+		["poles", "<page>", "list poles you haven't reached"],
+		["quest", "<page>", "list available quests"],
+		["rank", "", "show exp for next rank"],
+		["ranks", "", "show exp for all ranks"],
+		["refund", "", "refund greater scrolls"],
+		["ring", "<type>", "list ring stats"],
+		["ruby", "", "list ruby rings"],
+		["sapphire", "", "list sapphire rings"],
+		["scbuff", "", "display sc buff timers"],
+		["scmax", "", "list shadow maximums"],
+		["seen", "<player>", "when a player was last here"],
+		["sense", "", "disable enemy spell msgs"],
+		["shield", "", "list shield stats"],
+		["shout", "<text>", "say to all players"],
+		["shrine", "<page>", "list unattained shrines"],
+		["silence", "", "you won't hear enemies"],
+		["skua", "", "leave the Purple, Gorn or Kwai"],
+		["sort", "<order>", "sort inventory"],
+		["sortdepot", "<ord/ch>", "sort depot"],
+		["spawn", "", "set your recall point (in your house)"],
+		["spear", "", "list spear stats"],
+		["spellignore", "", "don't attack if spelled"],
+		["sphalerite", "", "list sphalerite rings"],
+		["spinel", "", "list spinel rings"],
+		["staff", "", "list staff stats"],
+		["swap", "", "swap with facing player"],
+		["sword", "", "list sword stats"],
+		["sysoff", "", "disable all system msgs"],
+		["tarot", "", "list tarot cards"],
+		["tavern", "", "leave the game (in your house)"],
+		["tell", "<player> <text>", "say to one player"],
+		["temple", "", "go to the temple (in your house)"],
+		["topaz", "", "list topaz rings"],
+		["trash", "", "delete item from cursor"],
+		["twohander", "", "list twohander stats"],
+		["wave", "", "wave"],
+		["weapon", "<type>", "list weapon stats"],
+		["who", "", "see who's online"],
+		["zircon", "", "list zircon rings"]
+	];
+	var cmdSel = 0;	// the highlighted one in the list
+	// While the first word after / or # is being typed: the commands whose names start with it
+	function cmdMatching(text) {
+		if (!/^[\/#]/.test(text)) return [];
+		var w = text.slice(1).toLowerCase();
+		if (w.indexOf(' ') >= 0) return [];
+		return COMMANDS.filter(function (c) { return c[0].indexOf(w) === 0; });
+	}
+	// Once a space follows the name: that command, if it takes anything after it
+	function cmdTyped(text) {
+		if (!/^[\/#]/.test(text)) return null;
+		var sp = text.indexOf(' ');
+		if (sp < 0) return null;
+		var w = text.slice(1, sp).toLowerCase();
+		return COMMANDS.filter(function (c) { return c[0] === w && c[1]; })[0] || null;
+	}
+	function cmdRow(lead, c, i, on) {
+		return '<div class="cmd' + (on ? ' on' : '') + '"' + (i != null ? ' data-cmd="' + i + '"' : '') + '><b>' + esc(lead + c[0]) + '</b>' +
+			(c[1] ? '<span class="args">' + esc(c[1]) + '</span>' : '') + '<span class="about">' + esc(c[2]) + '</span></div>';
+	}
+	function renderCmds() {
+		var box = $('.chat-cmds'), inp = chatInput();
+		if (!box || !inp) return;
+		var t = inp.value, list = cmdMatching(t), one = list.length ? null : cmdTyped(t);
+		if (cmdSel >= list.length) cmdSel = Math.max(0, list.length - 1);
+		box.classList.toggle('hidden', !list.length && !one);
+		box.classList.toggle('one', !!one);
+		if (list.length) {
+			setHTML(box, list.map(function (c, i) { return cmdRow(t[0], c, i, i === cmdSel); }).join(''));
+			var sel = box.querySelector('.cmd.on');
+			if (sel) sel.scrollIntoView({ block: 'nearest' });
+		} else if (one) setHTML(box, cmdRow(t[0], one, null, false));
+	}
+	function cmdShown() { return cmdMatching(chatInput().value).length > 0; }
+	function cmdPick(i) {
+		var inp = chatInput(), list = cmdMatching(inp.value), c = list[i];
+		if (!c) return;
+		inp.value = inp.value[0] + c[0] + ' ';
+		cmdSel = 0;
+		updatePrefix(); renderCmds();
+		inp.focus({ preventScroll: true });
+		inp.setSelectionRange(inp.value.length, inp.value.length);
+	}
+
 	function buildChat() {
 		var box = $('.chat'), f = $('.chat-say'), inp = f.querySelector('input');
 		box.style.setProperty('--cf', cfg.chatFont + 'rem');
@@ -830,10 +968,25 @@
 			inp.value = '';
 			chat.hpos = -1;
 			chat.draft = '';
-			updatePrefix();
+			updatePrefix(); renderCmds();
 		});
-		inp.addEventListener('input', updatePrefix);
+		inp.addEventListener('input', function () { cmdSel = 0; updatePrefix(); renderCmds(); });
+		// a /command in the list: fill it in (mousedown: the input keeps the focus)
+		$('.chat-cmds').addEventListener('mousedown', function (e) {
+			var c = e.target.closest('[data-cmd]');
+			if (!c) return;
+			e.preventDefault();
+			cmdPick(+c.dataset.cmd);
+		});
 		inp.addEventListener('keydown', function (e) {
+			// the /command list: Up / Down move the highlight, Tab fills it in
+			if (cmdShown() && chat.hpos < 0 && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || e.key === 'Tab')) {
+				e.preventDefault();
+				var n = cmdMatching(inp.value).length;
+				if (e.key === 'Tab') cmdPick(cmdSel);
+				else { cmdSel = (cmdSel + (e.key === 'ArrowUp' ? -1 : 1) + n) % n; renderCmds(); }
+				return;
+			}
 			// Up / Down: what you sent before (Up first brings back the last one)
 			if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
 				e.preventDefault();
@@ -844,7 +997,7 @@
 				if (chat.hpos < 0) chat.hpos = 0;
 				if (chat.hpos >= h.length) { chat.hpos = -1; inp.value = chat.draft; }
 				else inp.value = h[chat.hpos];
-				updatePrefix();
+				updatePrefix(); renderCmds();
 				setTimeout(function () { inp.setSelectionRange(inp.value.length, inp.value.length); }, 0);
 			} else if (e.key === 'Tab') {
 				e.preventDefault();
@@ -852,7 +1005,7 @@
 			} else if (e.key === 'Escape') {
 				e.preventDefault();
 				e.stopPropagation();
-				if (inp.value) { inp.value = ''; chat.hpos = -1; updatePrefix(); }
+				if (inp.value) { inp.value = ''; chat.hpos = -1; updatePrefix(); renderCmds(); }
 				else inp.blur();
 			} else if (e.key === 'Enter' && !inp.value.trim()) {
 				e.preventDefault();
@@ -930,6 +1083,7 @@
 		lg.classList.toggle('hidden', chat.who);
 		wb.classList.toggle('hidden', !chat.who);
 		$('.chat-say').classList.toggle('hidden', chat.who);
+		if (chat.who) $('.chat-cmds').classList.add('hidden'); else renderCmds();
 		updatePrefix();
 		if (chat.who) { renderWho(); return; }
 		if (full) {
