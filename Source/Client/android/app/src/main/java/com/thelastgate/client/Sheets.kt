@@ -1799,7 +1799,7 @@ private fun ChatInput() {
 				textStyle = TextStyle(fontSize = 16.sp, color = Theme.text),
 				cursorBrush = SolidColor(Theme.accent),
 				singleLine = true,
-				keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = false, imeAction = ImeAction.Send),
+				keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.None, autoCorrectEnabled = true, imeAction = ImeAction.Send),
 				keyboardActions = KeyboardActions(onSend = { send() }),
 				decorationBox = { inner ->
 					Box(contentAlignment = Alignment.CenterStart) {

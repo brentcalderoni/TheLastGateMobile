@@ -1478,7 +1478,6 @@ struct ChatSheet: View {
 					.font(.system(size: 16))
 					.focused($focused)
 					.submitLabel(.send)
-					.autocorrectionDisabled()
 					.textInputAutocapitalization(.never)
 					.onSubmit(send)
 			}
