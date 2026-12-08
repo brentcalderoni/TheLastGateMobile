@@ -1,0 +1,114 @@
+# Builds the Android app and posts it on a GitHub release. desktop.yml
+# (Windows, Linux) and mac.yml (macOS) do the same for the Electron desktop
+# app; each runs on its own.
+#
+#   git tag v1.2 && git push origin v1.2     # builds every app and releases v1.2
+#
+# Or run it by hand (Actions → Android → Run workflow): with a tag it releases
+# the chosen branch under that tag; without one it only builds, and the APK is
+# on the run's page under Artifacts. A pull request that changes the Android
+# app or the shared C client builds it too, as a check.
+#
+# Signing: without the ANDROID_DEBUG_KEYSTORE secret every run signs with a
+# fresh debug key, so players have to uninstall before installing a new
+# release. To keep one key, add the secret (base64 of your keystore):
+#   base64 -i ~/.android/debug.keystore | gh secret set ANDROID_DEBUG_KEYSTORE
+name: Android
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - '.github/workflows/android.yml'
+      - 'Source/Client/android/**'
+      - 'Source/Client/*.c'
+      - 'Source/Client/*.h'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.2); leave empty to only build'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  # names the files when there is no tag
+  NAME: ${{ (github.event_name == 'push' && github.ref_name) || inputs.tag || format('build-{0}', github.run_number) }}
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+    defaults:
+      run:
+        working-directory: Source/Client/android
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          # 17 for the build's toolchain, 21 (the last, JAVA_HOME) to run Gradle
+          java-version: |
+            17
+            21
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'ndk;29.0.14206865 cmake;3.31.6 platforms;android-37.2'
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Signing key
+        if: env.KEYSTORE != ''
+        run: |
+          mkdir -p ~/.android
+          echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+
+      - name: Dependencies
+        run: ./fetch-deps.sh
+
+      - name: Build
+        run: ./gradlew assembleRelease --no-daemon
+
+      - name: Collect
+        run: |
+          # a tag may hold "/", which a file name cannot
+          NAME="${NAME//\//-}"
+          mkdir -p "$GITHUB_WORKSPACE/release"
+          cp app/build/outputs/apk/release/*.apk "$GITHUB_WORKSPACE/release/TheLastGate-$NAME-android.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: release/*
+
+  release:
+    needs: android
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || inputs.tag != ''
+    runs-on: ubuntu-latest
+    # android.yml, desktop.yml and mac.yml add their files to the same release
+    # for a tag: one at a time, so they don't both create it
+    concurrency:
+      group: release-${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - run: ls -l release/TheLastGate-*
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: The Last Gate ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: release/TheLastGate-*

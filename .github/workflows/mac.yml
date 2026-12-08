@@ -1,0 +1,124 @@
+# Builds the Electron desktop app for macOS and posts it on a GitHub release.
+# desktop.yml builds the Windows and Linux ones and android.yml the Android
+# app. It's on its own because GitHub's Mac runners are scarce: a run can
+# queue for a long while, or fail with "not acquired by Runner" (then re-run
+# it), without holding up the other builds.
+#
+#   git tag v1.2 && git push origin v1.2     # builds every app and releases v1.2
+#
+# Or run it by hand (Actions → Desktop (macOS) → Run workflow): with a tag it releases
+# the chosen branch under that tag; without one it only builds, and the files
+# are on the run's page under Artifacts.
+name: Desktop (macOS)
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.2); leave empty to only build'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+  # names the files when there is no tag
+  NAME: ${{ (github.event_name == 'push' && github.ref_name) || inputs.tag || format('build-{0}', github.run_number) }}
+
+jobs:
+  # the browser client the desktop app wraps (WebAssembly, the same on every OS)
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: Source/Client
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.1
+          actions-cache-folder: emsdk-cache
+
+      - name: Build
+        run: make -f Makefile.web OBJDIR=obj-electron DIST=web/electron/dist -j"$(nproc)"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: electron-web
+          path: |
+            Source/Client/web/electron/dist/index.html
+            Source/Client/web/electron/dist/*.gz
+
+  electron:
+    needs: web
+    runs-on: macos-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: Source/Client/web/electron
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: Source/Client/web/electron/package-lock.json
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: electron-web
+          path: Source/Client/web/electron/dist
+
+      - run: npm ci
+
+      - name: Build
+        run: npx electron-builder --mac --publish never
+
+      - name: Collect
+        run: |
+          # a tag may hold "/", which a file name cannot
+          NAME="${NAME//\//-}"
+          R="$GITHUB_WORKSPACE/release"
+          mkdir -p "$R"
+          shopt -s nullglob
+          for f in out/*.dmg; do
+            case "$f" in *-arm64.dmg) arch=arm64 ;; *) arch=x64 ;; esac
+            cp "$f" "$R/TheLastGate-$NAME-mac-$arch.dmg"
+          done
+          ls -l "$R"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: electron-mac
+          path: release/*
+
+  release:
+    needs: electron
+    if: (github.event_name == 'push' && github.ref_type == 'tag') || inputs.tag != ''
+    runs-on: ubuntu-latest
+    # android.yml, desktop.yml and mac.yml add their files to the same release
+    # for a tag: one at a time, so they don't both create it
+    concurrency:
+      group: release-${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+
+      - run: ls -l release/TheLastGate-*
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          name: The Last Gate ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: release/TheLastGate-*
