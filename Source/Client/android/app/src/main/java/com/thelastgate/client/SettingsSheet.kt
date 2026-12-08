@@ -116,6 +116,19 @@ internal fun SettingsSheet(st: GameState) {
 				12f, color = Theme.dim)
 		}
 
+		// buff gear: respell macros swap to it to cast
+		st.bgear?.let { bg ->
+			val have = (bg.getOrNull(1) ?: 0) != 0
+			SectionTitle("Buff gear")
+			SettingsToggle("Swap to buff gear to cast", on = bg.getOrNull(0) ?: 0) { m.buffGearToggle() }
+			PanelText(m.buffGearStatus(bg), 12f, color = Theme.dim)
+			FlexGrid(2, 2, 8.dp, 6.dp) { i ->
+				if (i == 0) SmallButton("Save buff gear", primary = !have, enabled = (bg.getOrNull(3) ?: 0) == 0) { m.buffGearLearn() }
+				else SmallButton("Forget", enabled = have && (bg.getOrNull(3) ?: 0) == 0) { m.buffGearForget() }
+			}
+			PanelText(m.buffGearNote, 12f, color = Theme.dim)
+		}
+
 		SectionTitle("Macros — the spell bar's last column, two per page")
 		for (slot in MacroDef.defaults.indices) {
 			MacroRow(slot, st, open = editing == slot) {

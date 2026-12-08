@@ -33,6 +33,8 @@ object Native {
 	@JvmStatic external fun uiQuests(): String?
 	@JvmStatic external fun uiSay(text: String)
 	@JvmStatic external fun uiMacro(who: Int, unselect: Int, skills: String)
+	@JvmStatic external fun uiBuffgear(on: Int, sets: String)
+	@JvmStatic external fun uiBuffgearLearn()
 
 	/** the explored map around the player / a sprite: [width, height, ARGB pixels...] */
 	@JvmStatic external fun uiMinimap(size: Int): IntArray?

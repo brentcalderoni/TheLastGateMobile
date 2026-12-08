@@ -15,6 +15,9 @@ const char *ui_pent_next(void);
 const char *ui_quests(void);
 void ui_say(const char *text);
 void ui_macro(int who, int unselect, const char *skills);
+/* buff gear: respell macros swap to it to cast (Settings); ui_state()'s "bgear" */
+void ui_buffgear(int on, const char *sets);
+void ui_buffgear_learn(void);
 
 /* mobile_ui.c: the iPad's touchpad, a cursor on the map (window points) */
 int  ui_cursor_ok(float x, float y);

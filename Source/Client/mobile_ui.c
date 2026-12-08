@@ -886,6 +886,7 @@ static void put_meta(void)
 	put("],");
 }
 
+static void put_buffgear(void);
 EMSCRIPTEN_KEEPALIVE const char *ui_state(void)
 {
 	int n,m,avail,pts;
@@ -982,6 +983,7 @@ EMSCRIPTEN_KEEPALIVE const char *ui_state(void)
 	    eng_rank_sprite(look.points),look.sprite,look.a_hp,look.hp,look.a_end,look.end,look.a_mana,look.mana);
 	for (n=0; n<13; n++) put("%s%d",n?",":"",look.worn[n]);
 	put("]},");
+	put_buffgear();
 	put("\"net\":%d,\"exit\":%d}",so_net_state,do_exit);
 
 	return out;
@@ -1701,7 +1703,6 @@ static void macro_begin(int target,const int *list,int count,int unselect)
 	mac.target=target;
 	mac.unselect=unselect;
 	mac.t=GetTickCount();
-	bishop_check_gear();
 }
 
 // who it selects first: 0 yourself, 1 no one (your target as it is), 2 your Ghost
@@ -1764,6 +1765,8 @@ static int macro_skip(int sk)
 	return 0;
 }
 
+static int bg_ready(int sk,unsigned int now);
+
 static void macro_tick(void)
 {
 	unsigned int now=GetTickCount();
@@ -1786,8 +1789,14 @@ static void macro_tick(void)
 
 	if (exhausted()) return;			// from something cast before the macro
 
-	// the next buff this character knows
+	// the next buff this character knows, cast in the buff gear (bg_ready), where
+	// the Bishop's Bless may leave some out (bishop_check_gear: the gear it was found out in)
 	while (mac.step<mac.count && macro_skip(mac.list[mac.step])) mac.step++;
+	if (mac.step<mac.count) {
+		if (!bg_ready(mac.list[mac.step],now)) return;
+		bishop_check_gear();
+		while (mac.step<mac.count && macro_skip(mac.list[mac.step])) mac.step++;
+	}
 	if (mac.step>=mac.count) {
 		mac.on=0;
 		if (mac.unselect) selected_char=0;
@@ -1803,6 +1812,248 @@ static void macro_tick(void)
 	cmd3(CL_CMD_SKILL,sk,mac.target,1);
 	mac.sent=1;
 	mac.t=now;
+}
+
+/* ------------------------------------------------------------ buff gear: swap to it to cast buffs */
+
+// The server keeps two gear sets: the one you wear and one in storage, and its
+// swap (CL_CMD_INV 9 1, Server do_swap_gear) trades every slot but the charms.
+// It never says which of the two you have on, so the client tells them apart by
+// their sprites: Settings' "Save buff gear" (ui_buffgear_learn) notes what you
+// wear as the buff gear, swaps, notes the other set and swaps back. Only the
+// slots where the two differ count; whichever set matches more of them is on.
+//
+// With it switched on, respell macros swap to the buff gear
+// before they cast one of the buffs in bg_skill (bg_ready), and once nothing
+// more is to be cast (BG_LINGER later) swap back to the other set. Anything else
+// (Heal, Light, curses...) is cast in whatever you have on. A swap that doesn't show within BG_WAIT is sent once more,
+// then given up: the casts go ahead in the gear you have on for a while (BG_FAILWAIT).
+// After each swap the set you're in is noted again, so the sprites follow your
+// gear as it changes.
+
+#define BG_SLOTS	12	// worn slots 0-11; the charms (WN_CHARM, 12) aren't swapped
+#define BG_WAIT		2500	// ms for the other set to show after a swap
+#define BG_TRIES	1	// swaps sent again when it didn't show
+#define BG_SETTLE	300	// ms after the gear first changes, for the rest of the set to come in
+#define BG_LINGER	1000	// ms with nothing wanting the buff gear, before swapping back
+#define BG_FAILWAIT	15000	// ms casting without swapping, after a swap that didn't go through
+
+static struct {
+	int on;			// Settings' switch
+	int have;		// both sets are known
+	int set[2][BG_SLOTS];	// the sprites of 0 the buff gear, 1 the other set
+	char who[sizeof(pl.name)];	// the character they're for
+	int learn;		// "Save buff gear": 1 swapped to the other set, 2 swapped back
+	int swapping;		// a swap is out, waiting for the gear to change
+	int to;			// ...to set 0 / 1 (-1 not known)
+	int tries;
+	int before[BG_SLOTS];	// what you wore when it went out
+	unsigned int t;		// when it went out
+	unsigned int seen;	// when the gear first changed (0 not yet)
+	int in;			// the buff gear was put on to cast: swap back when done
+	unsigned int used;	// when a cast last wanted it
+	unsigned int fail_t;	// when a swap last didn't go through (0 never)
+	int warned;		// told that the sets can't be told apart
+} bg={0,0,{{0}},"",0,0,-1};
+
+
+static int bg_slot(int n) { return n!=WN_CHARM; }
+
+// a character logged in: another's sets don't apply (the app sends its own, ui_buffgear)
+static void bg_who(void)
+{
+	if (!pl.name[0] || !strncmp(bg.who,pl.name,sizeof(bg.who))) return;
+	memset(&bg,0,sizeof(bg));
+	bg.to=-1;
+	memcpy(bg.who,pl.name,sizeof(bg.who));
+}
+
+static int bg_distinct(void)
+{
+	int n;
+	for (n=0; n<BG_SLOTS; n++) if (bg_slot(n) && bg.set[0][n]!=bg.set[1][n]) return 1;
+	return 0;
+}
+
+// 0 you wear the buff gear, 1 the other set, -1 can't tell / not known
+static int bg_which(void)
+{
+	int n,a=0,b=0;
+
+	if (!bg.have) return -1;
+	for (n=0; n<BG_SLOTS; n++) {
+		if (!bg_slot(n) || bg.set[0][n]==bg.set[1][n]) continue;
+		if (pl.worn[n]==bg.set[0][n]) a++;
+		else if (pl.worn[n]==bg.set[1][n]) b++;
+	}
+	return a>b ? 0 : b>a ? 1 : -1;
+}
+
+static void bg_note(int s)
+{
+	int n;
+	for (n=0; n<BG_SLOTS; n++) bg.set[s][n]=bg_slot(n) ? pl.worn[n] : 0;
+}
+
+static void bg_swap(int to,unsigned int now)
+{
+	int n;
+
+	for (n=0; n<BG_SLOTS; n++) bg.before[n]=pl.worn[n];
+	cmd3(CL_CMD_INV,9,1,selected_char);
+	bg.swapping=1; bg.to=to; bg.t=now; bg.seen=0;
+}
+
+static int bg_changed(void)
+{
+	int n;
+	for (n=0; n<BG_SLOTS; n++) if (bg_slot(n) && pl.worn[n]!=bg.before[n]) return 1;
+	return 0;
+}
+
+// a macro's cast is out
+static int bg_casting(void) { return mac.on; }
+
+// the buffs it swaps for: Bless, Protect, Enhance, Magic Shield, Haste, Pulse
+// (not Heal, nor Light: not worth two swaps)
+static int bg_skill(int sk)
+{
+	return sk==SK_BLESS_ || sk==SK_PROTECT_ || sk==SK_ENHANCE_ || sk==SK_MSHIELD_ || sk==SK_HASTE_ || sk==43;	// 43 Pulse
+}
+
+// skill sk is about to be cast: 1 cast it now, 0 not yet (on its way into the buff gear)
+static int bg_ready(int sk,unsigned int now)
+{
+	int w;
+
+	bg_who();
+	if (bg.learn) return 0;			// "Save buff gear" is swapping
+	if (!bg.on || !bg.have || !bg_skill(sk)) return 1;
+	bg.used=now;
+	if (bg.swapping) return 0;
+	if (bg.fail_t && now-bg.fail_t<BG_FAILWAIT) return 1;
+	w=bg_which();
+	if (w==0) return 1;
+	if (w<0) {
+		if (!bg.warned) xlog(0,"Buff gear: can't tell which gear set you're wearing. Save your buff gear again in Settings.");
+		bg.warned=1;
+		return 1;
+	}
+	bg.warned=0;
+	bg.in=1;
+	bg_swap(0,now);
+	return 0;
+}
+
+static void bg_tick(void)
+{
+	unsigned int now=GetTickCount();
+
+	bg_who();
+	if (!pl.name[0] || so_net_state) { bg.swapping=bg.learn=bg.in=0; return; }
+
+	if (bg.swapping) {
+		if (bg.seen || bg_changed()) {
+			if (!bg.seen) bg.seen=now ? now : 1;
+			if (now-bg.seen<BG_SETTLE) return;	// the whole set may take more than one update
+			bg.swapping=0; bg.tries=0; bg.seen=0;
+			if (bg.learn==1) {	// now in the other set: note it and go back
+				bg_note(1);
+				bg.learn=2;
+				bg_swap(0,now);
+				return;
+			}
+			if (bg.learn==2) {
+				bg.learn=0;
+				bg.have=bg_distinct();
+				if (!bg.have || bg_which()!=0) { bg.have=0; xlog(0,"Buff gear: your gear changed while it was being saved. Try again."); return; }
+				xlog(2,"Buff gear saved: it's what you're wearing now. The other set is the one you swap to.");
+				return;
+			}
+			if (bg.to==1) bg.in=0;
+			{	// follow the gear as it changes: note the set you're in again
+				int keep[BG_SLOTS];
+				memcpy(keep,bg.set[bg.to],sizeof(keep));
+				bg_note(bg.to);
+				if (!bg_distinct() || bg_which()!=bg.to) memcpy(bg.set[bg.to],keep,sizeof(keep));
+			}
+			return;
+		}
+		if (now-bg.t<BG_WAIT) return;
+		if (bg.tries<BG_TRIES) {		// not through yet (stunned?): once more
+			bg.tries++;
+			cmd3(CL_CMD_INV,9,1,selected_char);
+			bg.t=now;
+			return;
+		}
+		bg.swapping=0; bg.tries=0;
+		if (bg.learn) {
+			bg.learn=0; bg.have=0;
+			xlog(0,"Buff gear: the swap didn't change anything you wear. Your other set must hold different gear (charms aren't swapped).");
+			return;
+		}
+		bg.fail_t=now;
+		bg.in=0;
+		xlog(0,bg.to==0 ? "Buff gear: the swap didn't go through. Casting in the gear you have on." :
+				  "Buff gear: the swap back didn't go through. Swap back yourself.");
+		return;
+	}
+
+	if (!bg.in) return;
+	if (pl.a_hp<=0) { bg.in=0; return; }
+	if (bg_casting()) { bg.used=now; return; }
+	if (now-bg.used<BG_LINGER) return;
+	if (bg_which()!=0) { bg.in=0; return; }	// you swapped yourself
+	bg_swap(1,now);
+}
+
+// Settings' "Save buff gear": what you wear now is the buff gear
+EMSCRIPTEN_KEEPALIVE void ui_buffgear_learn(void)
+{
+	bg_who();
+	if (!pl.name[0]) return;
+	if (bg.learn || bg.swapping || bg.in || bg_casting()) { xlog(0,"Buff gear: wait until the casting is done, then save it again."); return; }
+	bg_note(0);
+	bg.have=0; bg.warned=0; bg.fail_t=0;
+	bg.learn=1;
+	xlog(1,"Buff gear: saving what you wear, swapping to your other set and back...");
+	bg_swap(1,GetTickCount());
+}
+
+// from the app: on 0/1, and the sets it saved for this character
+// ("buff sprites;other sprites", BG_SLOTS each; "" none known)
+EMSCRIPTEN_KEEPALIVE void ui_buffgear(int on,const char *sets)
+{
+	int v[2*BG_SLOTS],n=0;
+	char *e;
+
+	bg_who();
+	bg.on=on!=0;
+	if (!bg.on) bg.in=0;
+	if (!sets || bg.learn) return;
+	while (*sets && n<2*BG_SLOTS) {
+		v[n]=(int)strtol(sets,&e,10);
+		if (e==sets) { sets++; continue; }
+		n++; sets=e;
+	}
+	if (n<2*BG_SLOTS) { bg.have=0; return; }
+	memcpy(bg.set[0],v,sizeof(bg.set[0]));
+	memcpy(bg.set[1],v+BG_SLOTS,sizeof(bg.set[1]));
+	bg.have=bg_distinct();
+	bg.warned=0;
+}
+
+// for ui_state: [on, both sets known, wearing 1 the buff gear / 2 the other set / 0 can't tell,
+// 1 saving / 2 in the buff gear to cast / 0], and the sets for the app to keep
+static void put_buffgear(void)
+{
+	int s,n,w;
+
+	bg_who();
+	w=bg_which();
+	put("\"bgear\":[%d,%d,%d,%d],\"bgear_sets\":\"",bg.on,bg.have,w<0 ? 0 : w+1,bg.learn ? 1 : bg.in ? 2 : 0);
+	if (bg.have) for (s=0; s<2; s++) for (n=0; n<BG_SLOTS; n++) put("%s%d",n ? "," : s ? ";" : "",bg.set[s][n]);
+	put("\",");
 }
 
 // the cast that's out lost its focus: no exhaustion comes, so send the same buff again
@@ -2117,6 +2368,7 @@ void mobile_ui_tick(void)
 	int c[4];
 
 	macro_tick();
+	bg_tick();	// after it: a cast that wants the buff gear holds off the swap back
 
 	while (qn) {	// pop first: run() can pump events and get back here
 		memcpy(c,q[0],sizeof(c));

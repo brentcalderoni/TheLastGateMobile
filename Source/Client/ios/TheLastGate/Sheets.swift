@@ -2274,6 +2274,21 @@ struct SettingsSheet: View {
 						.font(.system(size: 12)).foregroundColor(Theme.dim)
 				}
 
+				// buff gear: respell macros swap to it to cast
+				if let bg = st.buffGear {
+					let have = (bg[safe: 1] ?? 0) != 0, idle = (bg[safe: 3] ?? 0) == 0
+					SectionTitle(text: "Buff gear")
+					toggle("Swap to buff gear to cast", on: bg[safe: 0] ?? 0) { m.buffGearToggle() }
+					Text(buffGearStatus(bg))
+						.font(.system(size: 12)).foregroundColor(Theme.dim)
+					LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
+						SmallButton(label: "Save buff gear", primary: !have, enabled: idle) { m.buffGearLearn() }
+						SmallButton(label: "Forget", enabled: have && idle) { m.buffGearForget() }
+					}
+					Text(buffGearNote)
+						.font(.system(size: 12)).foregroundColor(Theme.dim)
+				}
+
 				SectionTitle(text: "Macros — the spell bar's last column, two per page")
 				ForEach(0..<MacroDef.defaults.count, id: \.self) { slot in
 					MacroRow(slot: slot, st: st, open: editing == slot) {

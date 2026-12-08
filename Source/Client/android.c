@@ -345,6 +345,8 @@ const char *ui_pent_next(void);
 const char *ui_quests(void);
 void ui_say(const char *text);
 void ui_macro(int who,int unselect,const char *skills);
+void ui_buffgear(int on,const char *sets);
+void ui_buffgear_learn(void);
 unsigned char *ui_minimap(int size);
 int  ui_cursor_ok(float x,float y);
 void ui_cursor_home(float *x,float *y);
@@ -409,6 +411,8 @@ JNI(void,uiQueue)(JNIEnv *env,jclass c,jint op,jint a,jint b,jint d) { (void)env
 
 JNI(void,uiSay)(JNIEnv *env,jclass c,jstring text) { (void)c; WITH_STR(text,ui_say(s)); }
 JNI(void,uiMacro)(JNIEnv *env,jclass c,jint who,jint unselect,jstring skills) { (void)c; WITH_STR(skills,ui_macro(who,unselect,s)); }
+JNI(void,uiBuffgear)(JNIEnv *env,jclass c,jint on,jstring sets) { (void)c; WITH_STR(sets,ui_buffgear(on,s)); }
+JNI(void,uiBuffgearLearn)(JNIEnv *env,jclass c) { (void)env; (void)c; lock(); ui_buffgear_learn(); unlock(); }
 JNI(void,mobileType)(JNIEnv *env,jclass c,jstring text) { (void)c; WITH_STR(text,mobile_type(s)); }
 JNI(void,webLoginSet)(JNIEnv *env,jclass c,jint f,jstring text) { (void)c; WITH_STR(text,web_login_set(f,s)); }
 JNI(void,webLoginBundle)(JNIEnv *env,jclass c,jstring json) { (void)c; WITH_STR(json,web_login_bundle(s)); }

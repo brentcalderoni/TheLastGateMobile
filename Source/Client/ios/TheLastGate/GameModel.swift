@@ -261,6 +261,10 @@ struct GameState {
 	var inPents = false, pentNext = 0, pentActive = -1
 	// the quest list (ui_quests): 0 never asked, 1 reading, 2 read, 3 no reply; seq counts finished reads
 	var questState = 0, questSeq = 0
+	/// buff gear: [on, both sets known, wearing 1 the buff gear / 2 the other set / 0 can't tell,
+	/// 1 saving / 2 in the buff gear to cast / 0] (mobile_ui.c put_buffgear)
+	var buffGear: [Int]?
+	var buffGearSets = ""	// the two sets' sprites, for the app to keep ("" none known)
 	var bsPoints = 0, contractPoints = 0	// Black Stronghold points, contract (Osiris) points
 	var shrine = false	// facing the gods' shrine: bag items can be donated
 	// /fightback and /spellignore: 1 on, 0 off, -1 not known yet (read from the server's replies)
@@ -305,6 +309,8 @@ struct GameState {
 		let pk = arr(o["pick"]); pick = (int(pk[safe: 0] ?? -1), str(pk[safe: 1]))
 		let p = ints(o["pents"]); inPents = (p[safe: 0] ?? 0) != 0; pentNext = p[safe: 1] ?? 0; pentActive = p[safe: 2] ?? -1
 		let qs = ints(o["quests"]); questState = qs[safe: 0] ?? 0; questSeq = qs[safe: 1] ?? 0
+		if o["bgear"] != nil { buffGear = ints(o["bgear"]) }
+		buffGearSets = str(o["bgear_sets"])
 		let bo = ints(o["bsos"]); bsPoints = bo[safe: 0] ?? 0; contractPoints = bo[safe: 1] ?? 0
 		rank = str(o["rank"]); rankSprite = int(o["rank_spr"]); rankNext = int(o["rank_next"])
 		rankFrom = int(o["rank_from"]); rankTo = int(o["rank_to"])
@@ -934,6 +940,7 @@ final class GameModel: ObservableObject {
 		if j != lastState, let s = GameState(json: j) {
 			lastState = j
 			st = s
+			buffGearSync()
 			if s.questSeq != quests.seq, let q = ui_quests(), let ql = QuestList(json: String(cString: q)) { quests = ql }
 			// looked at someone: show them in the Look panel
 			let seq = s.lookInfo.seq
@@ -1749,5 +1756,70 @@ extension GameModel {
 		   let list = try? JSONDecoder().decode([MacroDef].self, from: d), list.count == MacroDef.defaults.count {
 			macros = list.map { MacroDef(name: String($0.name.prefix(24)), who: $0.who, skills: Array($0.skills.prefix(MacroDef.maxSkills)), unselect: $0.unselect) }
 		}
+	}
+}
+
+// MARK: - buff gear
+
+// Settings' buff gear: respell macros swap to it to cast a buff (mobile_ui.c bg_skill),
+// and back afterwards (mobile_ui.c bg_ready / bg_tick). The game learns what both sets look
+// like ("Save buff gear", ui_buffgear_learn); the sets and the switch are kept per character.
+private var bgName: String?
+
+extension GameModel {
+	private func bgKey(_ what: String) -> String? {
+		guard let n = st?.name, !n.isEmpty else { return nil }
+		return what + "." + n.lowercased()
+	}
+	private func bgSoon() {
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in self?.poll() }
+	}
+
+	/// after a state update: a character just logged in gets its saved sets; after that the game's are kept
+	func buffGearSync() {
+		guard let st, st.buffGear != nil, let k = bgKey("buffgear"), let ko = bgKey("buffgearOn") else { return }
+		let d = UserDefaults.standard
+		if bgName != st.name {
+			bgName = st.name
+			(d.string(forKey: k) ?? "").withCString { ui_buffgear(d.bool(forKey: ko) ? 1 : 0, $0) }
+			bgSoon()
+			return
+		}
+		if !st.buffGearSets.isEmpty && st.buffGearSets != d.string(forKey: k) { d.set(st.buffGearSets, forKey: k) }
+	}
+
+	func buffGearToggle() {
+		guard let st, let bg = st.buffGear, let ko = bgKey("buffgearOn") else { return }
+		let on = (bg[safe: 0] ?? 0) == 0
+		UserDefaults.standard.set(on, forKey: ko)
+		st.buffGearSets.withCString { ui_buffgear(on ? 1 : 0, $0) }
+		showHint(on ? "Macros swap to your buff gear to cast" : "Buff gear swapping off")
+		bgSoon()
+	}
+
+	func buffGearLearn() { ui_buffgear_learn(); bgSoon() }
+
+	func buffGearForget() {
+		guard let st, let bg = st.buffGear, let k = bgKey("buffgear") else { return }
+		UserDefaults.standard.set("", forKey: k)
+		ui_buffgear(Int32(bg[safe: 0] ?? 0), "")
+		bgSoon()
+	}
+}
+
+/// Settings' note under the buff gear buttons
+let buffGearNote = "With it on, respell macros swap to your buff gear before they cast Bless, Protect, Enhance, " +
+	"Magic Shield, Haste or Pulse, and swap back to your other set once the last one has gone off. Heal, Light and the rest " +
+	"are cast in whatever you have on. " +
+	"Charms aren't swapped. It follows small changes to your gear; if it can't tell your sets apart any more, save it again."
+/// Settings' line under the buff gear switch: what you're wearing
+func buffGearStatus(_ bg: [Int]) -> String {
+	let have = (bg[safe: 1] ?? 0) != 0, busy = bg[safe: 3] ?? 0
+	if busy == 1 { return "Saving: swapping to your other set and back..." }
+	if !have { return "Not saved yet. Put on the gear you want to cast buffs in, then tap Save buff gear: it swaps to your other set and back to learn what both look like." }
+	switch bg[safe: 2] {
+	case 1: return "You're wearing your buff gear." + (busy == 2 ? " It swaps back once the casting is done." : "")
+	case 2: return "You're wearing your other set."
+	default: return "Can't tell which set you're wearing: the gear that told them apart has changed. Put on your buff gear and save it again."
 	}
 }

@@ -325,6 +325,10 @@ data class GameState(
 	val inPents: Boolean = false, val pentNext: Int = 0, val pentActive: Int = -1,
 	// the quest list (ui_quests): 0 never asked, 1 reading, 2 read, 3 no reply; seq counts finished reads
 	val questState: Int = 0, val questSeq: Int = 0,
+	/** buff gear: [on, both sets known, wearing 1 the buff gear / 2 the other set / 0 can't tell,
+	 *  1 saving / 2 in the buff gear to cast / 0] (mobile_ui.c put_buffgear) */
+	val bgear: List<Int>? = null,
+	val bgearSets: String = "",	// the two sets' sprites, for the app to keep ("" none known)
 	val bsPoints: Int = 0, val contractPoints: Int = 0,	// Black Stronghold points, contract (Osiris) points
 	val shrine: Boolean = false,	// facing the gods' shrine: bag items can be donated
 	// /fightback and /spellignore: 1 on, 0 off, -1 not known yet (read from the server's replies)
@@ -416,6 +420,8 @@ data class GameState(
 				pickSkill = if (pk.isNotEmpty()) int(pk[0]) else -1, pickName = str(pk.getOrNull(1)),
 				inPents = (p.getOrNull(0) ?: 0) != 0, pentNext = p.getOrNull(1) ?: 0, pentActive = p.getOrNull(2) ?: -1,
 				questState = qs.getOrNull(0) ?: 0, questSeq = qs.getOrNull(1) ?: 0,
+				bgear = (o.opt("bgear") as? JSONArray)?.let { ints(it) },
+				bgearSets = str(o.opt("bgear_sets")),
 				bsPoints = ints(o.opt("bsos")).getOrNull(0) ?: 0, contractPoints = ints(o.opt("bsos")).getOrNull(1) ?: 0,
 				rank = str(o.opt("rank")), rankSprite = int(o.opt("rank_spr")), rankNext = int(o.opt("rank_next")),
 				rankFrom = int(o.opt("rank_from")), rankTo = int(o.opt("rank_to")),
@@ -846,6 +852,69 @@ object GameModel {
 		get() = _touchpadMode ?: Prefs.p.getBoolean("touchpadMode", false).also { _touchpadMode = it }
 		set(v) { _touchpadMode = v; Prefs.p.edit().putBoolean("touchpadMode", v).apply() }
 	/** How loud the game's sounds play, 0..100 (Settings); remembered. */
+	// ---------------------------------------------------------------- buff gear
+
+	// Settings' buff gear: respell macros swap to it to cast a buff (mobile_ui.c bg_skill),
+	// and back afterwards (mobile_ui.c bg_ready / bg_tick). The game learns what both sets look
+	// like ("Save buff gear", ui_buffgear_learn); the sets and the switch are kept per character.
+	private var bgName: String? = null
+	private fun bgKey(name: String) = "buffgear." + name.lowercase()
+	private fun bgOnKey(name: String) = "buffgearOn." + name.lowercase()
+
+	/** after a state update: a character just logged in gets its saved sets; after that the game's are kept */
+	private fun buffGearSync(s: GameState) {
+		if (s.bgear == null || s.name.isEmpty()) return
+		if (bgName != s.name) {
+			bgName = s.name
+			Native.uiBuffgear(if (Prefs.p.getBoolean(bgOnKey(s.name), false)) 1 else 0, Prefs.p.getString(bgKey(s.name), null) ?: "")
+			after(0.08) { poll() }
+			return
+		}
+		if (s.bgearSets.isNotEmpty() && s.bgearSets != Prefs.p.getString(bgKey(s.name), null))
+			Prefs.p.edit().putString(bgKey(s.name), s.bgearSets).apply()
+	}
+
+	fun buffGearToggle() {
+		val s = st ?: return
+		val bg = s.bgear ?: return
+		if (s.name.isEmpty()) return
+		val on = (bg.getOrNull(0) ?: 0) == 0
+		Prefs.p.edit().putBoolean(bgOnKey(s.name), on).apply()
+		Native.uiBuffgear(if (on) 1 else 0, s.bgearSets)
+		showHint(if (on) "Macros swap to your buff gear to cast" else "Buff gear swapping off")
+		after(0.08) { poll() }
+	}
+
+	fun buffGearLearn() { Native.uiBuffgearLearn(); after(0.08) { poll() } }
+
+	fun buffGearForget() {
+		val s = st ?: return
+		val bg = s.bgear ?: return
+		if (s.name.isEmpty()) return
+		Prefs.p.edit().putString(bgKey(s.name), "").apply()
+		Native.uiBuffgear(bg.getOrNull(0) ?: 0, "")
+		after(0.08) { poll() }
+	}
+
+	/** Settings' note under the buff gear buttons */
+	val buffGearNote = "With it on, respell macros swap to your buff gear before they cast Bless, Protect, Enhance, " +
+		"Magic Shield, Haste or Pulse, and swap back to your other set once the last one has gone off. Heal, Light and the rest " +
+		"are cast in whatever you have on. " +
+		"Charms aren't swapped. It follows small changes to your gear; if it can't tell your sets apart any more, save it again."
+
+	/** Settings' line under the buff gear switch: what you're wearing */
+	fun buffGearStatus(bg: List<Int>): String {
+		val have = (bg.getOrNull(1) ?: 0) != 0
+		val busy = bg.getOrNull(3) ?: 0
+		return when {
+			busy == 1 -> "Saving: swapping to your other set and back..."
+			!have -> "Not saved yet. Put on the gear you want to cast buffs in, then tap Save buff gear: it swaps to your other set and back to learn what both look like."
+			bg.getOrNull(2) == 1 -> "You're wearing your buff gear." + if (busy == 2) " It swaps back once the casting is done." else ""
+			bg.getOrNull(2) == 2 -> "You're wearing your other set."
+			else -> "Can't tell which set you're wearing: the gear that told them apart has changed. Put on your buff gear and save it again."
+		}
+	}
+
 	private var _volume by mutableStateOf<Int?>(null)
 	var volume: Int
 		get() = _volume ?: Prefs.p.getInt("volume", 100).also { _volume = it }
@@ -1031,6 +1100,7 @@ object GameModel {
 			if (s != null) {
 				lastState = j
 				st = s
+				buffGearSync(s)
 				if (s.questSeq != quests.seq) Native.uiQuests()?.let { QuestList.parse(it) }?.let { quests = it }
 				// looked at someone: show them in the Look panel
 				val seq = s.lookInfo.seq

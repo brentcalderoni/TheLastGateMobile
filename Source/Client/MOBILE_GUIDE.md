@@ -235,6 +235,10 @@ are marked. Pages are remembered; ↻ asks again.
 * **Movement**: Slow / Normal / Fast.
 * **Display**: show names, health bars, health in %, hide walls, show base values.
 * **Controls** (tablets only): touchpad mode (below).
+* **Buff gear**: put on the gear set you want to cast buffs in and tap Save buff gear (it swaps to
+  your other set and back, to learn what both look like). With the switch on, respell macros swap
+  to it before casting Bless, Protect, Enhance, Magic Shield, Haste or Pulse, and back once the last
+  one has gone off. Heal, Light and other skills are cast in whatever you have on. Kept per character.
 * **Macros**: each of the six (page, top / bottom). Tap one to edit: its name, who it's cast on
   (Self, Target, Companion, the nearest Enemy) and its skills in order.
 * **Game**: ✕ Close window, 📷 Screenshot (opens the share sheet), 🚪 Exit game (leaving outside a
