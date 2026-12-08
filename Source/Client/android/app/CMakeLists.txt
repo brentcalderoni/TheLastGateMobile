@@ -34,4 +34,7 @@ target_compile_options(main PRIVATE -std=gnu11 -w -fno-strict-aliasing -fwrapv
 	-Wno-implicit-int -Wno-int-conversion -Wno-incompatible-pointer-types
 	-Wno-incompatible-function-pointer-types -Wno-deprecated-non-prototype -Wno-return-type
 	-Wno-implicit-function-declaration)
+# the original sources include "dd.h"; on a case-sensitive filesystem (Linux) it's DD.H
+configure_file(${CLIENT}/DD.H ${CMAKE_CURRENT_BINARY_DIR}/include/dd.h COPYONLY)
+target_include_directories(main PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/include)
 target_link_libraries(main SDL2 png log android)
