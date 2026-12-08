@@ -95,7 +95,9 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1767,14 +1769,76 @@ private fun chatPlaceholder(): String = when (val t = GameModel.chatTab) {
 @Composable
 private fun ChatInput() {
 	val m = GameModel
-	var text by remember { mutableStateOf("") }
+	var field by remember { mutableStateOf(TextFieldValue("")) }
+	val text = field.text
 	var focused by remember { mutableStateOf(false) }
 	val focus = remember { FocusRequester() }
 	fun send() {
 		m.sendChat(text)
-		text = ""
+		field = TextFieldValue("")
 		try { focus.requestFocus() } catch (_: IllegalStateException) {}
 	}
+	// a /command picked from the list: fill it in, the cursor after it
+	fun pick(c: ChatCommand) {
+		val t = text.take(1) + c.name + " "
+		field = TextFieldValue(t, TextRange(t.length))
+		try { focus.requestFocus() } catch (_: IllegalStateException) {}
+	}
+	Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+		ChatCommandHelp(text, ::pick)
+		ChatInputRow(text, field, { field = it }, focused, { focused = it }, focus, ::send)
+	}
+}
+
+/**
+ * Typing a /command (or #command): the commands that start with what's typed, tap one to fill
+ * it in; once it's in, what it takes after it.
+ */
+@Composable
+private fun ChatCommandHelp(text: String, pick: (ChatCommand) -> Unit) {
+	val list = ChatCommand.matching(text)
+	val shape = RoundedCornerShape(8.dp)
+	if (list.isNotEmpty()) {
+		Column(
+			Modifier
+				.fillMaxWidth()
+				.height((minOf(list.size, 5) * 34).dp)
+				.background(Theme.field, shape)
+				.border(1.dp, hex(0x4a4230), shape)
+				.clip(shape)
+				.verticalScroll(rememberScrollState()),
+		) {
+			for (c in list) ChatCommandRow(text, c, Modifier.clickable { pick(c) })
+		}
+	} else {
+		ChatCommand.typed(text)?.let { ChatCommandRow(text, it, Modifier.background(Theme.field, shape)) }
+	}
+}
+
+@Composable
+private fun ChatCommandRow(text: String, c: ChatCommand, modifier: Modifier) {
+	Row(
+		modifier.fillMaxWidth().height(34.dp).padding(horizontal = 10.dp),
+		horizontalArrangement = Arrangement.spacedBy(6.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		PanelText(text.take(1) + c.name, 14f, weight = FontWeight.SemiBold, mono = true, color = Theme.accent, maxLines = 1)
+		if (c.args.isNotEmpty()) PanelText(c.args, 13f, mono = true, maxLines = 1)
+		PanelText(c.about, 12f, color = Theme.dim, maxLines = 1, align = TextAlign.End, modifier = Modifier.weight(1f).padding(start = 2.dp))
+	}
+}
+
+@Composable
+private fun ChatInputRow(
+	text: String,
+	field: TextFieldValue,
+	onChange: (TextFieldValue) -> Unit,
+	focused: Boolean,
+	onFocus: (Boolean) -> Unit,
+	focus: FocusRequester,
+	send: () -> Unit,
+) {
+	val m = GameModel
 	Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
 		val shape = RoundedCornerShape(8.dp)
 		Row(
@@ -1793,9 +1857,9 @@ private fun ChatInput() {
 					modifier = Modifier.background(c.copy(alpha = 0.15f), RoundedCornerShape(5.dp)).padding(horizontal = 6.dp, vertical = 3.dp))
 			}
 			BasicTextField(
-				value = text,
-				onValueChange = { text = it },
-				modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { focused = it.isFocused },
+				value = field,
+				onValueChange = onChange,
+				modifier = Modifier.weight(1f).focusRequester(focus).onFocusChanged { onFocus(it.isFocused) },
 				textStyle = TextStyle(fontSize = 16.sp, color = Theme.text),
 				cursorBrush = SolidColor(Theme.accent),
 				singleLine = true,
@@ -1810,6 +1874,124 @@ private fun ChatInput() {
 			)
 		}
 		SmallButton("Send", primary = true) { send() }
+	}
+}
+
+/**
+ * A command the server takes in the chat (Source/Server/svr_do.c, the player pages of its #help),
+ * offered while you type one.
+ */
+class ChatCommand(val name: String, val args: String, val about: String) {
+	companion object {
+		/** While the first word after / or # is being typed: the commands whose names start with it. */
+		fun matching(text: String): List<ChatCommand> {
+			if (!text.startsWith("/") && !text.startsWith("#")) return emptyList()
+			val word = text.drop(1).lowercase()
+			if (word.contains(' ')) return emptyList()
+			return all.filter { it.name.startsWith(word) }
+		}
+
+		/** Once a space follows the name: that command, if it takes anything after it. */
+		fun typed(text: String): ChatCommand? {
+			if (!text.startsWith("/") && !text.startsWith("#")) return null
+			val rest = text.drop(1)
+			val sp = rest.indexOf(' ')
+			if (sp < 0) return null
+			val word = rest.substring(0, sp).lowercase()
+			return all.firstOrNull { it.name == word && it.args.isNotEmpty() }
+		}
+
+		val all = listOf(
+	ChatCommand("afk", "<message>", "mark yourself away from keyboard"),
+	ChatCommand("allow", "<player>", "let a player into your grave"),
+	ChatCommand("allpoles", "<page>", "list all poles"),
+	ChatCommand("allquests", "<page>", "list all quests"),
+	ChatCommand("amethyst", "", "list amethyst rings"),
+	ChatCommand("appraise", "", "toggle appraise skill"),
+	ChatCommand("aquamarine", "", "list aquamarine rings"),
+	ChatCommand("area", "", "toggle area skills"),
+	ChatCommand("armor", "", "list armor stats"),
+	ChatCommand("autodepot", "", "automatic grave depoting"),
+	ChatCommand("autoloot", "", "automatic grave looting"),
+	ChatCommand("axe", "", "list axe stats"),
+	ChatCommand("belt", "", "list belt stats"),
+	ChatCommand("beryl", "", "list beryl rings"),
+	ChatCommand("bow", "", "take a bow"),
+	ChatCommand("bs", "", "display BS points"),
+	ChatCommand("buffs", "", "display buff timers"),
+	ChatCommand("challenges", "", "list seasonal challenges"),
+	ChatCommand("change", "<thing> <val>", "adjust your house"),
+	ChatCommand("chars", "", "list your chars and xp"),
+	ChatCommand("citrine", "", "list citrine rings"),
+	ChatCommand("claw", "", "list claw stats"),
+	ChatCommand("contract", "", "list current contract"),
+	ChatCommand("dagger", "", "list dagger stats"),
+	ChatCommand("diamond", "", "list diamond rings"),
+	ChatCommand("dualsword", "", "list dualsword stats"),
+	ChatCommand("emerald", "", "list emerald rings"),
+	ChatCommand("fightback", "", "toggle auto-fightback"),
+	ChatCommand("follow", "<player|self>", "follow a player (self to stop)"),
+	ChatCommand("garbage", "", "delete item from cursor"),
+	ChatCommand("gcbuff", "", "display gc buff timers"),
+	ChatCommand("gcmax", "", "list ghostcomp maximums"),
+	ChatCommand("gctome", "", "gc travels with you"),
+	ChatCommand("gold", "<amount>", "take gold out as coins"),
+	ChatCommand("greataxe", "", "list greataxe stats"),
+	ChatCommand("group", "<player>", "group with a player"),
+	ChatCommand("gtell", "<message>", "say to your group"),
+	ChatCommand("help", "<page>", "list the commands, a page at a time"),
+	ChatCommand("home", "", "go home"),
+	ChatCommand("ignore", "<player>", "ignore that player"),
+	ChatCommand("iignore", "<player>", "ignore normal talk too"),
+	ChatCommand("knowspells", "", "toggle knowledge skill"),
+	ChatCommand("lag", "<seconds>", "lag control"),
+	ChatCommand("lapse", "", "clear braver immunize"),
+	ChatCommand("listskills", "<page>", "list skill attributes"),
+	ChatCommand("max", "", "list character maximums"),
+	ChatCommand("noshout", "", "you won't hear shouts"),
+	ChatCommand("notell", "", "you won't hear tells"),
+	ChatCommand("opal", "", "list opal rings"),
+	ChatCommand("override", "", "you always spell self"),
+	ChatCommand("poles", "<page>", "list poles you haven't reached"),
+	ChatCommand("quest", "<page>", "list available quests"),
+	ChatCommand("rank", "", "show exp for next rank"),
+	ChatCommand("ranks", "", "show exp for all ranks"),
+	ChatCommand("refund", "", "refund greater scrolls"),
+	ChatCommand("ring", "<type>", "list ring stats"),
+	ChatCommand("ruby", "", "list ruby rings"),
+	ChatCommand("sapphire", "", "list sapphire rings"),
+	ChatCommand("scbuff", "", "display sc buff timers"),
+	ChatCommand("scmax", "", "list shadow maximums"),
+	ChatCommand("seen", "<player>", "when a player was last here"),
+	ChatCommand("sense", "", "disable enemy spell msgs"),
+	ChatCommand("shield", "", "list shield stats"),
+	ChatCommand("shout", "<text>", "say to all players"),
+	ChatCommand("shrine", "<page>", "list unattained shrines"),
+	ChatCommand("silence", "", "you won't hear enemies"),
+	ChatCommand("skua", "", "leave the Purple, Gorn or Kwai"),
+	ChatCommand("sort", "<order>", "sort inventory"),
+	ChatCommand("sortdepot", "<ord/ch>", "sort depot"),
+	ChatCommand("spawn", "", "set your recall point (in your house)"),
+	ChatCommand("spear", "", "list spear stats"),
+	ChatCommand("spellignore", "", "don't attack if spelled"),
+	ChatCommand("sphalerite", "", "list sphalerite rings"),
+	ChatCommand("spinel", "", "list spinel rings"),
+	ChatCommand("staff", "", "list staff stats"),
+	ChatCommand("swap", "", "swap with facing player"),
+	ChatCommand("sword", "", "list sword stats"),
+	ChatCommand("sysoff", "", "disable all system msgs"),
+	ChatCommand("tarot", "", "list tarot cards"),
+	ChatCommand("tavern", "", "leave the game (in your house)"),
+	ChatCommand("tell", "<player> <text>", "say to one player"),
+	ChatCommand("temple", "", "go to the temple (in your house)"),
+	ChatCommand("topaz", "", "list topaz rings"),
+	ChatCommand("trash", "", "delete item from cursor"),
+	ChatCommand("twohander", "", "list twohander stats"),
+	ChatCommand("wave", "", "wave"),
+	ChatCommand("weapon", "<type>", "list weapon stats"),
+	ChatCommand("who", "", "see who's online"),
+	ChatCommand("zircon", "", "list zircon rings"),
+		)
 	}
 }
 

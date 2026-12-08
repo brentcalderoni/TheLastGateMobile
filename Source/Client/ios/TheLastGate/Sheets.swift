@@ -1464,6 +1464,55 @@ struct ChatSheet: View {
 	}
 
 	private var input: some View {
+		VStack(spacing: 6) {
+			commandHelp
+			inputRow
+		}
+	}
+
+	/// Typing a /command (or #command): the commands that start with what's typed, tap one to fill
+	/// it in; once it's in, what it takes after it.
+	@ViewBuilder private var commandHelp: some View {
+		let list = ChatCommand.matching(text)
+		if !list.isEmpty {
+			ScrollView {
+				VStack(spacing: 0) {
+					ForEach(list) { c in
+						Button { pick(c) } label: { commandRow(c) }.buttonStyle(.plain)
+					}
+				}
+			}
+			.frame(height: CGFloat(min(list.count, 5)) * 34)
+			.background(RoundedRectangle(cornerRadius: 8).fill(Theme.field))
+			.overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: 0x4a4230)))
+		} else if let c = ChatCommand.typed(text) {
+			commandRow(c)
+				.background(RoundedRectangle(cornerRadius: 8).fill(Theme.field))
+		}
+	}
+
+	private func commandRow(_ c: ChatCommand) -> some View {
+		HStack(spacing: 6) {
+			Text(String(text.prefix(1)) + c.name)
+				.font(.system(size: 14, weight: .semibold, design: .monospaced)).foregroundColor(Theme.accent)
+			if !c.args.isEmpty {
+				Text(c.args).font(.system(size: 13, design: .monospaced)).foregroundColor(Theme.text)
+			}
+			Spacer(minLength: 8)
+			Text(c.about).font(.system(size: 12)).foregroundColor(Theme.dim).lineLimit(1)
+		}
+		.lineLimit(1)
+		.padding(.horizontal, 10)
+		.frame(height: 34)
+		.contentShape(Rectangle())
+	}
+
+	private func pick(_ c: ChatCommand) {
+		text = String(text.prefix(1)) + c.name + " "
+		focused = true
+	}
+
+	private var inputRow: some View {
 		HStack(spacing: 6) {
 			HStack(spacing: 6) {
 				let p = m.chatTab.prefix.trimmingCharacters(in: .whitespaces)
@@ -1493,6 +1542,124 @@ struct ChatSheet: View {
 		text = ""
 		focused = true
 	}
+}
+
+/// A command the server takes in the chat (Source/Server/svr_do.c, the player pages of its #help),
+/// offered while you type one.
+struct ChatCommand: Identifiable {
+	let name: String
+	let args: String
+	let about: String
+	var id: String { name }
+
+	/// While the first word after / or # is being typed: the commands whose names start with it.
+	static func matching(_ text: String) -> [ChatCommand] {
+		guard let c = text.first, c == "/" || c == "#" else { return [] }
+		let word = text.dropFirst().lowercased()
+		if word.contains(" ") { return [] }
+		return all.filter { $0.name.hasPrefix(word) }
+	}
+
+	/// Once a space follows the name: that command, if it takes anything after it.
+	static func typed(_ text: String) -> ChatCommand? {
+		guard let c = text.first, c == "/" || c == "#" else { return nil }
+		let rest = text.dropFirst()
+		guard let sp = rest.firstIndex(of: " ") else { return nil }
+		let word = rest[..<sp].lowercased()
+		return all.first { $0.name == word && !$0.args.isEmpty }
+	}
+
+	static let all: [ChatCommand] = [
+		ChatCommand(name: "afk", args: "<message>", about: "mark yourself away from keyboard"),
+		ChatCommand(name: "allow", args: "<player>", about: "let a player into your grave"),
+		ChatCommand(name: "allpoles", args: "<page>", about: "list all poles"),
+		ChatCommand(name: "allquests", args: "<page>", about: "list all quests"),
+		ChatCommand(name: "amethyst", args: "", about: "list amethyst rings"),
+		ChatCommand(name: "appraise", args: "", about: "toggle appraise skill"),
+		ChatCommand(name: "aquamarine", args: "", about: "list aquamarine rings"),
+		ChatCommand(name: "area", args: "", about: "toggle area skills"),
+		ChatCommand(name: "armor", args: "", about: "list armor stats"),
+		ChatCommand(name: "autodepot", args: "", about: "automatic grave depoting"),
+		ChatCommand(name: "autoloot", args: "", about: "automatic grave looting"),
+		ChatCommand(name: "axe", args: "", about: "list axe stats"),
+		ChatCommand(name: "belt", args: "", about: "list belt stats"),
+		ChatCommand(name: "beryl", args: "", about: "list beryl rings"),
+		ChatCommand(name: "bow", args: "", about: "take a bow"),
+		ChatCommand(name: "bs", args: "", about: "display BS points"),
+		ChatCommand(name: "buffs", args: "", about: "display buff timers"),
+		ChatCommand(name: "challenges", args: "", about: "list seasonal challenges"),
+		ChatCommand(name: "change", args: "<thing> <val>", about: "adjust your house"),
+		ChatCommand(name: "chars", args: "", about: "list your chars and xp"),
+		ChatCommand(name: "citrine", args: "", about: "list citrine rings"),
+		ChatCommand(name: "claw", args: "", about: "list claw stats"),
+		ChatCommand(name: "contract", args: "", about: "list current contract"),
+		ChatCommand(name: "dagger", args: "", about: "list dagger stats"),
+		ChatCommand(name: "diamond", args: "", about: "list diamond rings"),
+		ChatCommand(name: "dualsword", args: "", about: "list dualsword stats"),
+		ChatCommand(name: "emerald", args: "", about: "list emerald rings"),
+		ChatCommand(name: "fightback", args: "", about: "toggle auto-fightback"),
+		ChatCommand(name: "follow", args: "<player|self>", about: "follow a player (self to stop)"),
+		ChatCommand(name: "garbage", args: "", about: "delete item from cursor"),
+		ChatCommand(name: "gcbuff", args: "", about: "display gc buff timers"),
+		ChatCommand(name: "gcmax", args: "", about: "list ghostcomp maximums"),
+		ChatCommand(name: "gctome", args: "", about: "gc travels with you"),
+		ChatCommand(name: "gold", args: "<amount>", about: "take gold out as coins"),
+		ChatCommand(name: "greataxe", args: "", about: "list greataxe stats"),
+		ChatCommand(name: "group", args: "<player>", about: "group with a player"),
+		ChatCommand(name: "gtell", args: "<message>", about: "say to your group"),
+		ChatCommand(name: "help", args: "<page>", about: "list the commands, a page at a time"),
+		ChatCommand(name: "home", args: "", about: "go home"),
+		ChatCommand(name: "ignore", args: "<player>", about: "ignore that player"),
+		ChatCommand(name: "iignore", args: "<player>", about: "ignore normal talk too"),
+		ChatCommand(name: "knowspells", args: "", about: "toggle knowledge skill"),
+		ChatCommand(name: "lag", args: "<seconds>", about: "lag control"),
+		ChatCommand(name: "lapse", args: "", about: "clear braver immunize"),
+		ChatCommand(name: "listskills", args: "<page>", about: "list skill attributes"),
+		ChatCommand(name: "max", args: "", about: "list character maximums"),
+		ChatCommand(name: "noshout", args: "", about: "you won't hear shouts"),
+		ChatCommand(name: "notell", args: "", about: "you won't hear tells"),
+		ChatCommand(name: "opal", args: "", about: "list opal rings"),
+		ChatCommand(name: "override", args: "", about: "you always spell self"),
+		ChatCommand(name: "poles", args: "<page>", about: "list poles you haven't reached"),
+		ChatCommand(name: "quest", args: "<page>", about: "list available quests"),
+		ChatCommand(name: "rank", args: "", about: "show exp for next rank"),
+		ChatCommand(name: "ranks", args: "", about: "show exp for all ranks"),
+		ChatCommand(name: "refund", args: "", about: "refund greater scrolls"),
+		ChatCommand(name: "ring", args: "<type>", about: "list ring stats"),
+		ChatCommand(name: "ruby", args: "", about: "list ruby rings"),
+		ChatCommand(name: "sapphire", args: "", about: "list sapphire rings"),
+		ChatCommand(name: "scbuff", args: "", about: "display sc buff timers"),
+		ChatCommand(name: "scmax", args: "", about: "list shadow maximums"),
+		ChatCommand(name: "seen", args: "<player>", about: "when a player was last here"),
+		ChatCommand(name: "sense", args: "", about: "disable enemy spell msgs"),
+		ChatCommand(name: "shield", args: "", about: "list shield stats"),
+		ChatCommand(name: "shout", args: "<text>", about: "say to all players"),
+		ChatCommand(name: "shrine", args: "<page>", about: "list unattained shrines"),
+		ChatCommand(name: "silence", args: "", about: "you won't hear enemies"),
+		ChatCommand(name: "skua", args: "", about: "leave the Purple, Gorn or Kwai"),
+		ChatCommand(name: "sort", args: "<order>", about: "sort inventory"),
+		ChatCommand(name: "sortdepot", args: "<ord/ch>", about: "sort depot"),
+		ChatCommand(name: "spawn", args: "", about: "set your recall point (in your house)"),
+		ChatCommand(name: "spear", args: "", about: "list spear stats"),
+		ChatCommand(name: "spellignore", args: "", about: "don't attack if spelled"),
+		ChatCommand(name: "sphalerite", args: "", about: "list sphalerite rings"),
+		ChatCommand(name: "spinel", args: "", about: "list spinel rings"),
+		ChatCommand(name: "staff", args: "", about: "list staff stats"),
+		ChatCommand(name: "swap", args: "", about: "swap with facing player"),
+		ChatCommand(name: "sword", args: "", about: "list sword stats"),
+		ChatCommand(name: "sysoff", args: "", about: "disable all system msgs"),
+		ChatCommand(name: "tarot", args: "", about: "list tarot cards"),
+		ChatCommand(name: "tavern", args: "", about: "leave the game (in your house)"),
+		ChatCommand(name: "tell", args: "<player> <text>", about: "say to one player"),
+		ChatCommand(name: "temple", args: "", about: "go to the temple (in your house)"),
+		ChatCommand(name: "topaz", args: "", about: "list topaz rings"),
+		ChatCommand(name: "trash", args: "", about: "delete item from cursor"),
+		ChatCommand(name: "twohander", args: "", about: "list twohander stats"),
+		ChatCommand(name: "wave", args: "", about: "wave"),
+		ChatCommand(name: "weapon", args: "<type>", about: "list weapon stats"),
+		ChatCommand(name: "who", args: "", about: "see who's online"),
+		ChatCommand(name: "zircon", args: "", about: "list zircon rings"),
+	]
 }
 
 /// the color a channel's lines have in the chat (the game's font numbers)
