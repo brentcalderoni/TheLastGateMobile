@@ -1199,7 +1199,12 @@ struct QuestsView: View {
 					}
 					Spacer()
 					if loading && !ql.list.isEmpty { ProgressView().tint(Theme.accent).scaleEffect(0.7) }
+					SmallButton(label: "📝 Record", primary: m.questRecord) { m.questRecord.toggle() }
 					SmallButton(label: "↻ Refresh", enabled: !loading) { m.q(.quests) }
+				}
+				if m.questRecord {
+					Text("Recording for the quest guide: stand at a quest's giver (select them first) or where its item is, then tap Giver here or Item here. Export it all from the login screen.")
+						.font(.system(size: 11)).foregroundColor(Theme.dim)
 				}
 				if st.questState == 3 {
 					Text("The server didn't answer. Try Refresh.").font(.system(size: 12)).foregroundColor(Theme.bad)
@@ -1361,11 +1366,24 @@ struct QuestsView: View {
 				Spacer(minLength: 4)
 				if !unknown { reward(q) }
 			}
+			if m.questRecord { recordButtons(q) }
 		}
 		.padding(.horizontal, 10).padding(.vertical, 7)
 		.background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0x1a1720)))
 		.overlay(RoundedRectangle(cornerRadius: 9).stroke(q.repeatable ? Color(hex: 0xffae5c).opacity(0.45) : Color(hex: 0x2e2a22)))
 		.opacity(above ? 0.6 : 1)
+	}
+
+	/// the Record switch's buttons: save where you stand as this quest's giver / item (GameModel.recordQuest)
+	private func recordButtons(_ q: Quest) -> some View {
+		let givers = m.questMarkCount(q, item: false), items = m.questMarkCount(q, item: true)
+		return HStack(spacing: 6) {
+			SmallButton(label: "📍 Giver here" + (givers > 0 ? " · \(givers)" : ""), primary: givers > 0) { m.recordQuest(q, item: false) }
+			SmallButton(label: "📦 Item here" + (items > 0 ? " · \(items)" : ""), primary: items > 0) { m.recordQuest(q, item: true) }
+			Spacer(minLength: 0)
+			if givers + items > 0 { SmallButton(label: "↶") { m.undoQuestMark(q) } }
+		}
+		.padding(.top, 2)
 	}
 
 	private func reward(_ q: Quest) -> some View {

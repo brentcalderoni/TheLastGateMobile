@@ -345,6 +345,7 @@ const char *ui_drag(int kind,float x,float y,int phase);
 const char *ui_target_next(void);
 const char *ui_pent_next(void);
 const char *ui_quests(void);
+const char *ui_where(void);
 void ui_say(const char *text);
 void ui_macro(int who,int unselect,const char *skills);
 void ui_buffgear(int on,const char *sets);
@@ -398,6 +399,7 @@ JNI(jstring,webLoginState)(JNIEnv *env,jclass c) { (void)c; POLL(web_login_state
 
 JNI(jstring,uiTargetNext)(JNIEnv *env,jclass c) { jstring r; (void)c; lock(); r=out(env,ui_target_next()); unlock(); return r; }
 JNI(jstring,uiPentNext)(JNIEnv *env,jclass c) { jstring r; (void)c; lock(); r=out(env,ui_pent_next()); unlock(); return r; }
+JNI(jstring,uiWhere)(JNIEnv *env,jclass c) { jstring r; (void)c; lock(); r=out(env,ui_where()); unlock(); return r; }
 
 JNI(jstring,uiDrag)(JNIEnv *env,jclass c,jint kind,jfloat x,jfloat y,jint phase)
 {

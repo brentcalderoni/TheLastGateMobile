@@ -707,6 +707,25 @@ EMSCRIPTEN_KEEPALIVE const char *ui_quests(void)
 	return out;
 }
 
+// Where you stand, and the character you have selected when it's in sight, for the apps'
+// quest location log (the Quests tab's Record buttons):
+//   {"x":X,"y":Y,"t":"<selected character>","tx":X,"ty":Y}   ("t" "" and no tx/ty: none in sight)
+//   {} when not in the game
+EMSCRIPTEN_KEEPALIVE const char *ui_where(void)
+{
+	int c=screen_renderdist/2,n,size=screen_renderdist*screen_renderdist;
+
+	begin();
+	if (!map || !pl.name[0]) { put("{}"); return out; }
+	put("{\"x\":%d,\"y\":%d,\"t\":",map[c+c*screen_renderdist].x,map[c+c*screen_renderdist].y);
+	for (n=0; selected_char && n<size; n++) if (map[n].ch_nr==selected_char) break;
+	if (selected_char && n<size) {
+		put_str(real_name(selected_char,map[n].ch_id));
+		put(",\"tx\":%d,\"ty\":%d}",map[n].x,map[n].y);
+	} else put("\"\"}");
+	return out;
+}
+
 // tlog() (engine.c) hands every log line here first; 1 = don't show it
 void eng_xp_pop(int amount);
 

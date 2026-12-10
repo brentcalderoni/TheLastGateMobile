@@ -27,6 +27,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.IntSize
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -256,6 +262,46 @@ data class Quest(
 			"Apprais" to "Appraise", "Metabol" to "Metabolism", "Precisi" to "Precision", "Letharg" to "Lethargy",
 			"Compani" to "Companion Mastery", "Spellkn" to "Spell Knowledge (#buffs)", "Arch" to "Arch class", "1 SP" to "1 skill point",
 		)
+	}
+}
+
+/** A quest location recorded for the quest guide (the Quests tab's Record buttons): where you stood
+ *  at the quest giver or where its item is, and the character you had selected (mobile_ui.c ui_where).
+ *  Kept between runs; the login screen's Export quest data shares them all as JSON. */
+data class QuestMark(
+	val id: String = UUID.randomUUID().toString().uppercase(),
+	val kind: String,	// "giver" or "item"
+	val rank: String, val who: String, val place: String, val reward: String,	// the quest, as the Quests tab shows it ("who" "" undiscovered)
+	val x: Int, val y: Int,	// your tile
+	val npc: String?, val npcX: Int?, val npcY: Int?,	// the character you had selected, when in sight
+	val character: String,	// who recorded it
+	val time: String,	// ISO 8601, UTC
+) {
+	/** the quest it's for, the same for every record of it */
+	val questKey: String get() = key(rank, who, place, reward)
+
+	fun toJson(): JSONObject = JSONObject().apply {
+		put("id", id); put("kind", kind); put("rank", rank); put("who", who); put("place", place); put("reward", reward)
+		put("x", x); put("y", y)
+		if (npc != null) { put("npc", npc); put("npcX", npcX); put("npcY", npcY) }
+		put("character", character); put("time", time)
+	}
+
+	companion object {
+		fun key(rank: String, who: String, place: String, reward: String) = listOf(rank, who, place, reward).joinToString("|")
+		fun key(q: Quest) = key(q.rankName, if (q.kind == Quest.Kind.UNKNOWN) "" else q.who, q.place, q.reward)
+
+		fun fromJson(o: JSONObject) = QuestMark(
+			id = o.optString("id").ifEmpty { UUID.randomUUID().toString().uppercase() }, kind = o.optString("kind"),
+			rank = o.optString("rank"), who = o.optString("who"), place = o.optString("place"), reward = o.optString("reward"),
+			x = o.optInt("x"), y = o.optInt("y"),
+			npc = if (o.has("npc")) o.optString("npc") else null,
+			npcX = if (o.has("npcX")) o.optInt("npcX") else null, npcY = if (o.has("npcY")) o.optInt("npcY") else null,
+			character = o.optString("character"), time = o.optString("time"),
+		)
+
+		/** now, as iOS's JSONEncoder .iso8601 writes it */
+		fun now(): String = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date())
 	}
 }
 
@@ -781,7 +827,9 @@ data class Radial(
 /** Small saved settings (UserDefaults on iOS). */
 object Prefs {
 	lateinit var p: SharedPreferences
-	fun init(c: Context) { p = c.getSharedPreferences("tlg", Context.MODE_PRIVATE) }
+	/** the app's own files (Application Support on iOS): the quest location log */
+	lateinit var dir: File
+	fun init(c: Context) { p = c.getSharedPreferences("tlg", Context.MODE_PRIVATE); dir = c.filesDir }
 }
 
 object GameModel {
@@ -956,6 +1004,16 @@ object GameModel {
 	var heroTab by mutableStateOf(0)
 	/** the quests you haven't done (the Quests tab), as of the last read */
 	var quests by mutableStateOf(QuestList()); private set
+	/** the Quests tab's Record switch: each quest shows buttons that save where its giver / item is; remembered */
+	private var _questRecord by mutableStateOf<Boolean?>(null)
+	var questRecord: Boolean
+		get() = _questRecord ?: Prefs.p.getBoolean("questRecord", false).also { _questRecord = it }
+		set(v) { _questRecord = v; Prefs.p.edit().putBoolean("questRecord", v).apply() }
+	/** the quest locations recorded (QuestMark), kept in a file between runs */
+	private var _questMarks by mutableStateOf<List<QuestMark>?>(null)
+	var questMarks: List<QuestMark>
+		get() = _questMarks ?: loadQuestMarks().also { _questMarks = it }
+		private set(v) { _questMarks = v; saveQuestMarks(v) }
 	var menu by mutableStateOf<ContextMenu?>(null)	// confirmations
 	var radial by mutableStateOf<Radial?>(null)
 	var assign by mutableStateOf<Assign?>(null)	// picking a spell button for the selected skill / item
@@ -1682,6 +1740,73 @@ object GameModel {
 			else -> return false
 		}
 		return true
+	}
+
+	// ---------------------------------------------------------------- quest location log
+
+	private val questMarksFile: File get() = File(Prefs.dir, "quest-marks.json")
+	private fun loadQuestMarks(): List<QuestMark> = try {
+		val a = JSONArray(questMarksFile.readText())
+		List(a.length()) { QuestMark.fromJson(a.getJSONObject(it)) }
+	} catch (e: Exception) { emptyList() }
+	private fun saveQuestMarks(list: List<QuestMark>) {
+		try {
+			val tmp = File(Prefs.dir, "quest-marks.json.tmp")
+			tmp.writeText(JSONArray(list.map { it.toJson() }).toString(1))
+			tmp.renameTo(questMarksFile)
+		} catch (e: Exception) { }
+	}
+
+	/** how many givers / items are recorded for a quest */
+	fun questMarkCount(q: Quest, item: Boolean): Int {
+		val k = QuestMark.key(q); val kind = if (item) "item" else "giver"
+		return questMarks.count { it.kind == kind && it.questKey == k }
+	}
+
+	/** The Record buttons: save where you stand (and who you have selected) as this quest's giver or item. */
+	fun recordQuest(q: Quest, item: Boolean) {
+		val o = Native.uiWhere()?.let { try { JSONObject(it) } catch (e: Exception) { null } }
+		if (o == null || !o.has("x")) { showHint("Can't tell where you are"); return }
+		val npc = o.optString("t"); val seen = npc.isNotEmpty()
+		val mark = QuestMark(
+			kind = if (item) "item" else "giver", rank = q.rankName, who = if (q.kind == Quest.Kind.UNKNOWN) "" else q.who,
+			place = q.place, reward = q.reward, x = o.optInt("x"), y = o.optInt("y"),
+			npc = if (seen) npc else null, npcX = if (seen) o.optInt("tx") else null, npcY = if (seen) o.optInt("ty") else null,
+			character = st?.name ?: "", time = QuestMark.now(),
+		)
+		questMarks = questMarks + mark
+		Haptics.tap()
+		val at = if (seen) "$npc at ${mark.npcX}, ${mark.npcY}" else "${mark.x}, ${mark.y}"
+		showHint("${if (item) "Item" else "Giver"} saved: $at")
+	}
+
+	/** takes back the latest record for this quest */
+	fun undoQuestMark(q: Quest) {
+		val k = QuestMark.key(q)
+		val i = questMarks.indexOfLast { it.questKey == k }
+		if (i < 0) return
+		val gone = questMarks[i]
+		questMarks = questMarks.filterIndexed { n, _ -> n != i }
+		showHint("Removed the ${gone.kind} saved at ${gone.x}, ${gone.y}")
+	}
+
+	fun clearQuestMarks() { questMarks = emptyList() }
+
+	/** The login screen's Export quest data: every record as one JSON file, through the share sheet. */
+	fun exportQuestMarks() {
+		val a = MainActivity.instance ?: return
+		val list = questMarks
+		if (list.isEmpty()) return
+		val o = JSONObject().apply {
+			put("format", "tlg-quest-marks"); put("version", 1); put("exported", QuestMark.now()); put("count", list.size)
+			put("marks", JSONArray(list.map { it.toJson() }))
+		}
+		val stamp = SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date())
+		try {
+			val dir = File(a.cacheDir, "out/${UUID.randomUUID()}").apply { mkdirs() }
+			val f = File(dir, "quest-locations-$stamp.json").apply { writeText(o.toString(1)) }
+			Files.share(f, "application/json")
+		} catch (e: Exception) { }
 	}
 
 	fun showHint(text: String) {

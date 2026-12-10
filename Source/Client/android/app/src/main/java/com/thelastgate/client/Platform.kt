@@ -172,12 +172,12 @@ object Files {
 		f.parentFile?.deleteRecursively()
 	}
 
-	/** Screenshots: the share sheet (save to Photos, Drive, send, ...) */
-	fun share(copy: File) {
+	/** Screenshots, the quest location log: the share sheet (save to Photos, Drive, send, ...) */
+	fun share(copy: File, mime: String = "image/png") {
 		val a = MainActivity.instance ?: return
 		val uri = FileProvider.getUriForFile(a, "${a.packageName}.files", copy)
 		val send = Intent(Intent.ACTION_SEND).apply {
-			type = "image/png"
+			type = mime
 			putExtra(Intent.EXTRA_STREAM, uri)
 			addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
 		}

@@ -1512,7 +1512,12 @@ private fun QuestsView(st: GameState) {
 			}
 			Spacer(Modifier.weight(1f))
 			if (loading && ql.list.isNotEmpty()) Spinner(14.dp)
+			SmallButton("📝 Record", primary = m.questRecord) { m.questRecord = !m.questRecord }
 			SmallButton("↻ Refresh", enabled = !loading) { m.q(Op.QUESTS) }
+		}
+		if (m.questRecord) {
+			PanelText("Recording for the quest guide: stand at a quest's giver (select them first) or where its item is, then tap Giver here or Item here. Export it all from the login screen.",
+				11f, color = Theme.dim)
 		}
 		if (st.questState == 3) {
 			PanelText("The server didn't answer. Try Refresh.", 12f, color = Theme.bad)
@@ -1678,6 +1683,20 @@ private fun QuestRow(q: Quest, above: Boolean) {
 				modifier = Modifier.weight(1f))
 			if (!unknown) QuestReward(q, Modifier.widthIn(max = (GameModel.sheetWidth * 0.6f).dp))
 		}
+		if (GameModel.questRecord) QuestRecordButtons(q)
+	}
+}
+
+/** the Record switch's buttons: save where you stand as this quest's giver / item (GameModel.recordQuest) */
+@Composable
+private fun QuestRecordButtons(q: Quest) {
+	val m = GameModel
+	val givers = m.questMarkCount(q, item = false); val items = m.questMarkCount(q, item = true)
+	Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+		SmallButton("📍 Giver here" + (if (givers > 0) " · $givers" else ""), primary = givers > 0) { m.recordQuest(q, item = false) }
+		SmallButton("📦 Item here" + (if (items > 0) " · $items" else ""), primary = items > 0) { m.recordQuest(q, item = true) }
+		Spacer(Modifier.weight(1f))
+		if (givers + items > 0) SmallButton("↶") { m.undoQuestMark(q) }
 	}
 }
 

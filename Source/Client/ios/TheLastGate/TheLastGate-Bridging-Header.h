@@ -13,6 +13,7 @@ const char *ui_drag(int kind, float x, float y, int phase);
 const char *ui_target_next(void);
 const char *ui_pent_next(void);
 const char *ui_quests(void);
+const char *ui_where(void);	/* where you stand and the selected character's tile (quest location log) */
 void ui_say(const char *text);
 void ui_macro(int who, int unselect, const char *skills);
 /* buff gear: respell macros swap to it to cast (Settings); ui_state()'s "bgear" */

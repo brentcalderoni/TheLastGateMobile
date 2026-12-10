@@ -243,6 +243,24 @@ struct QuestList {
 	}
 }
 
+/// A quest location recorded for the quest guide (the Quests tab's Record buttons): where you stood
+/// at the quest giver or where its item is, and the character you had selected (mobile_ui.c ui_where).
+/// Kept between runs; the login screen's Export quest data shares them all as JSON.
+struct QuestMark: Codable, Identifiable {
+	var id = UUID()
+	let kind: String	// "giver" or "item"
+	let rank: String, who: String, place: String, reward: String	// the quest, as the Quests tab shows it ("who" "" undiscovered)
+	let x: Int, y: Int	// your tile
+	let npc: String?, npcX: Int?, npcY: Int?	// the character you had selected, when in sight
+	let character: String	// who recorded it
+	let time: Date
+
+	/// the quest it's for, the same for every record of it
+	var questKey: String { QuestMark.key(rank: rank, who: who, place: place, reward: reward) }
+	static func key(rank: String, who: String, place: String, reward: String) -> String { [rank, who, place, reward].joined(separator: "|") }
+	static func key(_ q: Quest) -> String { key(rank: q.rankName, who: q.kind == .unknown ? "" : q.who, place: q.place, reward: q.reward) }
+}
+
 struct Waypoint: Identifiable {
 	let nr: Int	// the server's number: travel with it
 	let known: Bool	// found and used in the world
@@ -808,6 +826,14 @@ final class GameModel: ObservableObject {
 	@Published var heroTab = 0
 	/// the quests you haven't done (the Quests tab), as of the last read
 	@Published private(set) var quests = QuestList()
+	/// the Quests tab's Record switch: each quest shows buttons that save where its giver / item is; remembered
+	@Published var questRecord = UserDefaults.standard.bool(forKey: "questRecord") {
+		didSet { UserDefaults.standard.set(questRecord, forKey: "questRecord") }
+	}
+	/// the quest locations recorded (QuestMark), kept in a file between runs
+	@Published private(set) var questMarks: [QuestMark] = GameModel.loadQuestMarks() {
+		didSet { GameModel.saveQuestMarks(questMarks) }
+	}
 	@Published var menu: ContextMenu?	// confirmations
 	@Published var radial: Radial?
 	@Published var assign: Assign?	// picking a spell button for the selected skill / item
@@ -1473,6 +1499,76 @@ final class GameModel: ObservableObject {
 	func closePanels() {
 		if sheet != nil { toggleSheet(nil) }
 		drawerOpen = false
+	}
+
+	// MARK: quest location log
+
+	private static var questMarksFile: URL {
+		let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+		try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+		return dir.appendingPathComponent("quest-marks.json")
+	}
+	private static let questCoder: (JSONEncoder, JSONDecoder) = {
+		let e = JSONEncoder(), d = JSONDecoder()
+		e.dateEncodingStrategy = .iso8601; d.dateDecodingStrategy = .iso8601
+		e.outputFormatting = [.prettyPrinted, .sortedKeys]
+		return (e, d)
+	}()
+	private static func loadQuestMarks() -> [QuestMark] {
+		guard let d = try? Data(contentsOf: questMarksFile),
+		      let list = try? questCoder.1.decode([QuestMark].self, from: d) else { return [] }
+		return list
+	}
+	private static func saveQuestMarks(_ list: [QuestMark]) {
+		if let d = try? questCoder.0.encode(list) { try? d.write(to: questMarksFile, options: .atomic) }
+	}
+
+	/// how many givers / items are recorded for a quest
+	func questMarkCount(_ q: Quest, item: Bool) -> Int {
+		let k = QuestMark.key(q), kind = item ? "item" : "giver"
+		return questMarks.filter { $0.kind == kind && $0.questKey == k }.count
+	}
+
+	/// The Record buttons: save where you stand (and who you have selected) as this quest's giver or item.
+	func recordQuest(_ q: Quest, item: Bool) {
+		guard let w = ui_where(), let d = String(cString: w).data(using: .utf8),
+		      let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], o["x"] != nil else {
+			showHint("Can't tell where you are")
+			return
+		}
+		let npc = str(o["t"]), seen = !npc.isEmpty
+		let mark = QuestMark(kind: item ? "item" : "giver", rank: q.rankName, who: q.kind == .unknown ? "" : q.who,
+				     place: q.place, reward: q.reward, x: int(o["x"]), y: int(o["y"]),
+				     npc: seen ? npc : nil, npcX: seen ? int(o["tx"]) : nil, npcY: seen ? int(o["ty"]) : nil,
+				     character: st?.name ?? "", time: Date())
+		questMarks.append(mark)
+		Haptics.tap(.light)
+		let at = seen ? "\(npc) at \(mark.npcX ?? 0), \(mark.npcY ?? 0)" : "\(mark.x), \(mark.y)"
+		showHint("\(item ? "Item" : "Giver") saved: \(at)")
+	}
+
+	/// takes back the latest record for this quest
+	func undoQuestMark(_ q: Quest) {
+		let k = QuestMark.key(q)
+		guard let i = questMarks.lastIndex(where: { $0.questKey == k }) else { return }
+		let gone = questMarks.remove(at: i)
+		showHint("Removed the \(gone.kind) saved at \(gone.x), \(gone.y)")
+	}
+
+	func clearQuestMarks() { questMarks = [] }
+
+	/// The login screen's Export quest data: every record as one JSON file, through the share sheet.
+	func exportQuestMarks() {
+		struct Export: Encodable {
+			let format: String, version: Int, exported: Date, count: Int
+			let marks: [QuestMark]
+		}
+		let e = Export(format: "tlg-quest-marks", version: 1, exported: Date(), count: questMarks.count, marks: questMarks)
+		guard !questMarks.isEmpty, let d = try? GameModel.questCoder.0.encode(e) else { return }
+		let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"
+		let url = FileManager.default.temporaryDirectory.appendingPathComponent("quest-locations-\(f.string(from: Date())).json")
+		guard (try? d.write(to: url, options: .atomic)) != nil else { return }
+		Files.shared.share(url)
 	}
 
 	func showHint(_ text: String) {

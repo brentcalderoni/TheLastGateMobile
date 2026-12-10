@@ -12,6 +12,7 @@ struct LoginView: View {
 	@State private var pass = ""
 	@State private var desc = ""
 	@State private var host = ""
+	@State private var confirmClear = false
 	@FocusState private var focus: Field?
 
 	enum Field: Int { case name = 0, pass, desc, host }
@@ -32,6 +33,8 @@ struct LoginView: View {
 									startButton
 									fileButtons
 									bundleButtons
+							questButtons
+									questButtons
 								}
 								optionsCard
 							}
@@ -203,6 +206,23 @@ struct LoginView: View {
 		HStack(spacing: 8) {
 			wide("Load bundle") { m.loginClick(95) }
 			wide("Save bundle") { m.loginClick(96) }
+		}
+	}
+
+	/// the quest locations recorded in the Quests tab (its Record switch), for the quest guide:
+	/// shared as one JSON file (GameModel.exportQuestMarks)
+	private var questButtons: some View {
+		let n = m.questMarks.count
+		return HStack(spacing: 8) {
+			wide(n > 0 ? "Export quest data (\(n))" : "Export quest data") { m.exportQuestMarks() }
+				.disabled(n == 0).opacity(n == 0 ? 0.5 : 1)
+			if n > 0 {
+				wide("Clear") { confirmClear = true }
+					.frame(maxWidth: 110)
+					.confirmationDialog("Delete all \(n) recorded quest locations?", isPresented: $confirmClear, titleVisibility: .visible) {
+						Button("Delete", role: .destructive) { m.clearQuestMarks() }
+					}
+			}
 		}
 	}
 

@@ -35,7 +35,9 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -313,6 +315,28 @@ fun LoginView() {
 		}
 	}
 
+	// the quest locations recorded in the Quests tab (its Record switch), for the quest guide:
+	// shared as one JSON file (GameModel.exportQuestMarks)
+	var confirmClear by remember { mutableStateOf(false) }
+	val questButtons: @Composable () -> Unit = {
+		val n = m.questMarks.size
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+			LoginWide(if (n > 0) "Export quest data ($n)" else "Export quest data", Modifier.weight(1f), enabled = n > 0) { m.exportQuestMarks() }
+			if (n > 0) LoginWide("Clear", Modifier.widthIn(max = 110.dp).weight(0.4f)) { confirmClear = true }
+		}
+		if (confirmClear) {
+			AlertDialog(
+				onDismissRequest = { confirmClear = false },
+				containerColor = Theme.panel,
+				title = { Text("Delete all $n recorded quest locations?", fontSize = 16.sp, color = Theme.text) },
+				confirmButton = {
+					TextButton({ m.clearQuestMarks(); confirmClear = false }) { Text("Delete", color = Theme.bad) }
+				},
+				dismissButton = { TextButton({ confirmClear = false }) { Text("Cancel", color = Theme.accent) } },
+			)
+		}
+	}
+
 	BoxWithConstraints(
 		Modifier
 			.fillMaxSize()
@@ -349,6 +373,8 @@ fun LoginView() {
 							startButton()
 							fileButtons()
 							bundleButtons()
+					questButtons()
+							questButtons()
 						}
 						Box(Modifier.weight(1f)) { optionsCard() }
 					}
@@ -514,13 +540,14 @@ private fun LoginDisplay(label: String, i: Int, button: Int) {
 }
 
 @Composable
-private fun LoginWide(label: String, modifier: Modifier, act: () -> Unit) {
+private fun LoginWide(label: String, modifier: Modifier, enabled: Boolean = true, act: () -> Unit) {
 	val shape = RoundedCornerShape(9.dp)
 	Box(
 		modifier
+			.alpha(if (enabled) 1f else 0.5f)
 			.background(hex(0x2b2720), shape)
 			.border(1.dp, Theme.line, shape)
-			.clickable(onClick = act)
+			.clickable(enabled = enabled, onClick = act)
 			.padding(vertical = 11.dp),
 		contentAlignment = Alignment.Center,
 	) {
