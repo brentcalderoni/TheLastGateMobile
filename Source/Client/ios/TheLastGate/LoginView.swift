@@ -33,7 +33,6 @@ struct LoginView: View {
 									startButton
 									fileButtons
 									bundleButtons
-							questButtons
 									questButtons
 								}
 								optionsCard
@@ -49,6 +48,7 @@ struct LoginView: View {
 							startButton
 							fileButtons
 							bundleButtons
+							questButtons
 						}
 						.frame(maxWidth: 640)
 					}

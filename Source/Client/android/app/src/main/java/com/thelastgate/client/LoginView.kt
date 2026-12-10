@@ -376,7 +376,6 @@ fun LoginView() {
 							startButton()
 							fileButtons()
 							bundleButtons()
-					questButtons()
 							questButtons()
 						}
 						Box(Modifier.weight(1f)) { optionsCard() }
@@ -388,6 +387,7 @@ fun LoginView() {
 					startButton()
 					fileButtons()
 					bundleButtons()
+					questButtons()
 				}
 			}
 		}
