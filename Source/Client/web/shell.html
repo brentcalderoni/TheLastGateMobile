@@ -58,6 +58,8 @@
 	}
 	#login #lg-status.err { color: var(--bad); }
 	#login .btns { display: flex; flex-wrap: wrap; gap: 8px; }
+	#login .btns + .btns { margin-top: 8px; }
+	#lg-qnote { margin-top: 6px; font-size: 13px; opacity: .7; }
 	#login .btns button, #login .acct button {
 		font: 600 15px system-ui, sans-serif; color: var(--text); background: #2b2720;
 		border: 1px solid var(--line); border-radius: 9px; padding: 11px 14px; flex: 1 1 auto; touch-action: manipulation;
@@ -143,6 +145,14 @@
 			<button type="button" data-id="41">Discord</button>
 			<button type="button" data-id="2">Quit</button>
 		</div>
+		<!-- the quest guide's records (the Quests tab's Record): the same file as the apps' Export quest data -->
+		<div class="btns">
+			<button type="button" id="lg-qimport" title="Add the quest locations from a file someone exported (here or in the apps)">Import quest data</button>
+			<button type="button" id="lg-qexport" title="The quest locations recorded in the Quests tab, as one file">Export quest data</button>
+			<button type="button" id="lg-qclear" title="Delete the quest locations recorded here">Clear</button>
+			<input type="file" id="lg-qfile" accept=".json,application/json" class="hidden">
+		</div>
+		<div id="lg-qnote" class="hidden"></div>
 	</div>
 </div>
 
@@ -236,6 +246,7 @@
 		$('lg-dark').checked = !!s.dark;
 		$('lg-status').textContent = s.status;
 		$('lg-status').classList.toggle('err', /ERROR|demands exit/.test(s.status));
+		questButtons();
 		$('lg-start').disabled = !!s.busy;
 		$('lg-start').textContent = s.busy ? 'Connecting…' : 'Start';
 	}
@@ -244,7 +255,7 @@
 		$('login').classList.toggle('hidden', !on);
 		$('lg-ver').textContent = 'Game Setup';
 		clearInterval(loginTimer);
-		if (on) { loginState(); loginTimer = setInterval(loginState, 250); }
+		if (on) { questButtons(); loginState(); loginTimer = setInterval(loginState, 250); }
 	};
 
 	document.querySelectorAll('#login [data-f]').forEach(function (el) {
@@ -259,6 +270,31 @@
 			setTimeout(loginState, 60);
 		});
 	});
+	// the quest guide's records (mobile-ui.js: Module.tlgQuest)
+	function questButtons() {
+		var n = Module.tlgQuest ? Module.tlgQuest.count() : 0;
+		$('lg-qexport').textContent = n ? 'Export quest data (' + n + ')' : 'Export quest data';
+		$('lg-qexport').disabled = !n;
+		$('lg-qclear').classList.toggle('hidden', !n);
+	}
+	function questNote(text) {
+		$('lg-qnote').textContent = text || '';
+		$('lg-qnote').classList.toggle('hidden', !text);
+		questButtons();
+	}
+	$('lg-qexport').addEventListener('click', function () { if (Module.tlgQuest) Module.tlgQuest.exportFile(); });
+	$('lg-qimport').addEventListener('click', function () { questNote(''); $('lg-qfile').value = ''; $('lg-qfile').click(); });
+	$('lg-qfile').addEventListener('change', function () {
+		var f = this.files && this.files[0];
+		if (!f || !Module.tlgQuest) return;
+		f.text().then(function (t) { questNote(Module.tlgQuest.importText(t)); }, function () { questNote('Couldn\'t read that file.'); });
+	});
+	$('lg-qclear').addEventListener('click', function () {
+		if (!Module.tlgQuest) return;
+		var n = Module.tlgQuest.count();
+		if (n && confirm('Delete all ' + n + ' recorded quest locations?')) { Module.tlgQuest.clear(); questNote(''); }
+	});
+
 	$('lg-pass').addEventListener('keydown', function (e) { if (e.key === 'Enter') loginClick(1); });
 	$('lg-host').addEventListener('keydown', function (e) { if (e.key === 'Enter') loginClick(1); });
 	// picking Dev: straight to its address

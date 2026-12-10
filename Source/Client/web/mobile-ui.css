@@ -73,6 +73,17 @@
 .chip img { width: 3.2rem; height: 3.2rem; object-fit: contain; }
 .chip.target { border-color: #c0605a; cursor: default; }
 .chip img.rk { width: 1.8rem; height: 1.8rem; }	/* the selected character's rank insignia */
+/* the quest guide's arrow (Quests ▸ Track): which way the item, a step on the way to it, or the giver is */
+.qtrack:empty { display: none; }
+.chip.trk { border-color: color-mix(in srgb, var(--tc) 80%, transparent); cursor: default; padding-right: .5rem; }
+.chip.trk .go { display: flex; align-items: center; gap: .6rem; padding: 0; text-align: left; color: inherit; cursor: pointer; min-width: 0; }
+.chip.trk svg { width: 2rem; height: 2rem; flex: none; fill: var(--tc); }
+.chip.trk .ok { width: 2rem; text-align: center; color: var(--tc); font-weight: 700; font-size: 1.6rem; }
+.chip.trk .tx { display: flex; flex-direction: column; min-width: 0; font-size: 1.3rem; }
+.chip.trk .tx b, .chip.trk .tx small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chip.trk .tx small { font-size: 1.1rem; color: var(--dim); }
+#mui .qtools { margin-top: .5rem; gap: .5rem; }
+#mui .qtools .m-btn { padding: .3rem .9rem; font-size: 1.25rem; }
 
 /* ---------------- top right: panel buttons ---------------- */
 .topbar { position: absolute; right: var(--padr); top: var(--padt); display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .6rem; padding-left: 1.8rem; }
@@ -204,6 +215,15 @@
 	position: absolute; left: 50%; top: 50%; width: 1.2rem; height: 1.2rem; margin: -.6rem 0 0 -.6rem; border-radius: 50%;
 	border: 2px solid #fff; box-sizing: border-box; background: radial-gradient(var(--bad) 35%, transparent 40%);
 }
+/* the tracked quest's places (mobile-ui.js renderTrack): steps numbered, the one the arrow points at ringed */
+.minimap .mm-marks { position: absolute; inset: 0; pointer-events: none; }
+.minimap .mm-marks i {
+	position: absolute; width: 1rem; height: 1rem; margin: -.5rem 0 0 -.5rem; border-radius: 50%; box-sizing: border-box;
+	background: var(--tc); border: 1px solid rgba(0, 0, 0, .7); font: 700 .75rem/1 system-ui, sans-serif; font-style: normal;
+	color: #000; display: grid; place-items: center;
+}
+.minimap .mm-marks i.cur { width: 1.3rem; height: 1.3rem; margin: -.65rem 0 0 -.65rem; border: 2px solid #fff; }
+.minimap .mm-marks i.out { opacity: .65; }
 .minimap .mm-z { position: absolute; right: .5rem; bottom: .5rem; display: flex; gap: .4rem; }
 .minimap .mm-z button { width: 3rem; height: 2.6rem; font-size: 1.1rem; border-radius: .6rem; background: var(--btn); border: 1px solid var(--line); padding: 0; }
 

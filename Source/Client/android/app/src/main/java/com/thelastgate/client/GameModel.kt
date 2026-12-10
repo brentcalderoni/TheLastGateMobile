@@ -1874,18 +1874,13 @@ object GameModel {
 
 	/** The Quests tab's Track (and a tap on the arrow): point at the quest's item (through its steps:
 	 *  each tap skips one), then (again) at its giver, then (again) stop. A quest with no item
-	 *  recorded goes straight to the giver. It starts at whichever of the item's way is nearest. */
+	 *  recorded goes straight to the giver. It starts at the first step. */
 	fun trackTap(key: String) {
 		val (item, giver) = questMarkKinds(key)
 		if (trackKey != key) {
 			if (!item && !giver) return
 			trackGiver = !item
-			trackStep = 0
-			val me = whereAmI()
-			if (item && me != null) {
-				val near = itemRoute(key).map { g -> g.minOf { tiles(it, me) } }
-				trackStep = near.indices.minByOrNull { near[it] } ?: 0
-			}
+			trackStep = 0	// always from the first step
 			trackKey = key
 		} else if (!trackGiver && trackStep < itemRoute(key).size - 1) {
 			trackStep += 1

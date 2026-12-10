@@ -698,7 +698,7 @@
 		if (NO_ACTS) root.classList.add('no-acts');
 		root.innerHTML =
 			'<div class="dock"><div class="pack"><div class="in"></div></div><div class="gearbox"><div class="in"></div></div></div>' +
-			'<div class="hud"><div class="vitals"></div><div class="chips"></div></div>' +
+			'<div class="hud"><div class="vitals"></div><div class="qtrack"></div><div class="chips"></div></div>' +
 			'<div class="topbar">' +
 			'<button data-p="bag" title="Bag"><b>🎒</b>Bag</button>' +
 			'<button data-p="hero" title="Character: attributes, skills, combat stats, quests"><b>📜</b>Hero</button>' +
@@ -715,7 +715,7 @@
 			'<input type="text" maxlength="119" spellcheck="false" enterkeyhint="send" placeholder="">' +
 			'<button class="m-btn pri">Send</button></form></div>' +
 			'<button class="closewin hidden">✕ Close window</button>' +
-			'<div class="minimap hidden"><canvas></canvas><i class="me"></i>' +
+			'<div class="minimap hidden"><canvas></canvas><div class="mm-marks"></div><i class="me"></i>' +
 			'<div class="mm-z"><button data-z="1" title="Zoom out">➖</button><button data-z="-1" title="Zoom in">➕</button></div></div>' +
 			'<div class="acts">' +
 			'<button data-k="1"></button><button data-k="2"></button><button data-k="3"></button></div>' +
@@ -764,6 +764,12 @@
 
 	/* ---------------- top left: vitals and chips ---------------- */
 	function buildHud() {
+		$('.qtrack').addEventListener('click', function (e) {
+			var b = e.target.closest('[data-c]');
+			if (!b || !track) return;
+			if (b.dataset.c === 'tnext') trackTap(track.key);
+			if (b.dataset.c === 'tstop') trackStop();
+		});
 		$('.chips').addEventListener('click', function (e) {
 			var b = e.target.closest('[data-c]');
 			if (!b) return;
@@ -1498,7 +1504,7 @@
 		var mm = $('.minimap');
 		mm.addEventListener('click', function (e) {
 			var z = e.target.closest('[data-z]');
-			if (z) { dockSize = step(DOCK_SIZES, dockSize, +z.dataset.z); store('dockSize', dockSize); drawMinimap($('.minimap canvas'), dockSize); }
+			if (z) { dockSize = step(DOCK_SIZES, dockSize, +z.dataset.z); store('dockSize', dockSize); drawMinimap($('.minimap canvas'), dockSize); renderTrack(); }
 		});
 	}
 
@@ -1846,6 +1852,10 @@
 			case 'htab': heroTab = v; if (v === 1) q(A.META); if (v === 2) q(A.QUESTS); renderAll(); break;
 			case 'meta': openMeta = openMeta === v ? -1 : v; renderAll(); break;
 			case 'quests': q(A.QUESTS); break;
+			case 'qrec': qrec = !qrec; store('questRecord', qrec); renderAll(); break;
+			case 'qgiver': case 'qstep': case 'qitem': if (quests.list[v]) recordQuest(quests.list[v], a.slice(1)); renderAll(); break;
+			case 'qundo': if (quests.list[v]) undoMark(quests.list[v]); renderAll(); break;
+			case 'qtrack': if (quests.list[v]) trackTap(qkeyOf(quests.list[v])); renderAll(); break;
 			case 'speed': q(A.BUTTON, v); break;
 			case 'tog': q(A.BUTTON, v); break;
 			case 'mm': cfg.minimap = !cfg.minimap; store('minimap', cfg.minimap); renderAll(); break;
@@ -2173,12 +2183,15 @@
 		var loading = st.quests[0] === 1, ql = quests;
 		var h = '<div class="row">' + (ql.seq <= 0 || (loading && !ql.list.length) ? '<span class="dim">Asking the gods…</span>' :
 			'<span><b class="acc">' + ql.list.length + '</b> ' + (ql.list.length === 1 ? 'quest' : 'quests') + ' left to do</span>') +
-			'<span class="grow"></span>' + btn('↻ Refresh', 'quests', null, { dis: loading }) + '</div>';
+			'<span class="grow"></span>' + btn('📝 Record', 'qrec', null, { on: qrec, title: 'Save where quests\' givers, items and the steps on the way are, for the quest guide' }) +
+			btn('↻ Refresh', 'quests', null, { dis: loading }) + '</div>';
+		if (qrec) h += '<p class="dim small">Recording for the quest guide: stand at a quest\'s giver (select them first) and click Giver, or where its item is and click Item. ' +
+			'If the item takes a hole, a door or the like to reach, click Step at each, in order, on the way. Export it all from the login screen.</p>';
 		if (st.quests[0] === 3) h += '<p class="bad small">The server didn\'t answer. Try Refresh.</p>';
 		if (ql.seq > 0 && !ql.list.length && !loading && st.quests[0] !== 3) h += '<p class="good">🏆 Nothing left — you\'ve done every quest open to you.</p>';
 		h += questExtrasHTML(ql);
 		var last = null;
-		ql.list.forEach(function (x) {
+		ql.list.forEach(function (x, qi) {
 			var above = x.rank > ql.me;
 			if (x.rank !== last) {
 				last = x.rank;
@@ -2192,7 +2205,7 @@
 				(x.exp > 0 ? '<span class="acc small">' + num(x.exp) + ' exp</span>' : '') + '</div><div class="row small"><span class="dim">📍 ' +
 				esc(unknown ? 'Somewhere in ' + x.place : x.place) + '</span><span class="grow"></span>' +
 				(unknown ? '' : '<span class="reward" style="--rc:' + rw[1] + '">' + rw[0] + ' ' + esc(x.kind === 'exp' ? 'Exp only' : x.kind === 'skill' ? 'Learn ' + x.reward : x.reward) + '</span>') +
-				'</div></div>';
+				'</div>' + questToolsHTML(x, qi) + '</div>';
 		});
 		if (ql.list.length) h += '<p class="dim small">Exp is what the quest gives at most. Quests above your rank are dimmed.</p>';
 		return h;
@@ -2745,6 +2758,7 @@
 			}
 		}
 		finishGuide();
+		trackPoll();
 		pollLog();
 		var now = Date.now();
 		if (cfg.minimap && now - dockT > 400 && !$('.minimap').classList.contains('hidden')) { dockT = now; drawMinimap($('.minimap canvas'), dockSize); }
@@ -2916,6 +2930,241 @@
 			saveMacros();
 		}
 		setVolume();
+	};
+
+	/* ================================================================ quest guide
+	 * As in the apps (GameModel.swift / .kt: QuestMark, recordQuest, trackTap, trackPoll): the Quests
+	 * tab's Record switch saves where a quest's giver and item are, and the steps on the way to the
+	 * item (a hole, a door...); Track points an arrow at the item (step by step), then at the giver,
+	 * and marks them on the minimap. The login form exports and imports the records: the same JSON
+	 * file in every client ({format: "tlg-quest-marks", version: 1, exported, count, marks}). */
+	var qmarks = load('questMarks', []);
+	if (!Array.isArray(qmarks)) qmarks = [];
+	var qrec = !!load('questRecord', false);
+	var qtr = load('questTrack', null);	// what's tracked: {key, giver, step (index into the item's route)}
+	var track = null;	// what the arrow shows: {key, giver, step, steps, title, dist, angle, next, me, points}
+
+	function qkey(rank, who, place, reward) { return [rank, who, place, reward].join('|'); }
+	function qkeyOf(x) { return qkey(x.rankName, x.kind === 'unknown' ? '' : x.who, x.place, x.reward); }
+	function mkey(m) { return qkey(m.rank, m.who, m.place, m.reward); }
+	function saveMarks() { store('questMarks', qmarks); }
+	function uuid() {
+		try { if (crypto.randomUUID) return crypto.randomUUID().toUpperCase(); } catch (e) {}
+		return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
+			var r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16);
+		}).toUpperCase();
+	}
+	function isoNow() { return new Date().toISOString().replace(/\.\d+Z$/, 'Z'); }	// as iOS writes it: no fractions
+	function markCount(key, kind) { return qmarks.filter(function (m) { return m.kind === kind && mkey(m) === key; }).length; }
+	function markKinds(key) {
+		var k = { item: false, giver: false };
+		qmarks.forEach(function (m) { if (mkey(m) === key) { if (m.kind === 'item') k.item = true; else if (m.kind === 'giver') k.giver = true; } });
+		return k;
+	}
+	function whereAmI() {
+		var o = cjson('ui_where');
+		return o && o.x != null ? o : null;
+	}
+
+	// the Record buttons: where you stand (and who you have selected) as the quest's giver, item or next step
+	function recordQuest(x, kind) {
+		var o = whereAmI();
+		if (!o) { hint('Can\'t tell where you are'); return; }
+		var key = qkeyOf(x), seen = !!o.t && kind !== 'step';
+		var m = { id: uuid(), kind: kind, rank: x.rankName, who: x.kind === 'unknown' ? '' : x.who, place: x.place, reward: x.reward,
+			x: o.x, y: o.y, character: st ? st.name : '', time: isoNow() };
+		if (seen) { m.npc = o.t; m.npcX = o.tx; m.npcY = o.ty; }
+		if (kind === 'step') m.step = qmarks.reduce(function (n, k) { return mkey(k) === key && k.step ? Math.max(n, k.step) : n; }, 0) + 1;
+		qmarks.push(m);
+		saveMarks();
+		vibrate(15);
+		var at = seen ? m.npc + ' at ' + m.npcX + ', ' + m.npcY : m.x + ', ' + m.y;
+		hint(kind === 'step' ? 'Step ' + m.step + ' to the item saved: ' + at : (kind === 'item' ? 'Item' : 'Giver') + ' saved: ' + at);
+	}
+	function undoMark(x) {
+		var key = qkeyOf(x);
+		for (var i = qmarks.length - 1; i >= 0; i--) {
+			if (mkey(qmarks[i]) !== key) continue;
+			var gone = qmarks.splice(i, 1)[0];
+			saveMarks();
+			hint('Removed the ' + gone.kind + ' saved at ' + gone.x + ', ' + gone.y);
+			return;
+		}
+	}
+
+	// the Quests tab: Record's buttons, and Track for a quest with recorded places
+	function questToolsHTML(x, i) {
+		var key = qkeyOf(x), h = '';
+		if (qrec) {
+			var g = markCount(key, 'giver'), s = markCount(key, 'step'), it = markCount(key, 'item');
+			h += '<div class="row wrap qtools">' + btn('📍 Giver' + (g ? ' · ' + g : ''), 'qgiver', i, { on: g > 0, title: 'Save where you stand (and who you have selected) as its giver' }) +
+				btn('🪜 Step' + (s ? ' · ' + s : ''), 'qstep', i, { on: s > 0, title: 'A place on the way to the item (a hole, a door...): record them in order, then the item' }) +
+				btn('📦 Item' + (it ? ' · ' + it : ''), 'qitem', i, { on: it > 0, title: 'Save where you stand as where its item is' }) +
+				'<span class="grow"></span>' + (g + s + it ? btn('↶', 'qundo', i, { title: 'Take back the last one' }) : '') + '</div>';
+		}
+		var k = markKinds(key);
+		if (k.item || k.giver) {
+			var on = qtr && qtr.key === key, t = on ? track : null;
+			var label = !on ? '🧭 Track' + (k.item ? '' : ' giver') : qtr.giver ? '🧭 Giver · click to stop'
+				: t && t.step > 0 ? '🧭 Step ' + t.step + ' of ' + t.steps + ' · click to skip'
+				: k.giver ? '🧭 Item · click for the giver' : '🧭 Item · click to stop';
+			h += '<div class="row qtools">' + btn(label, 'qtrack', i, { on: on }) + '</div>';
+		}
+		return h;
+	}
+
+	// the item's way: its steps in order (a list of tiles per number: several people may have
+	// recorded the same step), then the item; [] when no item is recorded
+	function itemRoute(key) {
+		var marks = qmarks.filter(function (m) { return mkey(m) === key; });
+		var items = marks.filter(function (m) { return m.kind === 'item'; }).map(function (m) { return [m.x, m.y]; });
+		if (!items.length) return [];
+		var by = {};
+		marks.forEach(function (m) { if (m.kind === 'step') (by[m.step || 1] = by[m.step || 1] || []).push([m.x, m.y]); });
+		return Object.keys(by).map(Number).sort(function (a, b) { return a - b; }).map(function (n) { return by[n]; }).concat([items]);
+	}
+	// the giver's own tile when they were selected, else where the recorder stood
+	function giverSpots(key) {
+		return qmarks.filter(function (m) { return mkey(m) === key && m.kind === 'giver'; })
+			.map(function (m) { return [m.npcX != null ? m.npcX : m.x, m.npcY != null ? m.npcY : m.y]; });
+	}
+	function tiles(a, b) { return Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])); }
+
+	// Track (and a click on the arrow): the item, from its first step (each click skips one),
+	// then the giver, then stop. A quest with no item recorded goes straight to the giver.
+	function trackTap(key) {
+		var k = markKinds(key);
+		if (!qtr || qtr.key !== key) {
+			if (!k.item && !k.giver) return;
+			qtr = { key: key, giver: !k.item, step: 0 };
+		} else if (!qtr.giver && qtr.step < itemRoute(key).length - 1) {
+			qtr.step++;
+		} else if (!qtr.giver && k.giver) {
+			qtr.giver = true;
+		} else {
+			trackStop();
+			return;
+		}
+		store('questTrack', qtr);
+		vibrate(10);
+		track = null;
+		trackPoll();
+	}
+	function trackStop() {
+		qtr = null; track = null;
+		store('questTrack', null);
+		renderTrack();
+		renderAll();
+	}
+
+	// every poll: the arrow to the nearest record of what's next; reaching a step goes on to the next
+	function trackPoll() {
+		if (!qtr) { if (track) { track = null; renderTrack(); } return; }
+		var key = qtr.key, route = itemRoute(key), givers = giverSpots(key);
+		if (!qtr.giver && !route.length) { if (!givers.length) { trackStop(); return; } qtr.giver = true; }
+		if (qtr.giver && !givers.length) { trackStop(); return; }
+		if (qtr.step >= route.length) qtr.step = Math.max(route.length - 1, 0);
+		var spots = qtr.giver ? givers : route[qtr.step];
+		var o = st ? whereAmI() : null, me = o ? [o.x, o.y] : null;
+		var target = spots[0];
+		if (me) spots.forEach(function (p) { if (tiles(p, me) < tiles(target, me)) target = p; });
+		var g = me ? cjson('ui_guide', ['number', 'number'], [target[0], target[1]]) : null;
+		var dist = g && g.d != null ? g.d : -1, angle = g && g.a != null ? g.a : (track && track.key === key ? track.angle : 0);
+		var onStep = !qtr.giver && qtr.step < route.length - 1;
+		if (onStep && dist >= 0 && dist <= 1) {	// there (or stepping in): on to the next
+			qtr.step++;
+			store('questTrack', qtr);
+			vibrate(25);
+			hint(qtr.step < route.length - 1 ? 'Step reached: on to step ' + (qtr.step + 1) : 'Step reached: on to the item');
+			trackPoll();
+			return;
+		}
+		var marks = qmarks.filter(function (m) { return mkey(m) === key; });
+		var points = marks.map(function (m) {
+			var gv = m.kind === 'giver', x = gv && m.npcX != null ? m.npcX : m.x, y = gv && m.npcY != null ? m.npcY : m.y;
+			return { x: x, y: y, kind: m.kind, n: m.step || 0, current: x === target[0] && y === target[1] };
+		});
+		var first = marks.filter(function (m) { return m.kind !== 'step'; })[0] || marks[0];
+		var t = { key: key, giver: qtr.giver, step: onStep ? qtr.step + 1 : 0, steps: Math.max(route.length - 1, 0),
+			title: first.who || first.place, dist: dist, angle: angle, next: !qtr.giver && !onStep && givers.length > 0, me: me, points: points };
+		var was = track;
+		track = t;
+		if (JSON.stringify(was) !== JSON.stringify(t)) {
+			renderTrack();
+			if (!was || was.step !== t.step || was.giver !== t.giver) renderAll();	// the Track button's label
+		}
+	}
+
+	var TRACK_COLORS = { giver: '#8fd47a', step: '#ffae5c', item: '#8fb4ff' };
+	// the arrow chip under the vitals, and the tracked quest's places on the minimap
+	function renderTrack() {
+		if (!root) return;
+		var t = track, h = '', mk = '';
+		if (t) {
+			var here = t.dist >= 0 && t.dist <= 1;
+			var c = TRACK_COLORS[t.giver ? 'giver' : t.step > 0 ? 'step' : 'item'];
+			var tail = t.step > 0 ? ' · click to skip' : t.next ? ' · click for the giver' : '';
+			h = '<div class="chip trk" style="--tc:' + c + '"><button class="go" data-c="tnext" title="' + (t.step > 0 ? 'Skip this step' : t.next ? 'On to the giver' : 'Stop') + '">' +
+				(here ? '<span class="ok">✓</span>' : '<svg viewBox="0 0 20 20" style="transform:rotate(' + t.angle + 'deg);opacity:' + (t.dist < 0 ? .3 : 1) + '"><path d="M10 1.6 17.2 18 10 14 2.8 18z"/></svg>') +
+				'<span class="tx"><b>' + esc((t.giver ? 'Giver · ' : t.step > 0 ? 'Step ' + t.step + ' of ' + t.steps + ' · ' : 'Item · ') + t.title) + '</b><small>' +
+				esc(here ? 'You\'re there' + tail : t.dist < 0 ? '…' : t.dist + ' tile' + (t.dist === 1 ? '' : 's') + ' away' + tail) + '</small></span></button>' +
+				'<button data-c="tstop" title="Stop tracking">✕</button></div>';
+			if (t.me) {
+				var half = 50, lim = 46;
+				t.points.slice().sort(function (a, b) { return a.current - b.current; }).forEach(function (p) {
+					var dx = (p.y - t.me[1]) * 100 / dockSize, dy = (p.x - t.me[0]) * 100 / dockSize;	// ui_minimap: world x down, y across
+					var out = Math.abs(dx) > lim || Math.abs(dy) > lim;
+					if (out) { var k = lim / Math.max(Math.abs(dx), Math.abs(dy)); dx *= k; dy *= k; }
+					mk += '<i class="' + (p.current ? 'cur' : '') + (out ? ' out' : '') + '" style="left:' + (half + dx).toFixed(2) + '%;top:' + (half + dy).toFixed(2) + '%;--tc:' +
+						TRACK_COLORS[p.kind] + '">' + (p.kind === 'step' ? p.n : '') + '</i>';
+				});
+			}
+		}
+		setHTML($('.qtrack'), h);
+		setHTML($('.mm-marks'), mk);
+	}
+
+	// for the login form (shell.html): Import / Export / Clear quest data
+	M.tlgQuest = {
+		count: function () { return qmarks.length; },
+		exportFile: function () {
+			if (!qmarks.length) return;
+			var out = { format: 'tlg-quest-marks', version: 1, exported: isoNow(), count: qmarks.length, marks: qmarks };
+			var d = new Date(), z = function (n) { return (n < 10 ? '0' : '') + n; };
+			var name = 'quest-locations-' + d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + '.json';
+			var a = document.createElement('a');
+			a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }));
+			a.download = name;
+			document.body.appendChild(a);
+			a.click();
+			setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+		},
+		// someone's exported file: its records added, those already here left out; says what it did
+		importText: function (text) {
+			var list;
+			try { var o = JSON.parse(text); list = Array.isArray(o) ? o : o && o.marks; } catch (e) { list = null; }
+			if (!Array.isArray(list)) return 'That file isn\'t quest data.';
+			var sig = function (m) { return [m.kind, mkey(m), m.x, m.y, m.npc || ''].join('|'); };
+			var ids = {}, sigs = {}, added = 0, n = 0;
+			qmarks.forEach(function (m) { ids[m.id] = 1; sigs[sig(m)] = 1; });
+			list.forEach(function (m) {
+				if (!m || (m.kind !== 'item' && m.kind !== 'giver' && m.kind !== 'step') || typeof m.x !== 'number' || typeof m.y !== 'number') return;
+				n++;
+				var c = { id: typeof m.id === 'string' && m.id ? m.id.toUpperCase() : uuid(), kind: m.kind, rank: String(m.rank || ''), who: String(m.who || ''),
+					place: String(m.place || ''), reward: String(m.reward || ''), x: m.x | 0, y: m.y | 0,
+					character: String(m.character || ''), time: typeof m.time === 'string' ? m.time.replace(/\.\d+Z$/, 'Z') : isoNow() };
+				if (typeof m.npc === 'string' && m.npc) { c.npc = m.npc; c.npcX = m.npcX | 0; c.npcY = m.npcY | 0; }
+				if (c.kind === 'step') c.step = Math.max(1, m.step | 0);
+				if (ids[c.id] || sigs[sig(c)]) return;
+				ids[c.id] = 1; sigs[sig(c)] = 1;
+				qmarks.push(c);
+				added++;
+			});
+			if (!n) return 'That file isn\'t quest data.';
+			saveMarks();
+			return 'Imported ' + added + ' quest location' + (added === 1 ? '' : 's') + (n > added ? ' (' + (n - added) + ' already here).' : '.');
+		},
+		clear: function () { qmarks = []; saveMarks(); qtr = null; track = null; store('questTrack', null); renderTrack(); }
 	};
 
 	function classic() {

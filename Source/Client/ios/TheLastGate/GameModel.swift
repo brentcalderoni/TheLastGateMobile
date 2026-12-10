@@ -1635,18 +1635,13 @@ final class GameModel: ObservableObject {
 
 	/// The Quests tab's Track (and a tap on the arrow): point at the quest's item (through its steps:
 	/// each tap skips one), then (again) at its giver, then (again) stop. A quest with no item
-	/// recorded goes straight to the giver. It starts at whichever of the item's way is nearest.
+	/// recorded goes straight to the giver. It starts at the first step.
 	func trackTap(_ key: String) {
 		let k = questMarkKinds(key)
 		if trackKey != key {
 			guard k.item || k.giver else { return }
 			trackGiver = !k.item
-			trackStep = 0
-			if k.item, let me = whereAmI() {
-				let route = itemRoute(key)
-				let near = route.map { g in g.map { GameModel.steps($0, me) }.min() ?? Int.max }
-				trackStep = near.indices.min { near[$0] < near[$1] } ?? 0
-			}
+			trackStep = 0	// always from the first step
 			trackKey = key
 		} else if !trackGiver && trackStep < itemRoute(key).count - 1 {
 			trackStep += 1
