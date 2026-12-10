@@ -2,32 +2,8 @@
   "format": "tlg-quest-marks",
   "version": 1,
   "exported": "2026-12-10T16:47:09Z",
-  "count": 46,
+  "count": 44,
   "marks": [
-    {
-      "id": "E40BCD8E-FED6-4A27-89F0-240F601A870D",
-      "kind": "giver",
-      "rank": "Staff Sergeant",
-      "who": "April",
-      "place": "Marble Lane",
-      "reward": "Potion",
-      "x": 511,
-      "y": 512,
-      "character": "Adept",
-      "time": "2026-12-10T03:55:47Z"
-    },
-    {
-      "id": "BFF2B652-39E7-4B97-9032-FA45C7EBAB16",
-      "kind": "item",
-      "rank": "Staff Sergeant",
-      "who": "April",
-      "place": "Marble Lane",
-      "reward": "Potion",
-      "x": 518,
-      "y": 513,
-      "character": "Adept",
-      "time": "2026-12-10T03:55:54Z"
-    },
     {
       "id": "F095797B-7ACE-47BD-817F-CCA81B890240",
       "kind": "giver",
