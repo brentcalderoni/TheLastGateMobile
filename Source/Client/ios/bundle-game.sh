@@ -41,3 +41,5 @@ fi
 
 mkdir -p "$DEST"
 rsync -a --delete --exclude .stamp --exclude .data "$CACHE/" "$DEST/"
+# the quest guide's built-in locations (GameModel.swift: builtinQuestMarks)
+cp "$CLIENT/quest-marks.json" "$DEST/"

@@ -74,6 +74,7 @@ val bundleGame by tasks.registering(Exec::class) {
 	val script = rootProject.file("bundle-game.sh")
 	inputs.file(script)
 	inputs.file(rootProject.file("../make_pnglib.py"))
+	inputs.file(rootProject.file("../quest-marks.json"))
 	inputs.property("gameData", gameData)
 	inputs.dir(rootProject.file("../../../Resources/" + if (gameData == "vanilla") "Packaged Files" else "Server Files"))
 	outputs.dir(gameAssets)

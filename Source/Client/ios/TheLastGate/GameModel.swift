@@ -855,10 +855,11 @@ final class GameModel: ObservableObject {
 	@Published var questRecord = UserDefaults.standard.bool(forKey: "questRecord") {
 		didSet { UserDefaults.standard.set(questRecord, forKey: "questRecord") }
 	}
-	/// the quest locations recorded (QuestMark), kept in a file between runs
-	@Published private(set) var questMarks: [QuestMark] = GameModel.loadQuestMarks() {
-		didSet { GameModel.saveQuestMarks(questMarks) }
-	}
+	/// the quest locations in use (QuestMark): the game's own (questDefault) or the player's, which
+	/// are kept in a file between runs. Any change (changeQuestMarks) makes them the player's.
+	@Published private(set) var questMarks: [QuestMark] = GameModel.questDefaultAtStart ? GameModel.defaultQuestMarks : GameModel.loadQuestMarks()
+	/// the login screen's Use default quest data; turned off by any change to the locations, remembered
+	@Published private(set) var questDefault = GameModel.questDefaultAtStart
 	/// the quest being tracked (QuestMark.questKey) and whether it's on to the giver; remembered
 	@Published private(set) var trackKey = UserDefaults.standard.string(forKey: "trackKey") {
 		didSet { UserDefaults.standard.set(trackKey, forKey: "trackKey") }
@@ -1551,10 +1552,57 @@ final class GameModel: ObservableObject {
 		e.outputFormatting = [.prettyPrinted, .sortedKeys]
 		return (e, d)
 	}()
+	/// the player's own locations (never the defaults: those stay in the app)
 	private static func loadQuestMarks() -> [QuestMark] {
 		guard let d = try? Data(contentsOf: questMarksFile),
 		      let list = try? questCoder.1.decode([QuestMark].self, from: d) else { return [] }
 		return list
+	}
+	/// The default locations, which the game ships with (Source/Client/quest-marks.json, an Export
+	/// quest data file; bundle-game.sh puts it in "game").
+	static let defaultQuestMarks: [QuestMark] = {
+		struct Export: Decodable { let marks: [QuestMark] }
+		guard let url = Bundle.main.url(forResource: "quest-marks", withExtension: "json", subdirectory: "game"),
+		      let d = try? Data(contentsOf: url), let e = try? questCoder.1.decode(Export.self, from: d) else { return [] }
+		return e.marks
+	}()
+	/// Use default quest data as remembered; at first on, unless the player has recorded locations of their own
+	private static let questDefaultAtStart: Bool = {
+		if let on = UserDefaults.standard.object(forKey: "questDefault") as? Bool { return on }
+		return !defaultQuestMarks.isEmpty && loadQuestMarks().isEmpty
+	}()
+
+	/// The login screen's Use default quest data: on, the defaults are used; off, the player's own.
+	/// Neither is lost: the player's own stay in their file until they change something.
+	func setQuestDefault(_ on: Bool) {
+		questDefault = on
+		UserDefaults.standard.set(on, forKey: "questDefault")
+		questMarks = on ? GameModel.defaultQuestMarks : GameModel.loadQuestMarks()
+		questImportNote = nil
+		trackStop()
+	}
+	/// Every change to the locations (Record, undo, Import, Clear): the result is saved as the player's
+	/// own, and if the defaults were in use they are where the change starts from and Use default
+	/// quest data turns off.
+	private func changeQuestMarks(_ change: (inout [QuestMark]) -> Void) {
+		var list = questMarks
+		change(&list)
+		GameModel.saveQuestMarks(list)
+		if questDefault {
+			questDefault = false
+			UserDefaults.standard.set(false, forKey: "questDefault")
+		}
+		questMarks = list
+	}
+	/// `list` added to `have`, leaving out the records already there (the same id, or the same place for the same quest)
+	private static func merged(_ have: [QuestMark], _ list: [QuestMark]) -> (marks: [QuestMark], added: Int) {
+		func sig(_ mk: QuestMark) -> String { "\(mk.kind)|\(mk.questKey)|\(mk.x)|\(mk.y)|\(mk.npc ?? "")" }
+		var ids = Set(have.map(\.id)), sigs = Set(have.map(sig))
+		var add: [QuestMark] = []
+		for mk in list where ["giver", "item", "step"].contains(mk.kind) && !ids.contains(mk.id) && !sigs.contains(sig(mk)) {
+			add.append(mk); ids.insert(mk.id); sigs.insert(sig(mk))
+		}
+		return (have + add, add.count)
 	}
 	private static func saveQuestMarks(_ list: [QuestMark]) {
 		if let d = try? questCoder.0.encode(list) { try? d.write(to: questMarksFile, options: .atomic) }
@@ -1580,7 +1628,7 @@ final class GameModel: ObservableObject {
 				     place: q.place, reward: q.reward, x: int(o["x"]), y: int(o["y"]),
 				     npc: seen ? npc : nil, npcX: seen ? int(o["tx"]) : nil, npcY: seen ? int(o["ty"]) : nil,
 				     character: st?.name ?? "", time: Date(), step: step)
-		questMarks.append(mark)
+		changeQuestMarks { $0.append(mark) }
 		Haptics.tap(.light)
 		let at = seen ? "\(npc) at \(mark.npcX ?? 0), \(mark.npcY ?? 0)" : "\(mark.x), \(mark.y)"
 		showHint(kind == "step" ? "Step \(step ?? 1) to the item saved: \(at)" : "\(kind == "item" ? "Item" : "Giver") saved: \(at)")
@@ -1590,11 +1638,12 @@ final class GameModel: ObservableObject {
 	func undoQuestMark(_ q: Quest) {
 		let k = QuestMark.key(q)
 		guard let i = questMarks.lastIndex(where: { $0.questKey == k }) else { return }
-		let gone = questMarks.remove(at: i)
+		let gone = questMarks[i]
+		changeQuestMarks { $0.remove(at: i) }
 		showHint("Removed the \(gone.kind) saved at \(gone.x), \(gone.y)")
 	}
 
-	func clearQuestMarks() { questMarks = []; trackStop() }
+	func clearQuestMarks() { changeQuestMarks { $0 = [] }; trackStop() }
 
 	/// the records for a quest: of its item, of its giver
 	func questMarkKinds(_ key: String) -> (item: Bool, giver: Bool) {
@@ -1711,15 +1760,10 @@ final class GameModel: ObservableObject {
 				if data != nil { self.questImportNote = "That file isn't quest data." }
 				return
 			}
-			func sig(_ mk: QuestMark) -> String { "\(mk.kind)|\(mk.questKey)|\(mk.x)|\(mk.y)|\(mk.npc ?? "")" }
-			var ids = Set(self.questMarks.map(\.id)), sigs = Set(self.questMarks.map(sig))
-			var add: [QuestMark] = []
-			for mk in list where !ids.contains(mk.id) && !sigs.contains(sig(mk)) {
-				add.append(mk); ids.insert(mk.id); sigs.insert(sig(mk))
-			}
-			self.questMarks += add
-			let dup = list.count - add.count
-			self.questImportNote = "Imported \(add.count) quest location\(add.count == 1 ? "" : "s")" + (dup > 0 ? " (\(dup) already here)." : ".")
+			let m = GameModel.merged(self.questMarks, list)
+			if m.added > 0 { self.changeQuestMarks { $0 = m.marks } }
+			let dup = list.count - m.added
+			self.questImportNote = "Imported \(m.added) quest location\(m.added == 1 ? "" : "s")" + (dup > 0 ? " (\(dup) already here)." : ".")
 		}
 	}
 

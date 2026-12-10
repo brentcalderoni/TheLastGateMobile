@@ -211,10 +211,17 @@ struct LoginView: View {
 
 	/// the quest locations recorded in the Quests tab (its Record switch), for the quest guide:
 	/// shared as one JSON file (GameModel.exportQuestMarks)
-	/// and someone else's added (GameModel.importQuestMarks), for the Quests tab's Track
+	/// and someone else's added (GameModel.importQuestMarks), for the Quests tab's Track.
+	/// Use default quest data: the locations the game ships with; any change turns it off (GameModel.setQuestDefault)
 	private var questButtons: some View {
 		let n = m.questMarks.count
 		return VStack(spacing: 6) {
+			if !GameModel.defaultQuestMarks.isEmpty {
+				HStack {
+					check("Use default quest data", on: m.questDefault) { m.setQuestDefault(!m.questDefault) }
+					Spacer()
+				}
+			}
 			HStack(spacing: 8) {
 				wide("Import quest data") { m.questImportNote = nil; m.importQuestMarks() }
 				wide(n > 0 ? "Export quest data (\(n))" : "Export quest data") { m.exportQuestMarks() }

@@ -14,6 +14,7 @@ package com.thelastgate.client
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
@@ -856,7 +857,9 @@ object Prefs {
 	lateinit var p: SharedPreferences
 	/** the app's own files (Application Support on iOS): the quest location log */
 	lateinit var dir: File
-	fun init(c: Context) { p = c.getSharedPreferences("tlg", Context.MODE_PRIVATE); dir = c.filesDir }
+	/** what the APK ships (assets/game): the quest guide's built-in locations */
+	lateinit var assets: AssetManager
+	fun init(c: Context) { p = c.getSharedPreferences("tlg", Context.MODE_PRIVATE); dir = c.filesDir; assets = c.applicationContext.assets }
 }
 
 object GameModel {
@@ -1036,11 +1039,18 @@ object GameModel {
 	var questRecord: Boolean
 		get() = _questRecord ?: Prefs.p.getBoolean("questRecord", false).also { _questRecord = it }
 		set(v) { _questRecord = v; Prefs.p.edit().putBoolean("questRecord", v).apply() }
-	/** the quest locations recorded (QuestMark), kept in a file between runs */
+	/** the quest locations in use (QuestMark): the game's own (questDefault) or the player's, which
+	 *  are kept in a file between runs. Any change (changeQuestMarks) makes them the player's. */
 	private var _questMarks by mutableStateOf<List<QuestMark>?>(null)
 	var questMarks: List<QuestMark>
-		get() = _questMarks ?: loadQuestMarks().also { _questMarks = it }
-		private set(v) { _questMarks = v; saveQuestMarks(v) }
+		get() = _questMarks ?: (if (questDefault) defaultQuestMarks else loadQuestMarks()).also { _questMarks = it }
+		private set(v) { _questMarks = v }
+	/** the login screen's Use default quest data; turned off by any change to the locations, remembered.
+	 *  At first on, unless the player has recorded locations of their own. */
+	private var _questDefault by mutableStateOf<Boolean?>(null)
+	val questDefault: Boolean
+		get() = _questDefault ?: (if (Prefs.p.contains("questDefault")) Prefs.p.getBoolean("questDefault", true)
+			else defaultQuestMarks.isNotEmpty() && loadQuestMarks().isEmpty()).also { _questDefault = it }
 	/** the quest being tracked (QuestMark.questKey) and whether it's on to the giver; remembered */
 	private var _trackKey by mutableStateOf<String?>(null)
 	private var trackLoaded = false
@@ -1787,10 +1797,51 @@ object GameModel {
 	// ---------------------------------------------------------------- quest location log
 
 	private val questMarksFile: File get() = File(Prefs.dir, "quest-marks.json")
+	/** the player's own locations (never the defaults: those stay in the app) */
 	private fun loadQuestMarks(): List<QuestMark> = try {
 		val a = JSONArray(questMarksFile.readText())
 		List(a.length()) { QuestMark.fromJson(a.getJSONObject(it)) }
 	} catch (e: Exception) { emptyList() }
+	/** The default locations, which the game ships with (Source/Client/quest-marks.json, an Export
+	 *  quest data file; bundle-game.sh puts it in assets/game). */
+	val defaultQuestMarks: List<QuestMark> by lazy {
+		try {
+			val a = JSONObject(Prefs.assets.open("game/quest-marks.json").bufferedReader().use { it.readText() }).getJSONArray("marks")
+			List(a.length()) { QuestMark.fromJson(a.getJSONObject(it)) }
+		} catch (e: Exception) { emptyList() }
+	}
+
+	/** The login screen's Use default quest data: on, the defaults are used; off, the player's own.
+	 *  Neither is lost: the player's own stay in their file until they change something. */
+	fun setQuestDefault(on: Boolean) {
+		_questDefault = on
+		Prefs.p.edit().putBoolean("questDefault", on).apply()
+		questMarks = if (on) defaultQuestMarks else loadQuestMarks()
+		questImportNote = null
+		trackStop()
+	}
+	/** Every change to the locations (Record, undo, Import, Clear): the result is saved as the player's
+	 *  own, and if the defaults were in use they are where the change starts from and Use default
+	 *  quest data turns off. */
+	private fun changeQuestMarks(list: List<QuestMark>) {
+		saveQuestMarks(list)
+		if (questDefault) {
+			_questDefault = false
+			Prefs.p.edit().putBoolean("questDefault", false).apply()
+		}
+		questMarks = list
+	}
+	/** [list] added to [have], leaving out the records already there (the same id, or the same place for the
+	 *  same quest); and how many were added */
+	private fun mergedQuestMarks(have: List<QuestMark>, list: List<QuestMark>): Pair<List<QuestMark>, Int> {
+		fun sig(mk: QuestMark) = "${mk.kind}|${mk.questKey}|${mk.x}|${mk.y}|${mk.npc ?: ""}"
+		val ids = have.map { it.id }.toMutableSet(); val sigs = have.map { sig(it) }.toMutableSet()
+		val add = ArrayList<QuestMark>()
+		for (mk in list) if (mk.kind in listOf("giver", "item", "step") && mk.id !in ids && sig(mk) !in sigs) {
+			add.add(mk); ids.add(mk.id); sigs.add(sig(mk))
+		}
+		return (have + add) to add.size
+	}
 	private fun saveQuestMarks(list: List<QuestMark>) {
 		try {
 			val tmp = File(Prefs.dir, "quest-marks.json.tmp")
@@ -1819,7 +1870,7 @@ object GameModel {
 			npc = if (seen) npc else null, npcX = if (seen) o.optInt("tx") else null, npcY = if (seen) o.optInt("ty") else null,
 			character = st?.name ?: "", time = QuestMark.now(), step = step,
 		)
-		questMarks = questMarks + mark
+		changeQuestMarks(questMarks + mark)
 		Haptics.tap()
 		val at = if (seen) "$npc at ${mark.npcX}, ${mark.npcY}" else "${mark.x}, ${mark.y}"
 		showHint(if (kind == "step") "Step $step to the item saved: $at" else "${if (kind == "item") "Item" else "Giver"} saved: $at")
@@ -1831,11 +1882,11 @@ object GameModel {
 		val i = questMarks.indexOfLast { it.questKey == k }
 		if (i < 0) return
 		val gone = questMarks[i]
-		questMarks = questMarks.filterIndexed { n, _ -> n != i }
+		changeQuestMarks(questMarks.filterIndexed { n, _ -> n != i })
 		showHint("Removed the ${gone.kind} saved at ${gone.x}, ${gone.y}")
 	}
 
-	fun clearQuestMarks() { questMarks = emptyList(); trackStop() }
+	fun clearQuestMarks() { changeQuestMarks(emptyList()); trackStop() }
 
 	/** the records for a quest: of its item, of its giver */
 	fun questMarkKinds(key: String): Pair<Boolean, Boolean> {
@@ -1947,16 +1998,13 @@ object GameModel {
 			val list = try {
 				val text = String(data, Charsets.UTF_8).trim()
 				val a = if (text.startsWith("[")) JSONArray(text) else JSONObject(text).getJSONArray("marks")
-				List(a.length()) { QuestMark.fromJson(a.getJSONObject(it)) }.filter { it.kind == "item" || it.kind == "giver" }
+				List(a.length()) { QuestMark.fromJson(a.getJSONObject(it)) }.filter { it.kind == "item" || it.kind == "giver" || it.kind == "step" }
 			} catch (e: Exception) { null }
 			if (list == null) { questImportNote = "That file isn't quest data."; return@pickData }
-			fun sig(mk: QuestMark) = "${mk.kind}|${mk.questKey}|${mk.x}|${mk.y}|${mk.npc ?: ""}"
-			val ids = questMarks.map { it.id }.toMutableSet(); val sigs = questMarks.map { sig(it) }.toMutableSet()
-			val add = ArrayList<QuestMark>()
-			for (mk in list) if (mk.id !in ids && sig(mk) !in sigs) { add.add(mk); ids.add(mk.id); sigs.add(sig(mk)) }
-			questMarks = questMarks + add
-			val dup = list.size - add.size
-			questImportNote = "Imported ${add.size} quest location${if (add.size == 1) "" else "s"}" + (if (dup > 0) " ($dup already here)." else ".")
+			val (all, added) = mergedQuestMarks(questMarks, list)
+			if (added > 0) changeQuestMarks(all)
+			val dup = list.size - added
+			questImportNote = "Imported $added quest location${if (added == 1) "" else "s"}" + (if (dup > 0) " ($dup already here)." else ".")
 		}
 	}
 

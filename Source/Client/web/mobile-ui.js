@@ -2938,8 +2938,14 @@
 	 * item (a hole, a door...); Track points an arrow at the item (step by step), then at the giver,
 	 * and marks them on the minimap. The login form exports and imports the records: the same JSON
 	 * file in every client ({format: "tlg-quest-marks", version: 1, exported, count, marks}). */
-	var qmarks = load('questMarks', []);
-	if (!Array.isArray(qmarks)) qmarks = [];
+	// The locations in use: the game's defaults (qdef, the login form's Use default quest data) or the
+	// player's own, kept as 'questMarks'. Any change (saveMarks) makes them the player's own.
+	var qown = load('questMarks', []);
+	if (!Array.isArray(qown)) qown = [];
+	var qdefaults = [];	// web/dist/quest-marks.json, once fetched
+	var qdef = load('questDefault', null);	// null: not chosen yet, on once the defaults arrive unless the player has their own
+	if (qdef === null && qown.length) qdef = false;
+	var qmarks = qdef === false ? qown : [];
 	var qrec = !!load('questRecord', false);
 	var qtr = load('questTrack', null);	// what's tracked: {key, giver, step (index into the item's route)}
 	var track = null;	// what the arrow shows: {key, giver, step, steps, title, dist, angle, next, me, points}
@@ -2947,7 +2953,12 @@
 	function qkey(rank, who, place, reward) { return [rank, who, place, reward].join('|'); }
 	function qkeyOf(x) { return qkey(x.rankName, x.kind === 'unknown' ? '' : x.who, x.place, x.reward); }
 	function mkey(m) { return qkey(m.rank, m.who, m.place, m.reward); }
-	function saveMarks() { store('questMarks', qmarks); }
+	// after every change (Record, undo, Import, Clear): saved as the player's own; if the defaults were
+	// in use, they are where the change started from, and Use default quest data turns off
+	function saveMarks() {
+		store('questMarks', qmarks);
+		if (qdef !== false) { qdef = false; store('questDefault', false); }
+	}
 	function uuid() {
 		try { if (crypto.randomUUID) return crypto.randomUUID().toUpperCase(); } catch (e) {}
 		return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
@@ -3124,9 +3135,59 @@
 		setHTML($('.mm-marks'), mk);
 	}
 
+	// a record from a file, checked and tidied (null: not a record)
+	function cleanMark(m) {
+		if (!m || (m.kind !== 'item' && m.kind !== 'giver' && m.kind !== 'step') || typeof m.x !== 'number' || typeof m.y !== 'number') return null;
+		var c = { id: typeof m.id === 'string' && m.id ? m.id.toUpperCase() : uuid(), kind: m.kind, rank: String(m.rank || ''), who: String(m.who || ''),
+			place: String(m.place || ''), reward: String(m.reward || ''), x: m.x | 0, y: m.y | 0,
+			character: String(m.character || ''), time: typeof m.time === 'string' ? m.time.replace(/\.\d+Z$/, 'Z') : isoNow() };
+		if (typeof m.npc === 'string' && m.npc) { c.npc = m.npc; c.npcX = m.npcX | 0; c.npcY = m.npcY | 0; }
+		if (c.kind === 'step') c.step = Math.max(1, m.step | 0);
+		return c;
+	}
+	// an exported file's records added to these (those already here left out): {n: the records it has, added}
+	function mergeMarks(list) {
+		var sig = function (m) { return [m.kind, mkey(m), m.x, m.y, m.npc || ''].join('|'); };
+		var ids = {}, sigs = {}, added = 0, n = 0;
+		qmarks.forEach(function (m) { ids[m.id] = 1; sigs[sig(m)] = 1; });
+		list.forEach(function (m) {
+			var c = cleanMark(m);
+			if (!c) return;
+			n++;
+			if (ids[c.id] || sigs[sig(c)]) return;
+			ids[c.id] = 1; sigs[sig(c)] = 1;
+			qmarks.push(c);
+			added++;
+		});
+		if (added) saveMarks();
+		return { n: n, added: added };
+	}
+
+	// The default locations, which the game ships with (Source/Client/quest-marks.json, next to
+	// index.html), as in the apps (GameModel.swift / .kt: defaultQuestMarks)
+	if (window.fetch) fetch('quest-marks.json').then(function (r) { return r.ok ? r.json() : null; }).then(function (o) {
+		if (!o || !Array.isArray(o.marks)) return;
+		qdefaults = o.marks.map(cleanMark).filter(Boolean);
+		if (qdef === null) qdef = qdefaults.length > 0;
+		if (qdef) { qmarks = qdefaults.slice(); renderAll(); }	// a copy: a change goes to the player's own
+	}).catch(function () {});
+
+	// the login form's Use default quest data: on, the defaults are used; off, the player's own.
+	// Neither is lost: the player's own stay saved until they change something.
+	function setQuestDefault(on) {
+		qdef = !!on;
+		store('questDefault', qdef);
+		var own = load('questMarks', []);
+		qmarks = qdef ? qdefaults.slice() : Array.isArray(own) ? own : [];
+		trackStop();
+	}
+
 	// for the login form (shell.html): Import / Export / Clear quest data
 	M.tlgQuest = {
 		count: function () { return qmarks.length; },
+		hasDefaults: function () { return qdefaults.length > 0; },
+		isDefault: function () { return qdef === true; },
+		setDefault: setQuestDefault,
 		exportFile: function () {
 			if (!qmarks.length) return;
 			var out = { format: 'tlg-quest-marks', version: 1, exported: isoNow(), count: qmarks.length, marks: qmarks };
@@ -3143,26 +3204,9 @@
 		importText: function (text) {
 			var list;
 			try { var o = JSON.parse(text); list = Array.isArray(o) ? o : o && o.marks; } catch (e) { list = null; }
-			if (!Array.isArray(list)) return 'That file isn\'t quest data.';
-			var sig = function (m) { return [m.kind, mkey(m), m.x, m.y, m.npc || ''].join('|'); };
-			var ids = {}, sigs = {}, added = 0, n = 0;
-			qmarks.forEach(function (m) { ids[m.id] = 1; sigs[sig(m)] = 1; });
-			list.forEach(function (m) {
-				if (!m || (m.kind !== 'item' && m.kind !== 'giver' && m.kind !== 'step') || typeof m.x !== 'number' || typeof m.y !== 'number') return;
-				n++;
-				var c = { id: typeof m.id === 'string' && m.id ? m.id.toUpperCase() : uuid(), kind: m.kind, rank: String(m.rank || ''), who: String(m.who || ''),
-					place: String(m.place || ''), reward: String(m.reward || ''), x: m.x | 0, y: m.y | 0,
-					character: String(m.character || ''), time: typeof m.time === 'string' ? m.time.replace(/\.\d+Z$/, 'Z') : isoNow() };
-				if (typeof m.npc === 'string' && m.npc) { c.npc = m.npc; c.npcX = m.npcX | 0; c.npcY = m.npcY | 0; }
-				if (c.kind === 'step') c.step = Math.max(1, m.step | 0);
-				if (ids[c.id] || sigs[sig(c)]) return;
-				ids[c.id] = 1; sigs[sig(c)] = 1;
-				qmarks.push(c);
-				added++;
-			});
-			if (!n) return 'That file isn\'t quest data.';
-			saveMarks();
-			return 'Imported ' + added + ' quest location' + (added === 1 ? '' : 's') + (n > added ? ' (' + (n - added) + ' already here).' : '.');
+			var r = Array.isArray(list) ? mergeMarks(list) : { n: 0 };
+			if (!r.n) return 'That file isn\'t quest data.';
+			return 'Imported ' + r.added + ' quest location' + (r.added === 1 ? '' : 's') + (r.n > r.added ? ' (' + (r.n - r.added) + ' already here).' : '.');
 		},
 		clear: function () { qmarks = []; saveMarks(); qtr = null; track = null; store('questTrack', null); renderTrack(); }
 	};

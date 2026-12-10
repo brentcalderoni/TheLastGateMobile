@@ -62,6 +62,7 @@ function start(options) {
 		'.js': 'text/javascript; charset=utf-8',
 		'.wasm': 'application/wasm',
 		'.css': 'text/css; charset=utf-8',
+		'.json': 'application/json; charset=utf-8',
 		'.data': 'application/octet-stream',
 		'.ico': 'image/x-icon',
 		'.png': 'image/png',

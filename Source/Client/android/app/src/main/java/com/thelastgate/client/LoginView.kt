@@ -319,8 +319,10 @@ fun LoginView() {
 	// shared as one JSON file (GameModel.exportQuestMarks)
 	var confirmClear by remember { mutableStateOf(false) }
 	val questButtons: @Composable () -> Unit = {
-		// and someone else's added (GameModel.importQuestMarks), for the Quests tab's Track
+		// and someone else's added (GameModel.importQuestMarks), for the Quests tab's Track.
+		// Use default quest data: the locations the game ships with; any change turns it off (GameModel.setQuestDefault)
 		val n = m.questMarks.size
+		if (m.defaultQuestMarks.isNotEmpty()) LoginCheck("Use default quest data", on = m.questDefault) { m.setQuestDefault(!m.questDefault) }
 		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 			LoginWide("Import quest data", Modifier.weight(1f)) { m.questImportNote = null; m.importQuestMarks() }
 			LoginWide(if (n > 0) "Export quest data ($n)" else "Export quest data", Modifier.weight(1f), enabled = n > 0) { m.exportQuestMarks() }

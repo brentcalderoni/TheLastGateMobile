@@ -145,7 +145,9 @@
 			<button type="button" data-id="41">Discord</button>
 			<button type="button" data-id="2">Quit</button>
 		</div>
-		<!-- the quest guide's records (the Quests tab's Record): the same file as the apps' Export quest data -->
+		<!-- the quest guide's records (the Quests tab's Record): the same file as the apps' Export quest data.
+		     Use default quest data: the locations the game ships with; any change turns it off (mobile-ui.js: setQuestDefault) -->
+		<label class="opt hidden" id="lg-qdefault-row" title="The quest locations that come with the game. Recording, importing or clearing makes them your own and turns this off; turn it on again to go back to the defaults"><input type="checkbox" id="lg-qdefault">Use default quest data</label>
 		<div class="btns">
 			<button type="button" id="lg-qimport" title="Add the quest locations from a file someone exported (here or in the apps)">Import quest data</button>
 			<button type="button" id="lg-qexport" title="The quest locations recorded in the Quests tab, as one file">Export quest data</button>
@@ -273,6 +275,8 @@
 	// the quest guide's records (mobile-ui.js: Module.tlgQuest)
 	function questButtons() {
 		var n = Module.tlgQuest ? Module.tlgQuest.count() : 0;
+		$('lg-qdefault-row').classList.toggle('hidden', !(Module.tlgQuest && Module.tlgQuest.hasDefaults()));
+		$('lg-qdefault').checked = !!(Module.tlgQuest && Module.tlgQuest.isDefault());
 		$('lg-qexport').textContent = n ? 'Export quest data (' + n + ')' : 'Export quest data';
 		$('lg-qexport').disabled = !n;
 		$('lg-qclear').classList.toggle('hidden', !n);
@@ -282,6 +286,7 @@
 		$('lg-qnote').classList.toggle('hidden', !text);
 		questButtons();
 	}
+	$('lg-qdefault').addEventListener('change', function () { if (Module.tlgQuest) Module.tlgQuest.setDefault(this.checked); questNote(''); });
 	$('lg-qexport').addEventListener('click', function () { if (Module.tlgQuest) Module.tlgQuest.exportFile(); });
 	$('lg-qimport').addEventListener('click', function () { questNote(''); $('lg-qfile').value = ''; $('lg-qfile').click(); });
 	$('lg-qfile').addEventListener('change', function () {

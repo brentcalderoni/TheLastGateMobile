@@ -42,5 +42,7 @@ fi
 
 mkdir -p "$DEST"
 rsync -a --delete --exclude .stamp --exclude .data "$CACHE/" "$DEST/"
+# the quest guide's built-in locations (GameModel.kt: builtinQuestMarks)
+cp "$CLIENT/quest-marks.json" "$DEST/"
 # what MainActivity compares (not a dot-file: those are left out of an APK's assets) to decide whether to unpack again
 (cd "$DEST" && find . -type f ! -name VERSION -exec wc -c {} + | sort | cksum | cut -d" " -f1) > "$DEST/VERSION"

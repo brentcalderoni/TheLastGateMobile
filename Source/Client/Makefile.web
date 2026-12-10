@@ -85,12 +85,13 @@ $(ASSETS)/.data: $(OBJDIR)/.game-data | $(ASSETS)/.stamp
 	cp "$(DATA_SRC)/sfx/"* $(ASSETS)/sfx/
 	touch $@
 
-$(DIST)/index.html: $(OBJS) $(ASSETS)/.stamp $(ASSETS)/.data web/shell.html web/mobile-ui.js web/mobile-ui.css
+$(DIST)/index.html: $(OBJS) $(ASSETS)/.stamp $(ASSETS)/.data web/shell.html web/mobile-ui.js web/mobile-ui.css quest-marks.json
 	mkdir -p $(DIST)
 	$(EMCC) -o $@ $(OBJS) $(LDFLAGS)
 	# precompressed copies; web/server.js sends these to browsers that accept gzip
-	cp web/mobile-ui.js web/mobile-ui.css $(DIST)/
-	for f in $(DIST)/index.js $(DIST)/index.wasm $(DIST)/index.data $(DIST)/mobile-ui.js $(DIST)/mobile-ui.css; do gzip -9 -k -f $$f; done
+	# quest-marks.json: the quest guide's built-in locations, which mobile-ui.js fetches
+	cp web/mobile-ui.js web/mobile-ui.css quest-marks.json $(DIST)/
+	for f in $(DIST)/index.js $(DIST)/index.wasm $(DIST)/index.data $(DIST)/mobile-ui.js $(DIST)/mobile-ui.css $(DIST)/quest-marks.json; do gzip -9 -k -f $$f; done
 	@echo "Built $(DIST)/ - serve it with: node web/server.js"
 
 clean:
