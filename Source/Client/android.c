@@ -346,6 +346,7 @@ const char *ui_target_next(void);
 const char *ui_pent_next(void);
 const char *ui_quests(void);
 const char *ui_where(void);
+const char *ui_guide(int x,int y);
 void ui_say(const char *text);
 void ui_macro(int who,int unselect,const char *skills);
 void ui_buffgear(int on,const char *sets);
@@ -395,6 +396,7 @@ static jstring out(JNIEnv *env,const char *s)
 JNI(jstring,uiState)(JNIEnv *env,jclass c) { (void)c; POLL(ui_state()); }
 JNI(jstring,uiLog)(JNIEnv *env,jclass c,jint since) { (void)c; POLL(ui_log(since)); }
 JNI(jstring,uiQuests)(JNIEnv *env,jclass c) { (void)c; POLL(ui_quests()); }
+JNI(jstring,uiGuide)(JNIEnv *env,jclass c,jint x,jint y) { (void)c; POLL(ui_guide(x,y)); }
 JNI(jstring,webLoginState)(JNIEnv *env,jclass c) { (void)c; POLL(web_login_state()); }
 
 JNI(jstring,uiTargetNext)(JNIEnv *env,jclass c) { jstring r; (void)c; lock(); r=out(env,ui_target_next()); unlock(); return r; }

@@ -319,11 +319,14 @@ fun LoginView() {
 	// shared as one JSON file (GameModel.exportQuestMarks)
 	var confirmClear by remember { mutableStateOf(false) }
 	val questButtons: @Composable () -> Unit = {
+		// and someone else's added (GameModel.importQuestMarks), for the Quests tab's Track
 		val n = m.questMarks.size
 		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+			LoginWide("Import quest data", Modifier.weight(1f)) { m.questImportNote = null; m.importQuestMarks() }
 			LoginWide(if (n > 0) "Export quest data ($n)" else "Export quest data", Modifier.weight(1f), enabled = n > 0) { m.exportQuestMarks() }
-			if (n > 0) LoginWide("Clear", Modifier.widthIn(max = 110.dp).weight(0.4f)) { confirmClear = true }
+			if (n > 0) LoginWide("Clear", Modifier.widthIn(max = 90.dp).weight(0.35f)) { confirmClear = true }
 		}
+		m.questImportNote?.let { Text(it, fontSize = 12.sp, color = Theme.dim) }
 		if (confirmClear) {
 			AlertDialog(
 				onDismissRequest = { confirmClear = false },

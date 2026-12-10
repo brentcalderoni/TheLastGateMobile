@@ -82,10 +82,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -396,11 +398,64 @@ internal fun VitalsView(st: GameState) {
 	}
 }
 
+/** The quest guide's arrow (the Quests tab's Track): which way the quest's item, then its giver, is.
+ *  A tap goes on to the giver (or stops, at the giver); ✕ stops. */
+@Composable
+private fun TrackChip(t: QuestTrack) {
+	val m = GameModel
+	val here = t.dist in 0..1
+	val color = if (t.giver) hex(0x8fd47a) else hex(0x8fb4ff)
+	Row(
+		Modifier
+			.background(hex(0x14121a).copy(alpha = 0.85f), CircleShape)
+			.border(1.dp, color.copy(alpha = 0.8f), CircleShape)
+			.padding(start = 8.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+		horizontalArrangement = Arrangement.spacedBy(6.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		Row(
+			Modifier.clickable(interactionSource = null, indication = null) { m.trackTap(t.key) },
+			horizontalArrangement = Arrangement.spacedBy(6.dp),
+			verticalAlignment = Alignment.CenterVertically,
+		) {
+			if (here) {
+				Text("✓", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = color, modifier = Modifier.width(20.dp))
+			} else {
+				// an arrow pointing up, turned the way to go (SF Symbols' location.north.fill on iOS)
+				Canvas(Modifier.size(20.dp).alpha(if (t.dist < 0) 0.3f else 1f)) {
+					rotate(t.angle) {
+						val w = size.width; val h = size.height
+						drawPath(Path().apply {
+							moveTo(w * 0.5f, h * 0.08f); lineTo(w * 0.86f, h * 0.9f)
+							lineTo(w * 0.5f, h * 0.7f); lineTo(w * 0.14f, h * 0.9f); close()
+						}, color)
+					}
+				}
+			}
+			Column {
+				Text((if (t.giver) "Giver · " else "Item · ") + t.title, fontSize = 13.sp, fontWeight = FontWeight.Bold,
+					maxLines = 1, overflow = TextOverflow.Ellipsis)
+				val tail = if (t.next) " · tap for the giver" else ""
+				Text(
+					when {
+						here -> if (t.giver) "You're there" else "You're there$tail"
+						t.dist < 0 -> "…"
+						else -> "${t.dist} step${if (t.dist == 1) "" else "s"} away$tail"
+					},
+					fontSize = 11.sp, color = Theme.dim, maxLines = 1, overflow = TextOverflow.Ellipsis,
+				)
+			}
+		}
+		Text("✕", fontSize = 15.sp, modifier = Modifier.clickable { m.trackStop() }.padding(horizontal = 4.dp))
+	}
+}
+
 @Composable
 internal fun ChipsView(st: GameState) {
 	val m = GameModel
 	val chipBg = hex(0x14121a).copy(alpha = 0.85f)
 	Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+		m.track?.let { TrackChip(it) }
 		if (st.targetNr != 0) {
 			Row(
 				Modifier

@@ -305,6 +305,17 @@ data class QuestMark(
 	}
 }
 
+/** The quest guide's arrow (the Quests tab's Track): which way to go for a quest's item, then its giver,
+ *  from the recorded locations (QuestMark). The nearest record of the kind is the one pointed at. */
+data class QuestTrack(
+	val key: String,	// QuestMark.questKey
+	val giver: Boolean,	// pointing at the giver, else at the item
+	val title: String,	// whose quest (the giver, or the place for an undiscovered one)
+	val dist: Int,	// steps away, -1 not known
+	val angle: Float,	// on the screen, degrees clockwise from straight up
+	val next: Boolean,	// Track again goes on to the giver (else it stops)
+)
+
 /** The contract you hold, from the server's /contract (read with the quest list). */
 data class Contract(
 	val mission: String,
@@ -1014,6 +1025,20 @@ object GameModel {
 	var questMarks: List<QuestMark>
 		get() = _questMarks ?: loadQuestMarks().also { _questMarks = it }
 		private set(v) { _questMarks = v; saveQuestMarks(v) }
+	/** the quest being tracked (QuestMark.questKey) and whether it's on to the giver; remembered */
+	private var _trackKey by mutableStateOf<String?>(null)
+	private var trackLoaded = false
+	var trackKey: String?
+		get() { if (!trackLoaded) { trackLoaded = true; _trackKey = Prefs.p.getString("trackKey", null) }; return _trackKey }
+		private set(v) { trackLoaded = true; _trackKey = v; Prefs.p.edit().putString("trackKey", v).apply() }
+	private var _trackGiver by mutableStateOf<Boolean?>(null)
+	var trackGiver: Boolean
+		get() = _trackGiver ?: Prefs.p.getBoolean("trackGiver", false).also { _trackGiver = it }
+		private set(v) { _trackGiver = v; Prefs.p.edit().putBoolean("trackGiver", v).apply() }
+	/** the arrow on the map (null: nothing tracked) */
+	var track by mutableStateOf<QuestTrack?>(null); private set
+	/** what the login screen's Import quest data did */
+	var questImportNote by mutableStateOf<String?>(null)
 	var menu by mutableStateOf<ContextMenu?>(null)	// confirmations
 	var radial by mutableStateOf<Radial?>(null)
 	var assign by mutableStateOf<Assign?>(null)	// picking a spell button for the selected skill / item
@@ -1197,6 +1222,7 @@ object GameModel {
 			}
 		}
 		finishGuide()
+		trackPoll()
 		pollLog()
 		if (sheet == Sheet.MAP) refreshMap()
 		if (wide && !touchpad) refreshDockMap()	// touchpad mode: the Shift / Ctrl / Alt keys are there instead
@@ -1790,7 +1816,83 @@ object GameModel {
 		showHint("Removed the ${gone.kind} saved at ${gone.x}, ${gone.y}")
 	}
 
-	fun clearQuestMarks() { questMarks = emptyList() }
+	fun clearQuestMarks() { questMarks = emptyList(); trackStop() }
+
+	/** the records for a quest: of its item, of its giver */
+	fun questMarkKinds(key: String): Pair<Boolean, Boolean> {
+		var item = false; var giver = false
+		for (mk in questMarks) if (mk.questKey == key) { if (mk.kind == "item") item = true else giver = true }
+		return item to giver
+	}
+
+	/** The Quests tab's Track (and a tap on the arrow): point at the quest's item, then
+	 *  (again) at its giver, then (again) stop. A quest with no item recorded starts at the giver. */
+	fun trackTap(key: String) {
+		val (item, giver) = questMarkKinds(key)
+		if (trackKey != key) {
+			if (!item && !giver) return
+			trackGiver = !item
+			trackKey = key
+		} else if (!trackGiver && giver) {
+			trackGiver = true
+		} else {
+			trackStop()
+			return
+		}
+		Haptics.tap()
+		trackPoll()
+	}
+
+	fun trackStop() {
+		trackKey = null
+		trackGiver = false
+		track = null
+	}
+
+	/** the arrow, from where you stand to the nearest record (every poll) */
+	fun trackPoll() {
+		val key = trackKey
+		if (key == null) { if (track != null) track = null; return }
+		val kind = if (trackGiver) "giver" else "item"
+		val marks = questMarks.filter { it.questKey == key && it.kind == kind }
+		val first = marks.firstOrNull() ?: run { trackStop(); return }
+		fun json(s: String?): JSONObject? = s?.let { try { JSONObject(it) } catch (e: Exception) { null } }
+		// the giver's own tile when they were selected, else where the recorder stood
+		val spots = marks.map { (it.npcX ?: it.x) to (it.npcY ?: it.y) }
+		val last = track?.takeIf { it.key == key && it.giver == trackGiver }	// kept while the game is busy for a moment
+		var dist = last?.dist ?: -1
+		var angle = last?.angle ?: 0f
+		val me = if (gameVisible) json(Native.uiWhere()) else null
+		if (me != null && me.has("x")) {
+			val mx = me.optInt("x"); val my = me.optInt("y")
+			val best = spots.minBy { max(abs(it.first - mx), abs(it.second - my)) }
+			val g = json(Native.uiGuide(best.first, best.second))
+			if (g != null && g.has("d")) { dist = g.optInt("d"); angle = g.optInt("a").toFloat() }
+		}
+		val t = QuestTrack(key, trackGiver, first.who.ifEmpty { first.place }, dist, angle, !trackGiver && questMarkKinds(key).second)
+		if (t != track) track = t
+	}
+
+	/** The login screen's Import quest data: someone's Export quest data file, added to these
+	 *  (records already here are left out). */
+	fun importQuestMarks() {
+		Files.pickData { data ->
+			if (data == null) return@pickData
+			val list = try {
+				val text = String(data, Charsets.UTF_8).trim()
+				val a = if (text.startsWith("[")) JSONArray(text) else JSONObject(text).getJSONArray("marks")
+				List(a.length()) { QuestMark.fromJson(a.getJSONObject(it)) }.filter { it.kind == "item" || it.kind == "giver" }
+			} catch (e: Exception) { null }
+			if (list == null) { questImportNote = "That file isn't quest data."; return@pickData }
+			fun sig(mk: QuestMark) = "${mk.kind}|${mk.questKey}|${mk.x}|${mk.y}|${mk.npc ?: ""}"
+			val ids = questMarks.map { it.id }.toMutableSet(); val sigs = questMarks.map { sig(it) }.toMutableSet()
+			val add = ArrayList<QuestMark>()
+			for (mk in list) if (mk.id !in ids && sig(mk) !in sigs) { add.add(mk); ids.add(mk.id); sigs.add(sig(mk)) }
+			questMarks = questMarks + add
+			val dup = list.size - add.size
+			questImportNote = "Imported ${add.size} quest location${if (add.size == 1) "" else "s"}" + (if (dup > 0) " ($dup already here)." else ".")
+		}
+	}
 
 	/** The login screen's Export quest data: every record as one JSON file, through the share sheet. */
 	fun exportQuestMarks() {

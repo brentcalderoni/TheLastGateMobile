@@ -19,6 +19,8 @@
 #include "common.h"
 #include "inter.h"
 #include <time.h>
+#include <ctype.h>
+#include <math.h>
 
 extern int stat_raised[],stat_points_used;
 extern int skill_pos,inv_pos,hudmode,selected_char;
@@ -723,6 +725,26 @@ EMSCRIPTEN_KEEPALIVE const char *ui_where(void)
 		put_str(real_name(selected_char,map[n].ch_id));
 		put(",\"tx\":%d,\"ty\":%d}",map[n].x,map[n].y);
 	} else put("\"\"}");
+	return out;
+}
+
+// The quest guide's arrow (the Quests tab's Track): from you to world tile x,y.
+//   {"d":tiles,"a":degrees}   d: steps away (diagonal steps count one), a: the way to go on the
+//   screen, clockwise from straight up (the map draws tile x,y at ((x+y)*16, (x-y)*8): engine.c)
+//   {} when not in the game
+EMSCRIPTEN_KEEPALIVE const char *ui_guide(int x,int y)
+{
+	int c=screen_renderdist/2,dx,dy;
+	double sx,sy,a;
+
+	begin();
+	if (!map || !pl.name[0]) { put("{}"); return out; }
+	dx=x-map[c+c*screen_renderdist].x;
+	dy=y-map[c+c*screen_renderdist].y;
+	sx=(dx+dy)*16.0; sy=(dx-dy)*8.0;
+	a=(dx || dy) ? atan2(sx,-sy)*(180.0/3.14159265358979) : 0;
+	if (a<0) a+=360;
+	put("{\"d\":%d,\"a\":%d}",max(abs(dx),abs(dy)),(int)(a+0.5)%360);
 	return out;
 }
 

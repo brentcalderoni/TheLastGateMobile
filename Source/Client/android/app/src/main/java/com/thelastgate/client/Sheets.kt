@@ -1684,6 +1684,27 @@ private fun QuestRow(q: Quest, above: Boolean) {
 			if (!unknown) QuestReward(q, Modifier.widthIn(max = (GameModel.sheetWidth * 0.6f).dp))
 		}
 		if (GameModel.questRecord) QuestRecordButtons(q)
+		QuestTrackButton(q)
+	}
+}
+
+/** Track: the arrow on the map points at the quest's item, Track again at its giver, again it stops
+ *  (only for a quest with recorded locations: Record, or Import quest data on the login screen) */
+@Composable
+private fun QuestTrackButton(q: Quest) {
+	val m = GameModel
+	val key = QuestMark.key(q)
+	val (item, giver) = m.questMarkKinds(key)
+	if (!item && !giver) return
+	val on = m.trackKey == key
+	val label = when {
+		!on -> "🧭 Track" + (if (item) "" else " giver")
+		m.trackGiver -> "🧭 Giver · tap to stop"
+		giver -> "🧭 Item · tap for the giver"
+		else -> "🧭 Item · tap to stop"
+	}
+	Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+		SmallButton(label, primary = on) { m.trackTap(key) }
 	}
 }
 

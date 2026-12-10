@@ -261,6 +261,17 @@ struct QuestMark: Codable, Identifiable {
 	static func key(_ q: Quest) -> String { key(rank: q.rankName, who: q.kind == .unknown ? "" : q.who, place: q.place, reward: q.reward) }
 }
 
+/// The quest guide's arrow (the Quests tab's Track): which way to go for a quest's item, then its giver,
+/// from the recorded locations (QuestMark). The nearest record of the kind is the one pointed at.
+struct QuestTrack: Equatable {
+	let key: String		// QuestMark.questKey
+	let giver: Bool		// pointing at the giver, else at the item
+	let title: String	// whose quest (the giver, or the place for an undiscovered one)
+	let dist: Int		// steps away, -1 not known
+	let angle: Double	// on the screen, degrees clockwise from straight up
+	let next: Bool		// Track again goes on to the giver (else it stops)
+}
+
 struct Waypoint: Identifiable {
 	let nr: Int	// the server's number: travel with it
 	let known: Bool	// found and used in the world
@@ -834,6 +845,17 @@ final class GameModel: ObservableObject {
 	@Published private(set) var questMarks: [QuestMark] = GameModel.loadQuestMarks() {
 		didSet { GameModel.saveQuestMarks(questMarks) }
 	}
+	/// the quest being tracked (QuestMark.questKey) and whether it's on to the giver; remembered
+	@Published private(set) var trackKey = UserDefaults.standard.string(forKey: "trackKey") {
+		didSet { UserDefaults.standard.set(trackKey, forKey: "trackKey") }
+	}
+	@Published private(set) var trackGiver = UserDefaults.standard.bool(forKey: "trackGiver") {
+		didSet { UserDefaults.standard.set(trackGiver, forKey: "trackGiver") }
+	}
+	/// the arrow on the map (nil: nothing tracked)
+	@Published private(set) var track: QuestTrack?
+	/// what the login screen's Import quest data did
+	@Published var questImportNote: String?
 	@Published var menu: ContextMenu?	// confirmations
 	@Published var radial: Radial?
 	@Published var assign: Assign?	// picking a spell button for the selected skill / item
@@ -1001,6 +1023,7 @@ final class GameModel: ObservableObject {
 			}
 		}
 		finishGuide()
+		trackPoll()
 		pollLog()
 		if sheet == .map { refreshMap() }
 		if wide && !touchpad { refreshDockMap() }	// touchpad mode: the Shift / Ctrl / Alt keys are there instead
@@ -1555,7 +1578,86 @@ final class GameModel: ObservableObject {
 		showHint("Removed the \(gone.kind) saved at \(gone.x), \(gone.y)")
 	}
 
-	func clearQuestMarks() { questMarks = [] }
+	func clearQuestMarks() { questMarks = []; trackStop() }
+
+	/// the records for a quest: of its item, of its giver
+	func questMarkKinds(_ key: String) -> (item: Bool, giver: Bool) {
+		var item = false, giver = false
+		for mk in questMarks where mk.questKey == key { if mk.kind == "item" { item = true } else { giver = true } }
+		return (item, giver)
+	}
+
+	/// The Quests tab's Track (and a tap on the arrow): point at the quest's item, then
+	/// (again) at its giver, then (again) stop. A quest with no item recorded starts at the giver.
+	func trackTap(_ key: String) {
+		let k = questMarkKinds(key)
+		if trackKey != key {
+			guard k.item || k.giver else { return }
+			trackGiver = !k.item
+			trackKey = key
+		} else if !trackGiver && k.giver {
+			trackGiver = true
+		} else {
+			trackStop()
+			return
+		}
+		Haptics.tap(.light)
+		trackPoll()
+	}
+
+	func trackStop() {
+		trackKey = nil
+		trackGiver = false
+		track = nil
+	}
+
+	/// the arrow, from where you stand to the nearest record (every poll)
+	func trackPoll() {
+		guard let key = trackKey else { if track != nil { track = nil }; return }
+		let kind = trackGiver ? "giver" : "item"
+		let marks = questMarks.filter { $0.questKey == key && $0.kind == kind }
+		guard let first = marks.first else { trackStop(); return }
+		func json(_ p: UnsafePointer<CChar>?) -> [String: Any]? {
+			guard let p, let d = String(cString: p).data(using: .utf8) else { return nil }
+			return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
+		}
+		// the giver's own tile when they were selected, else where the recorder stood
+		let spots = marks.map { (x: $0.npcX ?? $0.x, y: $0.npcY ?? $0.y) }
+		var dist = -1, angle = track?.key == key ? track?.angle ?? 0 : 0
+		if gameVisible, let me = json(ui_where()), me["x"] != nil {
+			let mx = int(me["x"]), my = int(me["y"])
+			let best = spots.min { max(abs($0.x - mx), abs($0.y - my)) < max(abs($1.x - mx), abs($1.y - my)) }!
+			if let g = json(ui_guide(Int32(best.x), Int32(best.y))), g["d"] != nil {
+				dist = int(g["d"]); angle = Double(int(g["a"]))
+			}
+		}
+		let t = QuestTrack(key: key, giver: trackGiver, title: first.who.isEmpty ? first.place : first.who,
+				   dist: dist, angle: angle, next: !trackGiver && questMarkKinds(key).giver)
+		if t != track { track = t }
+	}
+
+	/// The login screen's Import quest data: someone's Export quest data file, added to these
+	/// (records already here are left out).
+	func importQuestMarks() {
+		Files.shared.pickData { [weak self] data in
+			guard let self else { return }
+			struct Export: Decodable { let marks: [QuestMark] }
+			let dec = GameModel.questCoder.1
+			guard let data, let list = (try? dec.decode(Export.self, from: data))?.marks ?? (try? dec.decode([QuestMark].self, from: data)) else {
+				if data != nil { self.questImportNote = "That file isn't quest data." }
+				return
+			}
+			func sig(_ mk: QuestMark) -> String { "\(mk.kind)|\(mk.questKey)|\(mk.x)|\(mk.y)|\(mk.npc ?? "")" }
+			var ids = Set(self.questMarks.map(\.id)), sigs = Set(self.questMarks.map(sig))
+			var add: [QuestMark] = []
+			for mk in list where !ids.contains(mk.id) && !sigs.contains(sig(mk)) {
+				add.append(mk); ids.insert(mk.id); sigs.insert(sig(mk))
+			}
+			self.questMarks += add
+			let dup = list.count - add.count
+			self.questImportNote = "Imported \(add.count) quest location\(add.count == 1 ? "" : "s")" + (dup > 0 ? " (\(dup) already here)." : ".")
+		}
+	}
 
 	/// The login screen's Export quest data: every record as one JSON file, through the share sheet.
 	func exportQuestMarks() {

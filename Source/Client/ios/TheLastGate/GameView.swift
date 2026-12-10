@@ -286,6 +286,7 @@ struct ChipsView: View {
 
 	var body: some View {
 		VStack(alignment: .leading, spacing: 5) {
+			if let t = m.track { TrackChip(t: t) }
 			if st.targetNr != 0 {
 				HStack(spacing: 6) {
 					// look at them, wherever they've run to
@@ -316,6 +317,45 @@ struct ChipsView: View {
 				}
 			}
 		}
+	}
+}
+
+/// The quest guide's arrow (the Quests tab's Track): which way the quest's item, then its giver, is.
+/// A tap goes on to the giver (or stops, at the giver); ✕ stops.
+struct TrackChip: View {
+	@EnvironmentObject var m: GameModel
+	let t: QuestTrack
+
+	var body: some View {
+		let here = t.dist >= 0 && t.dist <= 1
+		let color = t.giver ? Color(hex: 0x8fd47a) : Color(hex: 0x8fb4ff)
+		HStack(spacing: 6) {
+			Button { m.trackTap(t.key) } label: {
+				HStack(spacing: 6) {
+					if here {
+						Text("✓").font(.system(size: 15, weight: .bold)).foregroundColor(color).frame(width: 20)
+					} else {
+						Image(systemName: "location.north.fill").font(.system(size: 15, weight: .bold)).foregroundColor(color)
+							.rotationEffect(.degrees(t.angle)).frame(width: 20, height: 20)
+							.opacity(t.dist < 0 ? 0.3 : 1)
+					}
+					VStack(alignment: .leading, spacing: 0) {
+						Text((t.giver ? "Giver · " : "Item · ") + t.title).bold().lineLimit(1)
+						Text(here ? (t.giver ? "You're there" : t.next ? "You're there · tap for the giver" : "You're there")
+						     : t.dist < 0 ? "…" : "\(t.dist) step\(t.dist == 1 ? "" : "s") away" + (t.next ? " · tap for the giver" : ""))
+							.font(.system(size: 11)).foregroundColor(Theme.dim).lineLimit(1)
+					}
+				}
+			}
+			.buttonStyle(.plain)
+			Button { m.trackStop() } label: { Text("✕").font(.system(size: 15)).padding(.horizontal, 4) }
+				.accessibilityLabel("Stop tracking")
+		}
+		.font(.system(size: 13))
+		.foregroundColor(Theme.text)
+		.padding(.leading, 8).padding(.trailing, 6).padding(.vertical, 4)
+		.background(Capsule().fill(Color(hex: 0x14121a).opacity(0.85)))
+		.overlay(Capsule().stroke(color.opacity(0.8)))
 	}
 }
 

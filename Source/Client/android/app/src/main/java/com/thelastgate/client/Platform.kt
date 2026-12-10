@@ -136,7 +136,25 @@ object Files {
 		a.openDocument.launch(arrayOf("*/*"))
 	}
 
+	/** a file's contents, picked by the player (the login screen's Import quest data); null: cancelled */
+	private var pickDone: ((ByteArray?) -> Unit)? = null
+	fun pickData(done: (ByteArray?) -> Unit) {
+		val a = MainActivity.instance
+		if (a == null || pickDest != null || pickDone != null) { done(null); return }
+		pickDone = done
+		a.openDocument.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+	}
+
 	fun picked(uri: Uri?) {
+		pickDone?.let { done ->
+			pickDone = null
+			val a = MainActivity.instance
+			val data = if (uri != null && a != null) {
+				try { a.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0) } catch (e: Exception) { ByteArray(0) }
+			} else null
+			done(data)
+			return
+		}
 		val dest = pickDest ?: return
 		pickDest = null
 		var ok = false

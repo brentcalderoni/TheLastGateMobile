@@ -442,6 +442,18 @@ final class Files: NSObject, UIDocumentPickerDelegate {
 		}
 	}
 
+	/// a file's contents, picked by the player (the login screen's Import quest data); nil: cancelled
+	func pickData(_ done: @escaping @MainActor (Data?) -> Void) {
+		let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.json, .plainText, .data], asCopy: true)
+		picker.allowsMultipleSelection = false
+		present(picker) { urls in
+			guard let url = urls?.first else { done(nil); return }
+			let d = try? Data(contentsOf: url)
+			try? FileManager.default.removeItem(at: url)
+			done(d ?? Data())
+		}
+	}
+
 	func export(_ file: URL, as name: String) {
 		guard let copy = tempCopy(of: file, named: name) else { return }
 		let picker = UIDocumentPickerViewController(forExporting: [copy], asCopy: true)

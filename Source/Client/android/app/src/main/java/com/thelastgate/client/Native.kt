@@ -33,6 +33,8 @@ object Native {
 	@JvmStatic external fun uiQuests(): String?
 	/** where you stand and the selected character's tile: {"x","y","t","tx","ty"} (the quest location log) */
 	@JvmStatic external fun uiWhere(): String?
+	/** the quest guide's arrow to a world tile: {"d": tiles, "a": degrees clockwise from up on the screen} */
+	@JvmStatic external fun uiGuide(x: Int, y: Int): String?
 	@JvmStatic external fun uiSay(text: String)
 	@JvmStatic external fun uiMacro(who: Int, unselect: Int, skills: String)
 	@JvmStatic external fun uiBuffgear(on: Int, sets: String)

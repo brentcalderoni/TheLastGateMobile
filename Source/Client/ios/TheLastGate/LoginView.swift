@@ -211,17 +211,24 @@ struct LoginView: View {
 
 	/// the quest locations recorded in the Quests tab (its Record switch), for the quest guide:
 	/// shared as one JSON file (GameModel.exportQuestMarks)
+	/// and someone else's added (GameModel.importQuestMarks), for the Quests tab's Track
 	private var questButtons: some View {
 		let n = m.questMarks.count
-		return HStack(spacing: 8) {
-			wide(n > 0 ? "Export quest data (\(n))" : "Export quest data") { m.exportQuestMarks() }
-				.disabled(n == 0).opacity(n == 0 ? 0.5 : 1)
-			if n > 0 {
-				wide("Clear") { confirmClear = true }
-					.frame(maxWidth: 110)
-					.confirmationDialog("Delete all \(n) recorded quest locations?", isPresented: $confirmClear, titleVisibility: .visible) {
-						Button("Delete", role: .destructive) { m.clearQuestMarks() }
-					}
+		return VStack(spacing: 6) {
+			HStack(spacing: 8) {
+				wide("Import quest data") { m.questImportNote = nil; m.importQuestMarks() }
+				wide(n > 0 ? "Export quest data (\(n))" : "Export quest data") { m.exportQuestMarks() }
+					.disabled(n == 0).opacity(n == 0 ? 0.5 : 1)
+				if n > 0 {
+					wide("Clear") { confirmClear = true }
+						.frame(maxWidth: 90)
+						.confirmationDialog("Delete all \(n) recorded quest locations?", isPresented: $confirmClear, titleVisibility: .visible) {
+							Button("Delete", role: .destructive) { m.clearQuestMarks() }
+						}
+				}
+			}
+			if let note = m.questImportNote {
+				Text(note).font(.system(size: 12)).foregroundColor(Theme.dim)
 			}
 		}
 	}

@@ -1367,11 +1367,29 @@ struct QuestsView: View {
 				if !unknown { reward(q) }
 			}
 			if m.questRecord { recordButtons(q) }
+			trackButton(q)
 		}
 		.padding(.horizontal, 10).padding(.vertical, 7)
 		.background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0x1a1720)))
 		.overlay(RoundedRectangle(cornerRadius: 9).stroke(q.repeatable ? Color(hex: 0xffae5c).opacity(0.45) : Color(hex: 0x2e2a22)))
 		.opacity(above ? 0.6 : 1)
+	}
+
+	/// Track: the arrow on the map points at the quest's item, Track again at its giver, again it stops
+	/// (only for a quest with recorded locations: Record, or Import quest data on the login screen)
+	@ViewBuilder private func trackButton(_ q: Quest) -> some View {
+		let key = QuestMark.key(q), k = m.questMarkKinds(key)
+		if k.item || k.giver {
+			let on = m.trackKey == key
+			let label = !on ? "🧭 Track" + (k.item ? "" : " giver")
+				: m.trackGiver ? "🧭 Giver · tap to stop"
+				: k.giver ? "🧭 Item · tap for the giver" : "🧭 Item · tap to stop"
+			HStack(spacing: 6) {
+				SmallButton(label: label, primary: on) { m.trackTap(key) }
+				Spacer(minLength: 0)
+			}
+			.padding(.top, 2)
+		}
 	}
 
 	/// the Record switch's buttons: save where you stand as this quest's giver / item (GameModel.recordQuest)
