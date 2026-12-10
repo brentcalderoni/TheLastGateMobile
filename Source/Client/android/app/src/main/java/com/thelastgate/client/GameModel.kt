@@ -49,7 +49,7 @@ enum class Op(val v: Int) {
 	BUTTON(11), MODE(12), UNTARGET(13), ATTRINFO(14), KEY(15),
 	SHOP(16), DEPOT(17), DEPOT_PAGE(18), QSHOP(19), SHOP_CLOSE(20), NOTE(21), PENTS(22), XUSE(23), WPS(24),
 	WPS_CLOSE(25), SELECT_GC(26), PENT(27), QUESTS(28), MAP_LOCK(29), META(30), LOOK_CHAR(31),
-	SMITH(32), SMITH_PUT(33)
+	SMITH(32), SMITH_PUT(33), POLES(34)
 }
 
 /** A_NOTE buttons */
@@ -292,7 +292,7 @@ data class QuestMark(
 
 	companion object {
 		fun key(rank: String, who: String, place: String, reward: String) = listOf(rank, who, place, reward).joinToString("|")
-		fun key(q: Quest) = key(q.rankName, if (q.kind == Quest.Kind.UNKNOWN) "" else q.who, q.place, q.reward)
+		fun key(q: Quest) = q.target.key
 
 		fun fromJson(o: JSONObject) = QuestMark(
 			id = o.optString("id").ifEmpty { UUID.randomUUID().toString().uppercase() }, kind = o.optString("kind"),
@@ -312,12 +312,70 @@ data class QuestMark(
 /** The quest guide's arrow (the Quests tab's Track): which way to go for a quest's item (through its
  *  steps, if it has any: a hole, a door...), then its giver, from the recorded locations (QuestMark).
  *  Of several records of the same kind (and step), the nearest is the one pointed at. */
+/** What a QuestMark is for: a quest (Quest.target), or a pole or a Seyan shrine (Spot.target). */
+data class MarkTarget(val rank: String, val who: String, val place: String, val reward: String) {
+	val key: String get() = QuestMark.key(rank, who, place, reward)
+}
+
+val Quest.target: MarkTarget get() = MarkTarget(rankName, if (kind == Quest.Kind.UNKNOWN) "" else who, place, reward)
+
+/** A pole or a Seyan shrine, from the Poles and Shrines tabs (mobile_ui.c: ui_poles): somewhere to reach
+ *  once. The guide's records for it (QuestMark) are "step"s on the way and an "item", the spot itself;
+ *  their quest is rank "Pole" / "Shrine", place its area, reward which of the area's poles (the
+ *  server's order: "1", "2"...; "R1"... a rebirth pole; "" a shrine). */
+data class Spot(
+	val id: Int,
+	val pole: Boolean,	// else a shrine
+	val area: String,
+	val exp: Int,	// a pole's exp, 0 once reached (and for a rebirth pole)
+	val reached: Boolean,
+	val rebirth: Boolean,
+	val nth: String,
+) {
+	val target: MarkTarget get() = MarkTarget(if (pole) "Pole" else "Shrine", "", area, nth)
+}
+
+data class PoleFind(val id: Int, val shrine: Boolean, val x: Int, val y: Int)
+
+/** ui_poles: the server's poles (all of them, those you reached marked) and the Seyan shrines */
+data class PoleList(
+	val seq: Int = 0,
+	val poles: List<Spot> = emptyList(),
+	val seyan: Int = -1,	// -1 not known yet, 0 not a Seyan'du (no shrine list), 1
+	val shrines: List<Spot> = emptyList(),
+	val state: Int = 0,	// 2 read, 3 the server didn't answer
+	/** the latest find (a new pole / shrine's message) this list was read after: GameModel.notePoleRead */
+	val find: PoleFind? = null,
+) {
+	companion object {
+		fun parse(json: String): PoleList? {
+			val o = obj(json) ?: return null
+			val count = HashMap<String, Int>()
+			val poles = arr(o.opt("poles")).mapIndexed { i, e ->
+				val a = arr(e); val area = str(a.getOrNull(0)); val rb = int(a.getOrNull(3)) != 0
+				val k = (if (rb) "R" else "") + area
+				val c = (count[k] ?: 0) + 1
+				count[k] = c
+				Spot(i, true, area, int(a.getOrNull(1)), int(a.getOrNull(2)) != 0, rb, (if (rb) "R" else "") + c)
+			}
+			val shrines = arr(o.opt("shrines")).mapIndexed { i, e ->
+				val a = arr(e)
+				Spot(i, false, str(a.getOrNull(0)), 0, int(a.getOrNull(1)) != 0, false, "")
+			}
+			val f = ints(o.opt("find"))
+			return PoleList(int(o.opt("seq")), poles, int(o.opt("seyan")), shrines, int(o.opt("st")),
+				if (f.size == 4) PoleFind(f[0], f[1] != 0, f[2], f[3]) else null)
+		}
+	}
+}
+
 data class QuestTrack(
 	val key: String,	// QuestMark.questKey
 	val giver: Boolean,	// pointing at the giver, else at the item or a step on the way
 	val step: Int,	// the step pointed at, 1 first; 0 the item / giver itself
 	val steps: Int,	// how many steps the item has
-	val title: String,	// whose quest (the giver, or the place for an undiscovered one)
+	val title: String,	// whose quest (the giver, or the place for an undiscovered one; a pole's / shrine's area)
+	val what: String,	// what the item is: "Item", or "Pole" / "Shrine"
 	val dist: Int,	// tiles away, -1 not known
 	val angle: Float,	// on the screen, degrees clockwise from straight up
 	val next: Boolean,	// Track again goes on to the giver (at the item; else it stops)
@@ -403,6 +461,8 @@ data class GameState(
 	 *  1 saving / 2 in the buff gear to cast / 0] (mobile_ui.c put_buffgear) */
 	val bgear: List<Int>? = null,
 	val bgearSets: String = "",	// the two sets' sprites, for the app to keep ("" none known)
+	// the poles and shrines (ui_poles), the same way
+	val poleState: Int = 0, val poleSeq: Int = 0,
 	val bsPoints: Int = 0, val contractPoints: Int = 0,	// Black Stronghold points, contract (Osiris) points
 	val shrine: Boolean = false,	// facing the gods' shrine: bag items can be donated
 	// /fightback and /spellignore: 1 on, 0 off, -1 not known yet (read from the server's replies)
@@ -496,6 +556,7 @@ data class GameState(
 				questState = qs.getOrNull(0) ?: 0, questSeq = qs.getOrNull(1) ?: 0,
 				bgear = (o.opt("bgear") as? JSONArray)?.let { ints(it) },
 				bgearSets = str(o.opt("bgear_sets")),
+				poleState = ints(o.opt("poles")).getOrNull(0) ?: 0, poleSeq = ints(o.opt("poles")).getOrNull(1) ?: 0,
 				bsPoints = ints(o.opt("bsos")).getOrNull(0) ?: 0, contractPoints = ints(o.opt("bsos")).getOrNull(1) ?: 0,
 				rank = str(o.opt("rank")), rankSprite = int(o.opt("rank_spr")), rankNext = int(o.opt("rank_next")),
 				rankFrom = int(o.opt("rank_from")), rankTo = int(o.opt("rank_to")),
@@ -1034,6 +1095,13 @@ object GameModel {
 	var heroTab by mutableStateOf(0)
 	/** the quests you haven't done (the Quests tab), as of the last read */
 	var quests by mutableStateOf(QuestList()); private set
+	/** the poles and Seyan shrines (the Poles and Shrines tabs), as of the last read */
+	var poles by mutableStateOf(PoleList()); private set
+	/** the Poles and Shrines tabs' Show reached; remembered */
+	private var _showReached by mutableStateOf<Boolean?>(null)
+	var showReached: Boolean
+		get() = _showReached ?: Prefs.p.getBoolean("showReached", false).also { _showReached = it }
+		set(v) { _showReached = v; Prefs.p.edit().putBoolean("showReached", v).apply() }
 	/** the Quests tab's Record switch: each quest shows buttons that save where its giver / item is; remembered */
 	private var _questRecord by mutableStateOf<Boolean?>(null)
 	var questRecord: Boolean
@@ -1212,6 +1280,13 @@ object GameModel {
 				st = s
 				buffGearSync(s)
 				if (s.questSeq != quests.seq) Native.uiQuests()?.let { QuestList.parse(it) }?.let { quests = it }
+				if (s.poleSeq != poles.seq) Native.uiPoles()?.let { PoleList.parse(it) }?.let { poles = it; notePoleRead(it) }
+				// at login: the poles read once, quietly, as the starting point finds are told from (notePoleRead)
+				if (poleBaseAsked != s.name && s.name.isNotEmpty()) {
+					poleBaseAsked = s.name
+					poleBaseRead = null
+					q(Op.POLES, 2)
+				}
 				// looked at someone: show them in the Look panel
 				val seq = s.lookInfo.seq
 				val seen = lookSeen
@@ -1851,21 +1926,24 @@ object GameModel {
 	}
 
 	/** how many records of a kind ("giver", "item", "step") a quest has */
-	fun questMarkCount(q: Quest, kind: String): Int {
-		val k = QuestMark.key(q)
+	fun questMarkCount(q: Quest, kind: String): Int = markCount(q.target, kind)
+	fun markCount(t: MarkTarget, kind: String): Int {
+		val k = t.key
 		return questMarks.count { it.kind == kind && it.questKey == k }
 	}
 
 	/** The Record buttons: save where you stand (and who you have selected) as this quest's giver,
 	 *  its item, or the next step on the way to the item. */
-	fun recordQuest(q: Quest, kind: String) {
+	fun recordQuest(q: Quest, kind: String) = recordMark(q.target, kind)
+	/** the same for a pole or a shrine (Spot.target): "item" is the spot itself */
+	fun recordMark(q: MarkTarget, kind: String) {
 		val o = Native.uiWhere()?.let { try { JSONObject(it) } catch (e: Exception) { null } }
 		if (o == null || !o.has("x")) { showHint("Can't tell where you are"); return }
 		val npc = o.optString("t"); val seen = npc.isNotEmpty() && kind != "step"
-		val k = QuestMark.key(q)
+		val k = q.key
 		val step = if (kind == "step") (questMarks.filter { it.questKey == k }.mapNotNull { it.step }.maxOrNull() ?: 0) + 1 else null
 		val mark = QuestMark(
-			kind = kind, rank = q.rankName, who = if (q.kind == Quest.Kind.UNKNOWN) "" else q.who,
+			kind = kind, rank = q.rank, who = q.who,
 			place = q.place, reward = q.reward, x = o.optInt("x"), y = o.optInt("y"),
 			npc = if (seen) npc else null, npcX = if (seen) o.optInt("tx") else null, npcY = if (seen) o.optInt("ty") else null,
 			character = st?.name ?: "", time = QuestMark.now(), step = step,
@@ -1873,12 +1951,14 @@ object GameModel {
 		changeQuestMarks(questMarks + mark)
 		Haptics.tap()
 		val at = if (seen) "$npc at ${mark.npcX}, ${mark.npcY}" else "${mark.x}, ${mark.y}"
-		showHint(if (kind == "step") "Step $step to the item saved: $at" else "${if (kind == "item") "Item" else "Giver"} saved: $at")
+		val what = if (q.rank == "Pole" || q.rank == "Shrine") q.rank else "Item"
+		showHint(if (kind == "step") "Step $step to the ${what.lowercase()} saved: $at" else "${if (kind == "item") what else "Giver"} saved: $at")
 	}
 
 	/** takes back the latest record for this quest */
-	fun undoQuestMark(q: Quest) {
-		val k = QuestMark.key(q)
+	fun undoQuestMark(q: Quest) = undoMark(q.target)
+	fun undoMark(t: MarkTarget) {
+		val k = t.key
 		val i = questMarks.indexOfLast { it.questKey == k }
 		if (i < 0) return
 		val gone = questMarks[i]
@@ -1887,6 +1967,40 @@ object GameModel {
 	}
 
 	fun clearQuestMarks() { changeQuestMarks(emptyList()); trackStop() }
+
+	// ---------------------------------------------------------------- auto recording of poles and shrines
+
+	private var poleBaseAsked: String? = null	// the character the login read was asked for
+	private var poleBaseRead: String? = null	// the character a read has finished for since: finds count from then on
+	private var poleFindSeen = 0	// the last find handled (mobile_ui.c find ids start over each run, as this does)
+
+	/** Every finished read of the poles: what's reached is kept per character ("poleBase.<name>"). The first
+	 *  read after login (the quiet one) only sets that starting point and never records anything. A later read
+	 *  after a find (a new pole's or shrine's message, mobile_ui.c pole_found) records the one pole or
+	 *  shrine that turned reached since the last read where you stood when you found it, as Here does;
+	 *  none or several (played elsewhere since) and nothing is recorded. Neither is a spot already recorded. */
+	private fun notePoleRead(pl: PoleList) {
+		val name = st?.name ?: return
+		if (pl.state != 2 || name.isEmpty()) return
+		val reached = pl.poles.filter { it.reached }.map { it.target.key } +
+			(if (pl.seyan == 1) pl.shrines.filter { it.reached }.map { it.target.key } else emptyList())
+		val k = "poleBase." + name
+		val base = if (poleBaseRead == name && Prefs.p.contains(k)) Prefs.p.getStringSet(k, emptySet())!!.toSet() else null
+		Prefs.p.edit().putStringSet(k, reached.toSet()).apply()
+		poleBaseRead = name
+		val f = pl.find ?: return
+		if (f.id == poleFindSeen) return
+		poleFindSeen = f.id
+		if (base == null) return
+		val new = (if (f.shrine) pl.shrines else pl.poles).filter { it.reached && it.target.key !in base }
+		if (new.size != 1) return
+		val spot = new[0]; val t = spot.target
+		if (markCount(t, "item") > 0) return
+		val mark = QuestMark(kind = "item", rank = t.rank, who = t.who, place = t.place, reward = t.reward, x = f.x, y = f.y,
+			npc = null, npcX = null, npcY = null, character = name, time = QuestMark.now())
+		changeQuestMarks(questMarks + mark)
+		showHint("📍 ${t.rank} recorded: ${spot.area} at ${f.x}, ${f.y}")
+	}
 
 	/** the records for a quest: of its item, of its giver */
 	fun questMarkKinds(key: String): Pair<Boolean, Boolean> {
@@ -1986,7 +2100,7 @@ object GameModel {
 		}
 		val first = marks.firstOrNull { it.kind != "step" } ?: marks[0]
 		val t = QuestTrack(key, trackGiver, if (onStep) trackStep + 1 else 0, max(route.size - 1, 0),
-			first.who.ifEmpty { first.place }, dist, angle, !trackGiver && !onStep && givers.isNotEmpty(), me, points)
+			first.who.ifEmpty { first.place }, if (first.rank == "Pole" || first.rank == "Shrine") first.rank else "Item", dist, angle, !trackGiver && !onStep && givers.isNotEmpty(), me, points)
 		if (t != track) track = t
 	}
 

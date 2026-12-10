@@ -1002,9 +1002,10 @@ struct HeroSheet: View {
 	var body: some View {
 		VStack(spacing: 8) {
 			HStack(spacing: 0) {
-				ForEach(Array(["Stats", "Combat", "Quests"].enumerated()), id: \.offset) { i, name in
+				ForEach(Array(["Stats", "Combat", "Quests", "Poles", "Shrines"].enumerated()), id: \.offset) { i, name in
 					Button { m.heroTab = i } label: {
-						Text(name).font(.system(size: 14, weight: m.heroTab == i ? .semibold : .regular))
+						Text(name).font(.system(size: 13, weight: m.heroTab == i ? .semibold : .regular))
+							.lineLimit(1).minimumScaleFactor(0.8)
 							.foregroundColor(m.heroTab == i ? Theme.accent : Theme.text)
 							.frame(maxWidth: .infinity).padding(.vertical, 7)
 							.background(m.heroTab == i ? Color(hex: 0x5b4d2a) : Theme.button)
@@ -1016,6 +1017,8 @@ struct HeroSheet: View {
 			switch m.heroTab {
 			case 1: CombatView(st: st)
 			case 2: QuestsView(st: st)
+			case 3: SpotsView(st: st, shrines: false)
+			case 4: SpotsView(st: st, shrines: true)
 			default: stats
 			}
 		}
@@ -1423,6 +1426,126 @@ struct QuestsView: View {
 			.padding(.horizontal, 7).padding(.vertical, 2)
 			.background(Capsule().fill(color.opacity(0.12)))
 			.overlay(Capsule().stroke(color.opacity(0.35)))
+	}
+
+	private func tag(_ text: String, _ color: Color) -> some View {
+		Text(text).font(.system(size: 9, weight: .bold)).foregroundColor(color)
+			.padding(.horizontal, 5).padding(.vertical, 1)
+			.overlay(Capsule().stroke(color.opacity(0.6)))
+	}
+}
+
+/// The Poles and Shrines tabs: the server's exp poles (/allpoles) or the Shrines of Kwai (Seyan'du only),
+/// which you have reached, and as in the Quests tab, Record (the way in and the spot itself, for the
+/// guide) and Track (GameModel.recordMark, trackTap). The records go with the quests' (QuestMark).
+struct SpotsView: View {
+	@EnvironmentObject var m: GameModel
+	let st: GameState
+	let shrines: Bool
+
+	private var loading: Bool { st.poleState == 1 }
+	private var what: String { shrines ? "shrine" : "pole" }
+
+	var body: some View {
+		let pl = m.poles
+		let all = shrines ? pl.shrines : pl.poles
+		let known = pl.seq > 0 && (!shrines || pl.seyan == 1)	// whether "reached" means anything
+		let left = all.filter { !$0.reached }.count
+		let shown = known && !m.showReached ? all.filter { !$0.reached } : all
+		ScrollView {
+			VStack(alignment: .leading, spacing: 6) {
+				HStack {
+					if pl.seq <= 0 {
+						ProgressView().tint(Theme.accent).scaleEffect(0.8)
+						Text("Asking the gods…").font(.system(size: 13)).foregroundColor(Theme.dim)
+					} else if known {
+						Text("\(left)").bold().foregroundColor(Theme.accent).font(.system(size: 14))
+							+ Text(" of \(all.count) \(what)s left").font(.system(size: 14))
+					} else {
+						Text("\(all.count) \(what)s").font(.system(size: 14))
+					}
+					Spacer()
+					if loading && pl.seq > 0 { ProgressView().tint(Theme.accent).scaleEffect(0.7) }
+					SmallButton(label: "📝 Record", primary: m.questRecord) { m.questRecord.toggle() }
+					SmallButton(label: "↻", enabled: !loading) { m.q(.poles, 1) }
+				}
+				if known {
+					HStack {
+						SmallButton(label: m.showReached ? "✓ Showing reached" : "Show reached", primary: m.showReached) { m.showReached.toggle() }
+						Spacer()
+					}
+				}
+				if m.questRecord {
+					Text("Recording for the guide: stand at the \(what) and tap Here. If it takes a hole, a door or the like to reach, tap Step at each, in order, on the way. Export it all from the login screen.")
+						.font(.system(size: 11)).foregroundColor(Theme.dim)
+				}
+				if st.poleState == 3 {
+					Text("The server didn't answer. Try ↻.").font(.system(size: 12)).foregroundColor(Theme.bad)
+				}
+				if shrines && pl.seq > 0 && pl.seyan == 0 {
+					Text("Only a Seyan'du can use the Shrines of Kwai. The list is here to record and track them.")
+						.font(.system(size: 12)).foregroundColor(Theme.dim)
+				}
+				if known && left == 0 && !all.isEmpty {
+					Text("🏆 You've reached every \(what).").font(.system(size: 13)).foregroundColor(Theme.good).padding(.vertical, 12)
+				}
+				ForEach(shown) { row($0) }
+				if !shrines && pl.seq > 0 {
+					Text("In the server's order, by exp.\(pl.poles.contains { $0.rebirth } ? " Rebirth poles give no exp." : "")")
+						.font(.system(size: 11)).foregroundColor(Theme.dim).padding(.top, 6)
+				}
+			}
+		}
+		.onAppear { m.q(.poles) }
+	}
+
+	private func row(_ p: Spot) -> some View {
+		VStack(alignment: .leading, spacing: 4) {
+			HStack(alignment: .firstTextBaseline, spacing: 6) {
+				Text(p.area).font(.system(size: 14, weight: .semibold)).foregroundColor(p.reached ? Theme.dim : Theme.text).lineLimit(1)
+				if p.rebirth { tag("REBIRTH", Color(hex: 0xd08cff)) }
+				Spacer(minLength: 4)
+				if p.reached {
+					Text("✓ reached").font(.system(size: 12, weight: .medium)).foregroundColor(Theme.good)
+				} else if p.exp > 0 {
+					Text("\(p.exp.formatted()) exp").font(.system(size: 12, weight: .medium)).foregroundColor(Theme.accent)
+				}
+			}
+			if m.questRecord { recordButtons(p) }
+			trackButton(p)
+		}
+		.padding(.horizontal, 10).padding(.vertical, 7)
+		.background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0x1a1720)))
+		.overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(hex: 0x2e2a22)))
+		.opacity(p.reached ? 0.6 : 1)
+	}
+
+	/// Track: the arrow points the way (step by step) to it; tap again to stop
+	@ViewBuilder private func trackButton(_ p: Spot) -> some View {
+		let key = p.target.key
+		if m.questMarkKinds(key).item {
+			let on = m.trackKey == key
+			let t = on ? m.track : nil
+			let label = !on ? "🧭 Track" : (t?.step ?? 0) > 0 ? "🧭 Step \(t!.step) of \(t!.steps) · tap to skip" : "🧭 \(what.capitalized) · tap to stop"
+			HStack(spacing: 6) {
+				SmallButton(label: label, primary: on) { m.trackTap(key) }
+				Spacer(minLength: 0)
+			}
+			.padding(.top, 2)
+		}
+	}
+
+	/// Record's buttons: a step on the way, the spot itself, and take back the last one
+	private func recordButtons(_ p: Spot) -> some View {
+		let t = p.target
+		let here = m.markCount(t, kind: "item"), steps = m.markCount(t, kind: "step")
+		return HStack(spacing: 6) {
+			SmallButton(label: "🪜 Step" + (steps > 0 ? " · \(steps)" : ""), primary: steps > 0) { m.recordMark(t, kind: "step") }
+			SmallButton(label: "📍 Here" + (here > 0 ? " · \(here)" : ""), primary: here > 0) { m.recordMark(t, kind: "item") }
+			Spacer(minLength: 0)
+			if here + steps > 0 { SmallButton(label: "↶") { m.undoMark(t) } }
+		}
+		.padding(.top, 2)
 	}
 
 	private func tag(_ text: String, _ color: Color) -> some View {

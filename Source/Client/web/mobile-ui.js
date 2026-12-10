@@ -31,7 +31,7 @@
 	var A = { MAP: 1, INV: 2, WORN: 3, GOLD: 4, TRASH: 5, GEARSWAP: 6, STAT: 7, UPDATE: 8, SKILL: 9, XBUTTON: 10,
 		  BUTTON: 11, MODE: 12, UNTARGET: 13, ATTRINFO: 14, KEY: 15, SHOP: 16, DEPOT: 17, DEPOTPAGE: 18, QSHOP: 19,
 		  SHOPCLOSE: 20, NOTE: 21, PENTS: 22, XUSE: 23, WPS: 24, WPSCLOSE: 25, SELECTGC: 26, PENT: 27,
-		  QUESTS: 28, MAPLOCK: 29, META: 30, LOOKCHAR: 31, SMITH: 32, SMITHPUT: 33 };
+		  QUESTS: 28, MAPLOCK: 29, META: 30, LOOKCHAR: 31, SMITH: 32, SMITHPUT: 33, POLES: 34 };
 	// A_SMITH: on a blacksmith slot or button
 	var SMA = { PUT: 0, LOOK: 1, TAKEBACK: 2 };
 	var IA = { USE: 0, TAKE: 1, LOOK: 2, SPLIT_SELL: 3, SHORTCUT: 4, DONATE: 5 };
@@ -576,7 +576,7 @@
 		}
 		if (!isOpen(name)) opened.push(name);
 		if (name === 'guide') loadGuide(guideTopic().cmd);
-		if (name === 'hero') { q(A.PENTS); if (heroTab === 1) q(A.META); if (heroTab === 2) q(A.QUESTS); }
+		if (name === 'hero') { q(A.PENTS); if (heroTab === 1) q(A.META); if (heroTab === 2) q(A.QUESTS); if (heroTab >= 3) q(A.POLES); }
 		renderAll();
 		var s = sheetEl(name);
 		if (s) raise(s);
@@ -1849,13 +1849,19 @@
 			case 'update': q(A.UPDATE); break;
 			case 'tree': q(A.BUTTON, 47); break;
 			case 'attr': q(A.ATTRINFO, v); hint('Description added to the chat'); break;
-			case 'htab': heroTab = v; if (v === 1) q(A.META); if (v === 2) q(A.QUESTS); renderAll(); break;
+			case 'htab': heroTab = v; if (v === 1) q(A.META); if (v === 2) q(A.QUESTS); if (v >= 3) q(A.POLES); renderAll(); break;
 			case 'meta': openMeta = openMeta === v ? -1 : v; renderAll(); break;
 			case 'quests': q(A.QUESTS); break;
 			case 'qrec': qrec = !qrec; store('questRecord', qrec); renderAll(); break;
 			case 'qgiver': case 'qstep': case 'qitem': if (quests.list[v]) recordQuest(quests.list[v], a.slice(1)); renderAll(); break;
 			case 'qundo': if (quests.list[v]) undoMark(quests.list[v]); renderAll(); break;
 			case 'qtrack': if (quests.list[v]) trackTap(qkeyOf(quests.list[v])); renderAll(); break;
+			// the Poles and Shrines tabs (v: index into the tab's list)
+			case 'poles': q(A.POLES, 1); break;
+			case 'preached': showReached = !showReached; store('showReached', showReached); renderAll(); break;
+			case 'pstep': case 'phere': if (spotList()[v]) recordQuest(spotList()[v].target, a === 'pstep' ? 'step' : 'item'); renderAll(); break;
+			case 'pundo': if (spotList()[v]) undoMark(spotList()[v].target); renderAll(); break;
+			case 'ptrack': if (spotList()[v]) trackTap(qkeyOf(spotList()[v].target)); renderAll(); break;
 			case 'speed': q(A.BUTTON, v); break;
 			case 'tog': q(A.BUTTON, v); break;
 			case 'mm': cfg.minimap = !cfg.minimap; store('minimap', cfg.minimap); renderAll(); break;
@@ -2015,9 +2021,10 @@
 	}
 
 	function heroHTML() {
-		var h = '<div class="seg">' + ['Stats', 'Combat', 'Quests'].map(function (n, i) { return btn(n, 'htab', i, { on: heroTab === i }); }).join('') + '</div>';
+		var h = '<div class="seg">' + ['Stats', 'Combat', 'Quests', 'Poles', 'Shrines'].map(function (n, i) { return btn(n, 'htab', i, { on: heroTab === i }); }).join('') + '</div>';
 		if (heroTab === 1) return h + combatHTML();
 		if (heroTab === 2) return h + questsHTML();
+		if (heroTab >= 3) return h + spotsHTML(heroTab === 4);
 		var changed = st.attr.some(function (a) { return a[4]; }) || st.skills.some(function (s) { return s[5]; });
 		h += '<div class="row"><span>Points to spend: <b class="acc">' + num(st.avail) + '</b></span><span class="grow"></span>' + btn('Apply', 'update', null, { pri: true, dis: !changed }) + '</div>';
 		h += '<div class="rank">' + (st.rank_spr ? img(st.rank_spr) : '') + '<div class="grow"><div class="row"><b>' + esc(st.rank) + '</b><span class="grow"></span><small class="dim">' +
@@ -2179,6 +2186,100 @@
 		qd.reward = QREWARDS[r] || r;
 		return qd;
 	}
+	/* The Poles and Shrines tabs (ui_poles), as in the apps (GameModel.swift / .kt: PoleList, Spot;
+	 * Sheets: SpotsView): the server's exp poles or the Shrines of Kwai (Seyan'du only), which you have
+	 * reached, Record (the way in and the spot itself) and Track. A spot's records are a quest's
+	 * ("step"s and an "item"), rank "Pole" / "Shrine", place its area, reward which of the area's
+	 * poles ("1", "2"...; "R1"... a rebirth pole; "" a shrine). */
+	var poles = { seq: 0, poles: [], seyan: -1, shrines: [] };
+	var showReached = !!load('showReached', false);
+	function polesFrom(o) {
+		var count = {};
+		var spot = function (pole, area, exp, reached, rb, nth) {
+			return { area: area, exp: exp, reached: reached, rebirth: rb,
+				target: { rankName: pole ? 'Pole' : 'Shrine', kind: 'spot', who: '', place: area, reward: nth } };
+		};
+		return { seq: o.seq, seyan: o.seyan, state: o.st, find: o.find && o.find.length === 4 ? { id: o.find[0], shrine: !!o.find[1], x: o.find[2], y: o.find[3] } : null,
+			poles: (o.poles || []).map(function (a) {
+				var rb = !!a[3], k = (rb ? 'R' : '') + a[0];
+				count[k] = (count[k] || 0) + 1;
+				return spot(true, a[0], a[1], !!a[2], rb, (rb ? 'R' : '') + count[k]);
+			}),
+			shrines: (o.shrines || []).map(function (a) { return spot(false, a[0], 0, !!a[1], false, ''); }) };
+	}
+	// Auto recording (as GameModel.swift / .kt: notePoleRead): every finished read keeps what's reached, per
+	// character ('poleBase.<name>'). The first read after login (the quiet one) only sets that starting
+	// point and never records anything; a later read after a find (a new pole's or shrine's message, mobile_ui.c
+	// pole_found) records the one pole or shrine that turned reached since, where you stood when you found
+	// it, as Here does. None or several (played elsewhere since), or one already recorded: nothing.
+	var poleBaseAsked = null, poleBaseRead = null, poleFindSeen = 0;	// the character the login read was asked for / a read has finished for since
+	function notePoleRead(pl) {
+		var name = st && st.name;
+		if (pl.state !== 2 || !name) return;
+		var keyOf = function (p) { return qkeyOf(p.target); };
+		var reached = pl.poles.filter(function (p) { return p.reached; }).map(keyOf)
+			.concat(pl.seyan === 1 ? pl.shrines.filter(function (p) { return p.reached; }).map(keyOf) : []);
+		var base = poleBaseRead === name ? load('poleBase.' + name, null) : null;
+		store('poleBase.' + name, reached);
+		poleBaseRead = name;
+		var f = pl.find;
+		if (!f || f.id === poleFindSeen) return;
+		poleFindSeen = f.id;
+		if (!Array.isArray(base)) return;
+		var fresh = (f.shrine ? pl.shrines : pl.poles).filter(function (p) { return p.reached && base.indexOf(keyOf(p)) < 0; });
+		if (fresh.length !== 1) return;
+		var spot = fresh[0], t = spot.target, key = keyOf(spot);
+		if (markCount(key, 'item')) return;
+		qmarks.push({ id: uuid(), kind: 'item', rank: t.rankName, who: t.who, place: t.place, reward: t.reward,
+			x: f.x, y: f.y, character: name, time: isoNow() });
+		saveMarks();
+		hint('📍 ' + t.rankName + ' recorded: ' + spot.area + ' at ' + f.x + ', ' + f.y);
+		renderAll();
+	}
+
+	// what the open tab lists, as its buttons number it
+	function spotList() {
+		var all = heroTab === 4 ? poles.shrines : poles.poles;
+		var known = poles.seq > 0 && (heroTab !== 4 || poles.seyan === 1);
+		return known && !showReached ? all.filter(function (p) { return !p.reached; }) : all;
+	}
+	function spotsHTML(shrines) {
+		var loading = st.poles && st.poles[0] === 1, pl = poles, what = shrines ? 'shrine' : 'pole';
+		var all = shrines ? pl.shrines : pl.poles;
+		var known = pl.seq > 0 && (!shrines || pl.seyan === 1);
+		var left = all.filter(function (p) { return !p.reached; }).length;
+		var h = '<div class="row">' + (pl.seq <= 0 ? '<span class="dim">Asking the gods…</span>' :
+			known ? '<span><b class="acc">' + left + '</b> of ' + all.length + ' ' + what + 's left</span>' : '<span>' + all.length + ' ' + what + 's</span>') +
+			'<span class="grow"></span>' + btn('📝 Record', 'qrec', null, { on: qrec, title: 'Save where ' + what + 's are and the steps on the way, for the guide' }) +
+			btn('↻', 'poles', null, { dis: loading, title: 'Read the list again' }) + '</div>';
+		if (known) h += '<div class="row">' + btn(showReached ? '✓ Showing reached' : 'Show reached', 'preached', null, { on: showReached }) + '</div>';
+		if (qrec) h += '<p class="dim small">Recording for the guide: stand at the ' + what + ' and click Here. If it takes a hole, a door or the like to reach, ' +
+			'click Step at each, in order, on the way. Export it all from the login screen.</p>';
+		if (st.poles && st.poles[0] === 3) h += '<p class="bad small">The server didn\'t answer. Try ↻.</p>';
+		if (shrines && pl.seq > 0 && pl.seyan === 0) h += '<p class="dim small">Only a Seyan\'du can use the Shrines of Kwai. The list is here to record and track them.</p>';
+		if (known && !left && all.length) h += '<p class="good">🏆 You\'ve reached every ' + what + '.</p>';
+		spotList().forEach(function (p, i) {
+			var t = p.target, key = qkeyOf(t), k = markKinds(key);
+			h += '<div class="quest' + (p.reached ? ' above' : '') + '"><div class="row"><b class="' + (p.reached ? 'dim' : '') + '">' + esc(p.area) + '</b>' +
+				(p.rebirth ? '<span class="tag" style="color:#d08cff;border-color:#d08cff99">REBIRTH</span>' : '') + '<span class="grow"></span>' +
+				(p.reached ? '<span class="good small">✓ reached</span>' : p.exp > 0 ? '<span class="acc small">' + num(p.exp) + ' exp</span>' : '') + '</div>';
+			if (qrec) {
+				var s = markCount(key, 'step'), it = markCount(key, 'item');
+				h += '<div class="row wrap qtools">' + btn('🪜 Step' + (s ? ' · ' + s : ''), 'pstep', i, { on: s > 0, title: 'A place on the way (a hole, a door...): record them in order, then the ' + what }) +
+					btn('📍 Here' + (it ? ' · ' + it : ''), 'phere', i, { on: it > 0, title: 'Save where you stand as where the ' + what + ' is' }) +
+					'<span class="grow"></span>' + (s + it ? btn('↶', 'pundo', i, { title: 'Take back the last one' }) : '') + '</div>';
+			}
+			if (k.item) {
+				var on = qtr && qtr.key === key, tr = on ? track : null;
+				h += '<div class="row qtools">' + btn(!on ? '🧭 Track' : tr && tr.step > 0 ? '🧭 Step ' + tr.step + ' of ' + tr.steps + ' · click to skip'
+					: '🧭 ' + (shrines ? 'Shrine' : 'Pole') + ' · click to stop', 'ptrack', i, { on: on }) + '</div>';
+			}
+			h += '</div>';
+		});
+		if (!shrines && pl.seq > 0) h += '<p class="dim small">In the server\'s order, by exp.' + (pl.poles.some(function (p) { return p.rebirth; }) ? ' Rebirth poles give no exp.' : '') + '</p>';
+		return h;
+	}
+
 	function questsHTML() {
 		var loading = st.quests[0] === 1, ql = quests;
 		var h = '<div class="row">' + (ql.seq <= 0 || (loading && !ql.list.length) ? '<span class="dim">Asking the gods…</span>' :
@@ -2770,6 +2871,12 @@
 			var ql = cjson('ui_quests');
 			if (ql) quests = { seq: ql.seq, me: ql.me, list: (ql.list || []).map(quest), contract: ql.contract || null, chal: ql.chal || null };
 		}
+		if (st.poles && st.poles[1] !== poles.seq) {
+			var pl = cjson('ui_poles');
+			if (pl) { poles = polesFrom(pl); notePoleRead(poles); }
+		}
+		// at login: the poles read once, quietly, as the starting point finds are told from (notePoleRead)
+		if (st.name && poleBaseAsked !== st.name) { poleBaseAsked = st.name; poleBaseRead = null; q(A.POLES, 2); }
 		// looked at someone: the look card
 		var seq = st.lk.seq;
 		if (lookSeen != null && seq !== lookSeen && seq) {
@@ -2990,7 +3097,8 @@
 		saveMarks();
 		vibrate(15);
 		var at = seen ? m.npc + ' at ' + m.npcX + ', ' + m.npcY : m.x + ', ' + m.y;
-		hint(kind === 'step' ? 'Step ' + m.step + ' to the item saved: ' + at : (kind === 'item' ? 'Item' : 'Giver') + ' saved: ' + at);
+		var what = x.rankName === 'Pole' || x.rankName === 'Shrine' ? x.rankName : 'Item';
+		hint(kind === 'step' ? 'Step ' + m.step + ' to the ' + what.toLowerCase() + ' saved: ' + at : (kind === 'item' ? what : 'Giver') + ' saved: ' + at);
 	}
 	function undoMark(x) {
 		var key = qkeyOf(x);
@@ -3097,7 +3205,7 @@
 		});
 		var first = marks.filter(function (m) { return m.kind !== 'step'; })[0] || marks[0];
 		var t = { key: key, giver: qtr.giver, step: onStep ? qtr.step + 1 : 0, steps: Math.max(route.length - 1, 0),
-			title: first.who || first.place, dist: dist, angle: angle, next: !qtr.giver && !onStep && givers.length > 0, me: me, points: points };
+			title: first.who || first.place, what: first.rank === 'Pole' || first.rank === 'Shrine' ? first.rank : 'Item', dist: dist, angle: angle, next: !qtr.giver && !onStep && givers.length > 0, me: me, points: points };
 		var was = track;
 		track = t;
 		if (JSON.stringify(was) !== JSON.stringify(t)) {
@@ -3117,7 +3225,7 @@
 			var tail = t.step > 0 ? ' · click to skip' : t.next ? ' · click for the giver' : '';
 			h = '<div class="chip trk" style="--tc:' + c + '"><button class="go" data-c="tnext" title="' + (t.step > 0 ? 'Skip this step' : t.next ? 'On to the giver' : 'Stop') + '">' +
 				(here ? '<span class="ok">✓</span>' : '<svg viewBox="0 0 20 20" style="transform:rotate(' + t.angle + 'deg);opacity:' + (t.dist < 0 ? .3 : 1) + '"><path d="M10 1.6 17.2 18 10 14 2.8 18z"/></svg>') +
-				'<span class="tx"><b>' + esc((t.giver ? 'Giver · ' : t.step > 0 ? 'Step ' + t.step + ' of ' + t.steps + ' · ' : 'Item · ') + t.title) + '</b><small>' +
+				'<span class="tx"><b>' + esc((t.giver ? 'Giver · ' : t.step > 0 ? 'Step ' + t.step + ' of ' + t.steps + ' · ' : t.what + ' · ') + t.title) + '</b><small>' +
 				esc(here ? 'You\'re there' + tail : t.dist < 0 ? '…' : t.dist + ' tile' + (t.dist === 1 ? '' : 's') + ' away' + tail) + '</small></span></button>' +
 				'<button data-c="tstop" title="Stop tracking">✕</button></div>';
 			if (t.me) {

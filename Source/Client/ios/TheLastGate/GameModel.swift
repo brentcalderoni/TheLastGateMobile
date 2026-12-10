@@ -13,7 +13,7 @@ import UIKit
 enum Op: Int32 {
 	case map = 1, inv, worn, gold, trash, gearswap, stat, update, skill, xbutton, button, mode, untarget, attrinfo, key
 	case shop, depot, depotPage, qshop, shopClose, note, pents, xuse, wps, wpsClose, selectGC, pent, quests, mapLock, meta, lookChar
-	case smith, smithPut
+	case smith, smithPut, poles
 }
 
 // A_NOTE buttons
@@ -259,7 +259,64 @@ struct QuestMark: Codable, Identifiable {
 	/// the quest it's for, the same for every record of it
 	var questKey: String { QuestMark.key(rank: rank, who: who, place: place, reward: reward) }
 	static func key(rank: String, who: String, place: String, reward: String) -> String { [rank, who, place, reward].joined(separator: "|") }
-	static func key(_ q: Quest) -> String { key(rank: q.rankName, who: q.kind == .unknown ? "" : q.who, place: q.place, reward: q.reward) }
+	static func key(_ q: Quest) -> String { q.target.key }
+}
+
+/// What a QuestMark is for: a quest (Quest.target), or a pole or a Seyan shrine (Spot.target).
+struct MarkTarget {
+	let rank: String, who: String, place: String, reward: String
+	var key: String { QuestMark.key(rank: rank, who: who, place: place, reward: reward) }
+}
+
+extension Quest {
+	var target: MarkTarget { MarkTarget(rank: rankName, who: kind == .unknown ? "" : who, place: place, reward: reward) }
+}
+
+/// A pole or a Seyan shrine, from the Poles and Shrines tabs (mobile_ui.c: ui_poles): somewhere to reach
+/// once. The guide's records for it (QuestMark) are "step"s on the way and an "item", the spot itself;
+/// their quest is rank "Pole" / "Shrine", place its area, reward which of the area's poles (the
+/// server's order: "1", "2"...; "R1"... a rebirth pole; "" a shrine).
+struct Spot: Identifiable {
+	let id: Int
+	let pole: Bool		// else a shrine
+	let area: String
+	let exp: Int		// a pole's exp, 0 once reached (and for a rebirth pole)
+	let reached: Bool
+	let rebirth: Bool
+	let nth: String
+	var target: MarkTarget { MarkTarget(rank: pole ? "Pole" : "Shrine", who: "", place: area, reward: nth) }
+}
+
+/// ui_poles: the server's poles (all of them, those you reached marked) and the Seyan shrines
+struct PoleList {
+	var seq = 0
+	var poles: [Spot] = []
+	var seyan = -1		// -1 not known yet, 0 not a Seyan'du (no shrine list), 1
+	var shrines: [Spot] = []
+	var state = 0		// 2 read, 3 the server didn't answer
+	/// the latest find (a new pole / shrine's message) this list was read after: GameModel.notePoleRead
+	var find: (id: Int, shrine: Bool, x: Int, y: Int)?
+
+	init() {}
+	init?(json: String) {
+		guard let d = json.data(using: .utf8), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else { return nil }
+		seq = int(o["seq"])
+		seyan = int(o["seyan"])
+		state = int(o["st"])
+		let f = arr(o["find"])
+		if f.count == 4 { find = (int(f[0]), int(f[1]) != 0, int(f[2]), int(f[3])) }
+		var count: [String: Int] = [:]
+		poles = arr(o["poles"]).enumerated().map { i, e in
+			let a = arr(e), area = str(a[safe: 0]), rb = int(a[safe: 3]) != 0
+			let c = (count[(rb ? "R" : "") + area] ?? 0) + 1
+			count[(rb ? "R" : "") + area] = c
+			return Spot(id: i, pole: true, area: area, exp: int(a[safe: 1]), reached: int(a[safe: 2]) != 0, rebirth: rb, nth: (rb ? "R" : "") + "\(c)")
+		}
+		shrines = arr(o["shrines"]).enumerated().map { i, e in
+			let a = arr(e)
+			return Spot(id: i, pole: false, area: str(a[safe: 0]), exp: 0, reached: int(a[safe: 1]) != 0, rebirth: false, nth: "")
+		}
+	}
 }
 
 /// The quest guide's arrow (the Quests tab's Track): which way to go for a quest's item (through its
@@ -270,7 +327,8 @@ struct QuestTrack: Equatable {
 	let giver: Bool		// pointing at the giver, else at the item or a step on the way
 	let step: Int		// the step pointed at, 1 first; 0 the item / giver itself
 	let steps: Int		// how many steps the item has
-	let title: String	// whose quest (the giver, or the place for an undiscovered one)
+	let title: String	// whose quest (the giver, or the place for an undiscovered one; a pole's / shrine's area)
+	let what: String	// what the item is: "Item", or "Pole" / "Shrine"
 	let dist: Int		// steps away, -1 not known
 	let angle: Double	// on the screen, degrees clockwise from straight up
 	let next: Bool		// Track again goes on to the giver (at the item; else it stops)
@@ -308,6 +366,8 @@ struct GameState {
 	/// 1 saving / 2 in the buff gear to cast / 0] (mobile_ui.c put_buffgear)
 	var buffGear: [Int]?
 	var buffGearSets = ""	// the two sets' sprites, for the app to keep ("" none known)
+	// the poles and shrines (ui_poles), the same way
+	var poleState = 0, poleSeq = 0
 	var bsPoints = 0, contractPoints = 0	// Black Stronghold points, contract (Osiris) points
 	var shrine = false	// facing the gods' shrine: bag items can be donated
 	// /fightback and /spellignore: 1 on, 0 off, -1 not known yet (read from the server's replies)
@@ -354,6 +414,7 @@ struct GameState {
 		let qs = ints(o["quests"]); questState = qs[safe: 0] ?? 0; questSeq = qs[safe: 1] ?? 0
 		if o["bgear"] != nil { buffGear = ints(o["bgear"]) }
 		buffGearSets = str(o["bgear_sets"])
+		let ps = ints(o["poles"]); poleState = ps[safe: 0] ?? 0; poleSeq = ps[safe: 1] ?? 0
 		let bo = ints(o["bsos"]); bsPoints = bo[safe: 0] ?? 0; contractPoints = bo[safe: 1] ?? 0
 		rank = str(o["rank"]); rankSprite = int(o["rank_spr"]); rankNext = int(o["rank_next"])
 		rankFrom = int(o["rank_from"]); rankTo = int(o["rank_to"])
@@ -851,6 +912,12 @@ final class GameModel: ObservableObject {
 	@Published var heroTab = 0
 	/// the quests you haven't done (the Quests tab), as of the last read
 	@Published private(set) var quests = QuestList()
+	/// the poles and Seyan shrines (the Poles and Shrines tabs), as of the last read
+	@Published private(set) var poles = PoleList()
+	/// the Poles and Shrines tabs' Show reached; remembered
+	@Published var showReached = UserDefaults.standard.bool(forKey: "showReached") {
+		didSet { UserDefaults.standard.set(showReached, forKey: "showReached") }
+	}
 	/// the Quests tab's Record switch: each quest shows buttons that save where its giver / item is; remembered
 	@Published var questRecord = UserDefaults.standard.bool(forKey: "questRecord") {
 		didSet { UserDefaults.standard.set(questRecord, forKey: "questRecord") }
@@ -1005,6 +1072,13 @@ final class GameModel: ObservableObject {
 			st = s
 			buffGearSync()
 			if s.questSeq != quests.seq, let q = ui_quests(), let ql = QuestList(json: String(cString: q)) { quests = ql }
+			if s.poleSeq != poles.seq, let p = ui_poles(), let pl = PoleList(json: String(cString: p)) { poles = pl; notePoleRead(pl) }
+			// at login: the poles read once, quietly, as the starting point finds are told from (notePoleRead)
+			if poleBaseAsked != s.name, !s.name.isEmpty {
+				poleBaseAsked = s.name
+				poleBaseRead = nil
+				q(.poles, 2)
+			}
 			// looked at someone: show them in the Look panel
 			let seq = s.lookInfo.seq
 			if let seen = lookSeen, seq != seen, seq != 0, sheet != .look {
@@ -1609,34 +1683,39 @@ final class GameModel: ObservableObject {
 	}
 
 	/// how many records of a kind ("giver", "item", "step") a quest has
-	func questMarkCount(_ q: Quest, kind: String) -> Int {
-		let k = QuestMark.key(q)
+	func questMarkCount(_ q: Quest, kind: String) -> Int { markCount(q.target, kind: kind) }
+	func markCount(_ t: MarkTarget, kind: String) -> Int {
+		let k = t.key
 		return questMarks.filter { $0.kind == kind && $0.questKey == k }.count
 	}
 
 	/// The Record buttons: save where you stand (and who you have selected) as this quest's giver,
 	/// its item, or the next step on the way to the item.
-	func recordQuest(_ q: Quest, kind: String) {
+	func recordQuest(_ q: Quest, kind: String) { recordMark(q.target, kind: kind) }
+	/// the same for a pole or a shrine (Spot.target): "item" is the spot itself
+	func recordMark(_ q: MarkTarget, kind: String) {
 		guard let w = ui_where(), let d = String(cString: w).data(using: .utf8),
 		      let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], o["x"] != nil else {
 			showHint("Can't tell where you are")
 			return
 		}
 		let npc = str(o["t"]), seen = !npc.isEmpty && kind != "step"
-		let step = kind == "step" ? (questMarks.filter { $0.questKey == QuestMark.key(q) }.compactMap(\.step).max() ?? 0) + 1 : nil
-		let mark = QuestMark(kind: kind, rank: q.rankName, who: q.kind == .unknown ? "" : q.who,
+		let step = kind == "step" ? (questMarks.filter { $0.questKey == q.key }.compactMap(\.step).max() ?? 0) + 1 : nil
+		let mark = QuestMark(kind: kind, rank: q.rank, who: q.who,
 				     place: q.place, reward: q.reward, x: int(o["x"]), y: int(o["y"]),
 				     npc: seen ? npc : nil, npcX: seen ? int(o["tx"]) : nil, npcY: seen ? int(o["ty"]) : nil,
 				     character: st?.name ?? "", time: Date(), step: step)
 		changeQuestMarks { $0.append(mark) }
 		Haptics.tap(.light)
 		let at = seen ? "\(npc) at \(mark.npcX ?? 0), \(mark.npcY ?? 0)" : "\(mark.x), \(mark.y)"
-		showHint(kind == "step" ? "Step \(step ?? 1) to the item saved: \(at)" : "\(kind == "item" ? "Item" : "Giver") saved: \(at)")
+		let what = q.rank == "Pole" || q.rank == "Shrine" ? q.rank : "Item"
+		showHint(kind == "step" ? "Step \(step ?? 1) to the \(what.lowercased()) saved: \(at)" : "\(kind == "item" ? what : "Giver") saved: \(at)")
 	}
 
 	/// takes back the latest record for this quest
-	func undoQuestMark(_ q: Quest) {
-		let k = QuestMark.key(q)
+	func undoQuestMark(_ q: Quest) { undoMark(q.target) }
+	func undoMark(_ t: MarkTarget) {
+		let k = t.key
 		guard let i = questMarks.lastIndex(where: { $0.questKey == k }) else { return }
 		let gone = questMarks[i]
 		changeQuestMarks { $0.remove(at: i) }
@@ -1644,6 +1723,36 @@ final class GameModel: ObservableObject {
 	}
 
 	func clearQuestMarks() { changeQuestMarks { $0 = [] }; trackStop() }
+
+	// MARK: auto recording of poles and shrines
+
+	private var poleBaseAsked: String?	// the character the login read was asked for
+	private var poleBaseRead: String?	// the character a read has finished for since: finds count from then on
+	private var poleFindSeen = 0		// the last find handled (mobile_ui.c find ids start over each run, as this does)
+
+	/// Every finished read of the poles: what's reached is kept per character ("poleBase.<name>"). The first
+	/// read after login (the quiet one) only sets that starting point and never records anything. A later read
+	/// after a find (a new pole's or shrine's message, mobile_ui.c pole_found) records the one pole or
+	/// shrine that turned reached since the last read where you stood when you found it, as Here does;
+	/// none or several (played elsewhere since) and nothing is recorded. Neither is a spot already recorded.
+	private func notePoleRead(_ pl: PoleList) {
+		guard pl.state == 2, let name = st?.name, !name.isEmpty else { return }
+		let reached = pl.poles.filter(\.reached).map(\.target.key) + (pl.seyan == 1 ? pl.shrines.filter(\.reached).map(\.target.key) : [])
+		let key = "poleBase." + name
+		let base = poleBaseRead == name ? UserDefaults.standard.stringArray(forKey: key).map(Set.init) : nil
+		UserDefaults.standard.set(reached, forKey: key)
+		poleBaseRead = name
+		guard let f = pl.find, f.id != poleFindSeen else { return }
+		poleFindSeen = f.id
+		guard let base else { return }
+		let new = (f.shrine ? pl.shrines : pl.poles).filter { $0.reached && !base.contains($0.target.key) }
+		guard new.count == 1, let spot = new.first, markCount(spot.target, kind: "item") == 0 else { return }
+		let t = spot.target
+		let mark = QuestMark(kind: "item", rank: t.rank, who: t.who, place: t.place, reward: t.reward, x: f.x, y: f.y,
+				     npc: nil, npcX: nil, npcY: nil, character: name, time: Date())
+		changeQuestMarks { $0.append(mark) }
+		showHint("📍 \(t.rank) recorded: \(spot.area) at \(f.x), \(f.y)")
+	}
 
 	/// the records for a quest: of its item, of its giver
 	func questMarkKinds(_ key: String) -> (item: Bool, giver: Bool) {
@@ -1744,7 +1853,8 @@ final class GameModel: ObservableObject {
 		}
 		let first = marks.first { $0.kind != "step" } ?? marks[0]
 		let t = QuestTrack(key: key, giver: trackGiver, step: onStep ? trackStep + 1 : 0, steps: max(route.count - 1, 0),
-				   title: first.who.isEmpty ? first.place : first.who, dist: dist, angle: angle,
+				   title: first.who.isEmpty ? first.place : first.who,
+				   what: first.rank == "Pole" || first.rank == "Shrine" ? first.rank : "Item", dist: dist, angle: angle,
 				   next: !trackGiver && !onStep && !givers.isEmpty, me: me.map { [$0.x, $0.y] }, points: points)
 		if t != track { track = t }
 	}

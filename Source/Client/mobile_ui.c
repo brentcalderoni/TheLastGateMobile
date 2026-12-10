@@ -539,11 +539,44 @@ static void quest_ask_extra(void)
 	memset(buf,0,sizeof(buf)); strcpy(buf,"/challenges"); say(buf);
 }
 
+// Quests always listed, done or not: Robin's and Monica's potion turn-ins (svr_do.c do_questlist) can be
+// done again and again, but /quest drops them once done. Put back as the server shows a done one (a
+// quarter of the exp) and as repeatable (font 6), so the Quests tab keeps them, with Record and Track.
+static const struct quest_row quest_always[]={
+	{"1Sg","Robin","South End","Potion",10000/4,6},
+	{"LtCol","Monica","South End","Potion",48000/4,6},
+};
+
+static int quest_rank_nr(const char *abbr)
+{
+	int r;
+
+	for (r=0; who_rank_abbr[r]; r++) if (!strcmp(who_rank_abbr[r],abbr)) return r;
+	return -1;
+}
+
+// adds those missing, each after the last quest of its rank or below (the listing is by rank)
+static void quest_add_always(void)
+{
+	int a,n,at,r;
+
+	for (a=0; a<(int)(sizeof(quest_always)/sizeof(quest_always[0])); a++) {
+		for (n=0; n<quest_n; n++) if (!strcmp(quest[n].who,quest_always[a].who) && !strcmp(quest[n].where,quest_always[a].where)) break;
+		if (n<quest_n || quest_n>=QUEST_MAX) continue;
+		r=quest_rank_nr(quest_always[a].rank);
+		for (at=0; at<quest_n && quest_rank_nr(quest[at].rank)<=r; at++) ;
+		memmove(quest+at+1,quest+at,sizeof(quest[0])*(quest_n-at));
+		quest[at]=quest_always[a];
+		quest_n++;
+	}
+}
+
 static void quest_done(int state)
 {
 	if (state==2 || (state==3 && quest_phase==1)) {	// the quests were read even if the rest wasn't
 		memcpy(quest,quest_new,sizeof(quest[0])*quest_new_n);
 		quest_n=quest_new_n;
+		quest_add_always();
 		if (quest_phase==1) qx=qx_new;
 		state=2;
 	}
@@ -672,6 +705,259 @@ static int quest_log(const char *text,int font)
 	return -1;	// chat in between
 }
 
+/* ------------------------------------------------------------ poles and shrines
+ * The Poles and Shrines tabs, read quietly as the quest list is:
+ *   /allpoles <page> (svr_do.c do_showpoles): "Now listing poles (PAGE n):" " ", then a row per pole
+ *     "%-23.23s  %6d" (area, exp; font 3 and exp 0 once reached, else 1), and for a rebirth character
+ *     its rebirth poles "%-23.23s" (font 6 reached, 9 not), " " "Showing page n of m. #poles <x> to swap." " "
+ *   /shrine <page> (do_showkwai, Seyan'du only, else "Unknown command #shrine"): "Now listing Shrines
+ *     of Kwai (PAGE n):" " ", the names of those not reached yet, " " "Showing page n of m. #shrine <x> to swap."
+ * The shrines are always the same 32 (shrine_name, the server's order); /shrine says which are left.
+ */
+#define POLE_MAX	256
+#define POLE_PAGES	16	// do_showpoles takes pages up to 16, though it says "of 12" at most
+struct pole_row { char area[32]; int exp,reached,rb; };
+// areas the listing's 23 columns cut short, put back
+static const char *pole_long[][2]={
+	{"Black Stronghold Baseme","Black Stronghold Basement"},{"Lab VII, Light/Dark Gor","Lab VII, Light/Dark Gorge"},
+	{"Lab VIII, Underwater Go","Lab VIII, Underwater Gorge"},{"Lab XV, Vantablack Gorg","Lab XV, Vantablack Gorge"},
+	{"Lab XVII, Gargoyle's Go","Lab XVII, Gargoyle's Gorge"},{"Lab XVIII, Commandment","Lab XVIII, Commandment Gorge"},
+	{"",""}
+};
+static struct pole_row pole[POLE_MAX],pole_new[POLE_MAX];
+static int pole_n=0,pole_new_n=0;
+static const char *shrine_name[]={
+	"Cursed Tomb","Magic Maze","Novice Pentagram Quest","Lab I, Grolm Gorge","Earth Pentagram Quest",
+	"Lab II, Lizard Gorge","Lab III, Undead Gorge","Underground I","Lab IV, Caster Gorge","Lab V, Knight Gorge",
+	"Stronghold, North","Lab VI, Desert Gorge","Lab VII, Light/Dark Gorge","Damor's Magic Shop","Winding Valley",
+	"Lab VIII, Underwater Gorge","Lab IX, Riddle Gorge","Underground II","Lab X, Forest Gorge","Lab XI, Seasons Gorge",
+	"Gargoyle Nest","Lab XII, Ascent Gorge","Black Stronghold","Northern Mountains","Empty Outset",
+	"Stronghold, South","Underground III","The Emerald Cavern","Ice Gargoyle Nest","Jungle Pentagram Quest",
+	"Cold Cavern","Onyx Gargoyle Nest",NULL
+};
+#define SHRINE_MAX	32
+static char shrine_left[SHRINE_MAX],shrine_left_new[SHRINE_MAX];	// listed by /shrine: not reached yet
+static int shrine_seyan=-1,shrine_seyan_new;	// -1 unknown, 0 not a Seyan'du (no /shrine), 1 read
+static int pole_state=0;	// 0 never asked, 1 reading, 2 read, 3 no reply
+static int pole_seq=0;		// counts finished reads (the app fetches ui_poles() when it changes)
+static int pole_phase=0;	// 0 the /allpoles pages, 1 the /shrine pages
+static int pole_page=0,pole_in=0,pole_rows=0;	// pole_rows: rows on the page being read
+static int pole_tail=0;		// the last reply's closing " " is still to come
+static time_t pole_asked=0;
+// The server takes about one command a second (svr_do.c do_say: each adds CNTSAY, a second's ticks, to a
+// count that runs down a tick at a time; over MAXSAY, seven seconds' worth, "Oops, you're a bit too fast
+// for me!" and the command is dropped). So the pages are asked for POLE_GAP apart (pole_tick), and a
+// page the server turned down is asked for again POLE_RETRY later.
+#define POLE_GAP	1200
+#define POLE_RETRY	3000
+#define POLE_GAP_SLOW	2000	// the quiet read at login (A_POLES a=2), and how long after entering it starts
+#define POLE_SLOW_START	5000
+static unsigned int pole_gap=POLE_GAP;
+// Auto recording: "You found a new exploration point!" (use_driver.c explorer_point), "... new rebirth
+// exploration point!", "You found a new shrine of Kwai!" (use_seyan_shrine): where you stand is noted and
+// the list read again. ui_poles() then gives that find; the app sees which pole / shrine turned reached
+// since its last read and records it there (GameModel: notePoleRead).
+static int find_id=0,find_shrine=0,find_x=0,find_y=0;	// the latest find
+static int pole_read_find=0;	// the find the read under way covers
+static int find_ready=0;	// the find the last finished read covers (0 none)
+static int pole_again=0;	// a find came while reading: read again when done
+static int pole_wait=0;		// a page is waiting its turn (pole_tick sends it)
+static unsigned int pole_due=0,pole_said=0;	// when it may go, when the last one went (GetTickCount)
+
+static void pole_ask_in(int phase,int page,unsigned int delay)
+{
+	unsigned int now=GetTickCount();
+
+	pole_phase=phase;
+	pole_page=page;
+	pole_in=0;
+	pole_rows=0;
+	pole_wait=1;
+	pole_due=now+delay;
+	if (pole_said && (int)(pole_said+pole_gap-pole_due)>0) pole_due=pole_said+pole_gap;
+	pole_asked=time(NULL);
+}
+
+static void pole_ask(int phase,int page) { pole_ask_in(phase,page,0); }
+
+static void pole_done(int state);
+
+// from mobile_ui_tick(): sends the page waiting its turn
+static void pole_tick(void)
+{
+	static char buf[32];
+	unsigned int now;
+
+	if (pole_state!=1) return;
+	if (!pole_wait) {	// waiting for a reply: no answer at all ends the read
+		if (time(NULL)-pole_asked>10) pole_done(3);
+		return;
+	}
+	now=GetTickCount();
+	if ((int)(now-pole_due)<0) return;
+	pole_wait=0;
+	pole_said=now;
+	pole_asked=time(NULL);	// the reply's 10 seconds start now
+	memset(buf,0,sizeof(buf));
+	if (pole_page>1) sprintf(buf,pole_phase ? "/shrine %d" : "/allpoles %d",pole_page);
+	else strcpy(buf,pole_phase ? "/shrine" : "/allpoles");
+	say(buf);
+}
+
+// the Poles or Shrines tab opened (force 0: not if read in the last minute), Refresh or a find (1),
+// or the app's quiet read at login (2: slowly, the starting point its finds are told from)
+static void poles_request(int force)
+{
+	if (pole_state==1 && time(NULL)-pole_asked<10) return;
+	if (!force && pole_state==2 && time(NULL)-pole_asked<60) return;
+	pole_new_n=0;
+	memset(shrine_left_new,0,sizeof(shrine_left_new));
+	shrine_seyan_new=-1;
+	pole_state=1;
+	pole_read_find=find_id;
+	pole_gap=force==2 ? POLE_GAP_SLOW : POLE_GAP;
+	pole_ask_in(0,1,force==2 ? POLE_SLOW_START : 0);
+}
+
+// a find's message: note where you stand, and read the list again (after the read under way, if any)
+static void pole_found(int shrine)
+{
+	int c=screen_renderdist/2;
+
+	if (!map) return;
+	find_id++;
+	find_shrine=shrine;
+	find_x=map[c+c*screen_renderdist].x;
+	find_y=map[c+c*screen_renderdist].y;
+	if (pole_state==1) pole_again=1;
+	else poles_request(1);
+}
+
+static void pole_done(int state)
+{
+	if (state==2 || (state==3 && pole_phase==1)) {	// the poles were read even if the shrines weren't
+		memcpy(pole,pole_new,sizeof(pole[0])*pole_new_n);
+		pole_n=pole_new_n;
+		if (state==2) {
+			memcpy(shrine_left,shrine_left_new,sizeof(shrine_left));
+			shrine_seyan=shrine_seyan_new;
+		}
+		state=2;
+	}
+	if (state==2 && pole_read_find) find_ready=pole_read_find;
+	pole_tail=(state==2);
+	pole_state=state;
+	pole_in=0;
+	pole_phase=0;
+	pole_wait=0;
+	pole_gap=POLE_GAP;
+	pole_seq++;
+	if (pole_again) { pole_again=0; poles_request(1); }
+}
+
+// a row of /allpoles: "%-23.23s  %6d", or a rebirth pole's "%-23.23s"
+static int pole_parse(const char *text,int font,struct pole_row *p)
+{
+	int len=strlen(text),n;
+
+	if (len==31 && text[23]==' ' && text[24]==' ' && (font==1 || font==3)) {
+		for (n=25; n<31; n++) if (text[n]!=' ' && (text[n]<'0' || text[n]>'9')) return 0;
+		if (text[30]<'0' || text[30]>'9') return 0;
+		p->exp=atoi(text+25);
+		p->reached=(font==3);
+		p->rb=0;
+	} else if (len==23 && (font==6 || font==9)) {
+		p->exp=0;
+		p->reached=(font==6);
+		p->rb=1;
+	} else return 0;
+	quest_field(p->area,sizeof(p->area),text,0,23);
+	for (n=0; pole_long[n][0][0]; n++) if (!strcmp(p->area,pole_long[n][0])) { strcpy(p->area,pole_long[n][1]); break; }
+	return p->area[0]!=0;
+}
+
+// returns -1 for a line that isn't ours, else what mobile_log_hook returns
+static int pole_log(const char *text,int font)
+{
+	int a,b,n;
+
+	if (!strcmp(text,"You found a new exploration point!") || !strcmp(text,"You found a new rebirth exploration point!")) { pole_found(0); return -1; }
+	if (!strcmp(text,"You found a new shrine of Kwai!")) { pole_found(1); return -1; }
+	if (pole_tail && (!strcmp(text," ") || !text[0])) { pole_tail=0; return 1; }
+	if (pole_state!=1) return -1;
+	if (!strcmp(text," ") || !text[0]) return 1;	// the replies' spacing (a page's last one comes after the next is asked for)
+	if (pole_wait) return -1;	// nothing asked for yet
+	if (time(NULL)-pole_asked>10) { pole_done(3); return -1; }
+
+	// the server turned the page down (too many commands): the same page again, a little later
+	if (!pole_in && !strncmp(text,"Oops, you're a bit too fast",27)) {
+		pole_ask_in(pole_phase,pole_page,POLE_RETRY);
+		return 1;
+	}
+
+	if (pole_phase==1 && !strncmp(text,"Unknown command #shrine",23)) {	// not a Seyan'du
+		shrine_seyan_new=0;
+		pole_done(2);
+		return 1;
+	}
+	if (sscanf(text,pole_phase ? "Now listing Shrines of Kwai (PAGE %d)" : "Now listing poles (PAGE %d)",&a)==1) {
+		if (a!=pole_page) return -1;
+		pole_in=1;
+		if (pole_phase) shrine_seyan_new=1;
+		return 1;
+	}
+	if (!pole_in) return -1;
+	if (sscanf(text,"Showing page %d of %d.",&a,&b)==2) {
+		if (!pole_phase) {
+			// "of 12" at most, so a full page may have more after it (a rebirth character's)
+			if ((a<b || pole_rows==16) && a<POLE_PAGES) pole_ask(0,a+1);
+			else pole_ask(1,1);
+		} else {
+			if (a<b && a<2) pole_ask(1,a+1);
+			else pole_done(2);
+		}
+		return 1;
+	}
+	if (pole_phase) {	// a shrine not reached yet
+		for (n=0; shrine_name[n]; n++) if (!strcmp(text,shrine_name[n])) { shrine_left_new[n]=1; return 1; }
+		return -1;
+	}
+	if (pole_new_n<POLE_MAX && pole_parse(text,font,&pole_new[pole_new_n])) {
+		pole_new_n++;
+		pole_rows++;
+		return 1;
+	}
+	return -1;	// chat in between
+}
+
+// {"st":state,"seq":n,"poles":[["area",exp,reached 0/1,rebirth 0/1],...],
+//  "seyan":-1 unknown / 0 not a Seyan'du / 1,"shrines":[["name",reached 0/1],...],
+//  "find":null or [id,shrine 0/1,x,y]: the latest find this list was read after (auto recording)}
+// The poles are in the server's order (by exp); reached ones show exp 0.
+EMSCRIPTEN_KEEPALIVE const char *ui_poles(void)
+{
+	int n;
+
+	begin();
+	put("{\"st\":%d,\"seq\":%d,\"poles\":[",pole_state,pole_seq);
+	for (n=0; n<pole_n; n++) {
+		put("%s[",n?",":"");
+		put_str(pole[n].area);
+		put(",%d,%d,%d]",pole[n].exp,pole[n].reached,pole[n].rb);
+	}
+	put("],\"seyan\":%d,\"shrines\":[",shrine_seyan);
+	for (n=0; shrine_name[n]; n++) {
+		put("%s[",n?",":"");
+		put_str(shrine_name[n]);
+		put(",%d]",shrine_seyan==1 && !shrine_left[n]);
+	}
+	put("],\"find\":");
+	if (find_ready) put("[%d,%d,%d,%d]",find_ready,find_shrine,find_x,find_y);
+	else put("null");
+	put("}");
+	return out;
+}
+
 // the list: {"st":state,"seq":n,"me":your rank,"list":[[rank nr,"rank","badge sprite","who","where","reward",exp,font],...],
 //   "contract":null or {"mission":"...","tier":0-3,"prog":n,"goal":n,"mods":["...",...]},
 //   "chal":null (not seasonal, or unknown) or [["name",done 0/1],...]}
@@ -732,20 +1018,47 @@ EMSCRIPTEN_KEEPALIVE const char *ui_where(void)
 //   {"d":tiles,"a":degrees}   d: steps away (diagonal steps count one), a: the way to go on the
 //   screen, clockwise from straight up (the map draws tile x,y at ((x+y)*16, (x-y)*8): engine.c)
 //   {} when not in the game
-EMSCRIPTEN_KEEPALIVE const char *ui_guide(int x,int y)
+// The apps ask this all the while they track something, so it also puts the arrow over your head
+// (engine.c guide_arrow_draw, through mobile_guide) until they stop asking.
+static int guide_x,guide_y;
+static unsigned int guide_at=0;	// when last asked (0 never)
+
+static int guide_calc(int x,int y,int *d,double *a)
 {
 	int c=screen_renderdist/2,dx,dy;
-	double sx,sy,a;
+	double sx,sy;
 
-	begin();
-	if (!map || !pl.name[0]) { put("{}"); return out; }
+	if (!map || !pl.name[0]) return 0;
 	dx=x-map[c+c*screen_renderdist].x;
 	dy=y-map[c+c*screen_renderdist].y;
 	sx=(dx+dy)*16.0; sy=(dx-dy)*8.0;
-	a=(dx || dy) ? atan2(sx,-sy)*(180.0/3.14159265358979) : 0;
-	if (a<0) a+=360;
-	put("{\"d\":%d,\"a\":%d}",max(abs(dx),abs(dy)),(int)(a+0.5)%360);
+	*a=(dx || dy) ? atan2(sx,-sy)*(180.0/3.14159265358979) : 0;
+	if (*a<0) *a+=360;
+	*d=max(abs(dx),abs(dy));
+	return 1;
+}
+
+EMSCRIPTEN_KEEPALIVE const char *ui_guide(int x,int y)
+{
+	int d;
+	double a;
+
+	begin();
+	if (!guide_calc(x,y,&d,&a)) { put("{}"); return out; }
+	guide_x=x; guide_y=y; guide_at=GetTickCount()|1;
+	put("{\"d\":%d,\"a\":%d}",d,(int)(a+0.5)%360);
 	return out;
+}
+
+// engine.c: the arrow over your head, while something is tracked (asked for in the last second) and
+// you're not on it. 1 and the way to go in degrees (as ui_guide's a), or 0.
+int mobile_guide(double *angle)
+{
+	int d;
+
+	if (!guide_at || GetTickCount()-guide_at>1000) return 0;
+	if (!guide_calc(guide_x,guide_y,&d,angle) || !d) return 0;
+	return 1;
 }
 
 // tlog() (engine.c) hands every log line here first; 1 = don't show it
@@ -840,6 +1153,7 @@ int mobile_log_hook(const char *text,int font)
 	if (pent_saying) return 2;
 	if ((a=gc_log(text,font))>=0) return a;
 	if ((a=quest_log(text,font))>=0) return a;
+	if ((a=pole_log(text,font))>=0) return a;
 	if (sscanf(text,"Next solve is at %d pentagrammas",&a)==1) {
 		pent_next=a;
 		if (pent_popup) { pent_popup=0; if (pent_active>=0) pent_pop(); }
@@ -947,6 +1261,7 @@ EMSCRIPTEN_KEEPALIVE const char *ui_state(void)
 	put("\"pents\":[%d,%d,%d],",in_pents(),pent_next,pent_active);
 	if (quest_state==1 && time(NULL)-quest_asked>10) quest_done(3);	// no reply
 	put("\"quests\":[%d,%d],",quest_state,quest_seq);
+	put("\"poles\":[%d,%d],",pole_state,pole_seq);
 	put("\"bsos\":[%d,%d],",pl.bs_points,pl.os_points);	// Black Stronghold and contract points
 	// what a spell button would take now (inter.c's assign: last_skill), as a
 	// button's skill number and name; the app keeps its extra buttons itself
@@ -1635,6 +1950,7 @@ enum {
 	A_LOOKCHAR,	// look at the selected character (the target pill's 🔍): by number, wherever they are
 	A_SMITH,	// a=blacksmith slot 0-3 or button 4-6 (put_shop) b=0 put down what you hold / press / 1 look, explain / 2 take back
 	A_SMITHPUT,	// a=backpack slot: hand it to the blacksmith (smith_put)
+	A_POLES,	// a=1 read the poles and shrines again (Refresh), 0 unless read in the last minute (the tab opened), 2 quietly at login (poles_request)
 };
 
 /* ------------------------------------------------------------ respell macros */
@@ -2380,6 +2696,7 @@ static void run(int *c)
 		case A_NOTE:     do_note(c[1]); break;
 		case A_PENTS:    pents_request(); break;
 		case A_QUESTS:   quests_request(); break;
+		case A_POLES:    poles_request(c[1]); break;
 		case A_META:     got_meta=1; cmd1s(CL_CMD_META,0); break;	// again each time: a card can rename some
 		// the clicks of mouse_wps() in inter.c
 		case A_WPS:
@@ -2410,6 +2727,7 @@ void mobile_ui_tick(void)
 
 	macro_tick();
 	bg_tick();	// after it: a cast that wants the buff gear holds off the swap back
+	pole_tick();
 
 	while (qn) {	// pop first: run() can pump events and get back here
 		memcpy(c,q[0],sizeof(c));

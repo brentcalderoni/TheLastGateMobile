@@ -340,7 +340,7 @@ struct TrackChip: View {
 							.opacity(t.dist < 0 ? 0.3 : 1)
 					}
 					VStack(alignment: .leading, spacing: 0) {
-						Text((t.giver ? "Giver · " : t.step > 0 ? "Step \(t.step) of \(t.steps) · " : "Item · ") + t.title).bold().lineLimit(1)
+						Text((t.giver ? "Giver · " : t.step > 0 ? "Step \(t.step) of \(t.steps) · " : t.what + " · ") + t.title).bold().lineLimit(1)
 						let tail = t.step > 0 ? " · tap to skip" : t.next ? " · tap for the giver" : ""
 						Text(here ? "You're there" + tail
 						     : t.dist < 0 ? "…" : "\(t.dist) tile\(t.dist == 1 ? "" : "s") away" + tail)

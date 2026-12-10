@@ -2062,6 +2062,22 @@ static void xp_pops_draw(void)
 			xoff+map[c].obj_xoff,yoff+map[c].obj_yoff-20-(int)(age*XP_POP_RISE/XP_POP_LIFE));
 	}
 }
+
+/* The quest guide's arrow over your head, the way to what you track (mobile_ui.c mobile_guide):
+   above the name and nudging the way it points, as a hint to go */
+int mobile_guide(double *angle);
+void dd_guide_arrow(int xpos,int ypos,int xoff,int yoff,double angle);
+
+static void guide_arrow_draw(void)
+{
+	int c=(screen_renderdist/2)+(screen_renderdist/2)*screen_renderdist;
+	double a,r,nudge=1.5+1.5*sin(SDL_GetTicks()*(2*3.14159265358979/900.0));
+
+	if (!mobile_guide(&a)) return;
+	r=a*3.14159265358979/180.0;
+	dd_guide_arrow((screen_renderdist/2)*32,(screen_renderdist/2)*32,
+		xoff+map[c].obj_xoff+(int)(sin(r)*nudge),yoff+map[c].obj_yoff-34-(int)(cos(r)*nudge),a);
+}
 #endif
 
 void eng_display(int init)	// optimize me!!!!!
@@ -2349,7 +2365,7 @@ void eng_display(int init)	// optimize me!!!!!
 	if (!selected_visible) selected_char=0;
 
 #ifdef TLG_TOUCH
-	if (init) xp_pops_draw();
+	if (init) { guide_arrow_draw(); xp_pops_draw(); }
 	if (mobile_on) dd_world_save();	// phones show no desktop interface (mobile.c)
 #endif
 	copyspritex(do_darkmode?18001:1,0,0,0);

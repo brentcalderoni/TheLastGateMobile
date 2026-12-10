@@ -435,7 +435,7 @@ private fun TrackChip(t: QuestTrack) {
 				}
 			}
 			Column {
-				Text((if (t.giver) "Giver · " else if (t.step > 0) "Step ${t.step} of ${t.steps} · " else "Item · ") + t.title,
+				Text((if (t.giver) "Giver · " else if (t.step > 0) "Step ${t.step} of ${t.steps} · " else t.what + " · ") + t.title,
 					fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
 				val tail = if (t.step > 0) " · tap to skip" else if (t.next) " · tap for the giver" else ""
 				Text(

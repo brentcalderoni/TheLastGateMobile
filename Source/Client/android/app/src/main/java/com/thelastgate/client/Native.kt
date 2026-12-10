@@ -31,6 +31,7 @@ object Native {
 	@JvmStatic external fun uiTargetNext(): String?
 	@JvmStatic external fun uiPentNext(): String?
 	@JvmStatic external fun uiQuests(): String?
+	@JvmStatic external fun uiPoles(): String?
 	/** where you stand and the selected character's tile: {"x","y","t","tx","ty"} (the quest location log) */
 	@JvmStatic external fun uiWhere(): String?
 	/** the quest guide's arrow to a world tile: {"d": tiles, "a": degrees clockwise from up on the screen} */

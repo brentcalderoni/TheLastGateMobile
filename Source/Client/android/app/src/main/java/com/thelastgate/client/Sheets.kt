@@ -1297,7 +1297,7 @@ private fun HeroSheet(st: GameState) {
 	Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 		val shape = RoundedCornerShape(9.dp)
 		Row(Modifier.fillMaxWidth().clip(shape).border(1.dp, Theme.line, shape)) {
-			listOf("Stats", "Combat", "Quests").forEachIndexed { i, name ->
+			listOf("Stats", "Combat", "Quests", "Poles", "Shrines").forEachIndexed { i, name ->
 				val on = m.heroTab == i
 				Box(
 					Modifier
@@ -1307,7 +1307,8 @@ private fun HeroSheet(st: GameState) {
 						.padding(vertical = 7.dp),
 					contentAlignment = Alignment.Center,
 				) {
-					PanelText(name, 14f, weight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) Theme.accent else Theme.text)
+					PanelText(name, 13f, weight = if (on) FontWeight.SemiBold else FontWeight.Normal, color = if (on) Theme.accent else Theme.text,
+						maxLines = 1, minScale = 0.8f)
 				}
 			}
 		}
@@ -1315,6 +1316,8 @@ private fun HeroSheet(st: GameState) {
 			when (m.heroTab) {
 				1 -> CombatView(st)
 				2 -> QuestsView(st)
+				3 -> SpotsView(st, shrines = false)
+				4 -> SpotsView(st, shrines = true)
 				else -> HeroStats(st)
 			}
 		}
@@ -1746,6 +1749,117 @@ private fun QuestReward(q: Quest, modifier: Modifier = Modifier) {
 private fun QuestTag(text: String, color: Color) {
 	PanelText(text, 9f, weight = FontWeight.Bold, color = color,
 		modifier = Modifier.border(1.dp, color.copy(alpha = 0.6f), CircleShape).padding(horizontal = 5.dp, vertical = 1.dp))
+}
+
+/** The Poles and Shrines tabs: the server's exp poles (/allpoles) or the Shrines of Kwai (Seyan'du only),
+ *  which you have reached, and as in the Quests tab, Record (the way in and the spot itself, for the
+ *  guide) and Track (GameModel.recordMark, trackTap). The records go with the quests' (QuestMark). */
+@Composable
+private fun SpotsView(st: GameState, shrines: Boolean) {
+	val m = GameModel
+	val loading = st.poleState == 1
+	val what = if (shrines) "shrine" else "pole"
+	val pl = m.poles
+	val all = if (shrines) pl.shrines else pl.poles
+	val known = pl.seq > 0 && (!shrines || pl.seyan == 1)	// whether "reached" means anything
+	val left = all.count { !it.reached }
+	val shown = if (known && !m.showReached) all.filter { !it.reached } else all
+	LaunchedEffect(shrines) { m.q(Op.POLES) }
+	Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+		Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+			if (pl.seq <= 0) {
+				Spinner(16.dp)
+				PanelText("Asking the gods…", 13f, color = Theme.dim)
+			} else if (known) {
+				Text(buildAnnotatedString {
+					withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Theme.accent)) { append("$left") }
+					append(" of ${all.size} ${what}s left")
+				}, fontSize = 14.sp, color = Theme.text)
+			} else {
+				PanelText("${all.size} ${what}s", 14f)
+			}
+			Spacer(Modifier.weight(1f))
+			if (loading && pl.seq > 0) Spinner(14.dp)
+			SmallButton("📝 Record", primary = m.questRecord) { m.questRecord = !m.questRecord }
+			SmallButton("↻", enabled = !loading) { m.q(Op.POLES, 1) }
+		}
+		if (known) {
+			Row(Modifier.fillMaxWidth()) {
+				SmallButton(if (m.showReached) "✓ Showing reached" else "Show reached", primary = m.showReached) { m.showReached = !m.showReached }
+			}
+		}
+		if (m.questRecord) {
+			PanelText("Recording for the guide: stand at the $what and tap Here. If it takes a hole, a door or the like to reach, tap Step at each, in order, on the way. Export it all from the login screen.",
+				11f, color = Theme.dim)
+		}
+		if (st.poleState == 3) PanelText("The server didn't answer. Try ↻.", 12f, color = Theme.bad)
+		if (shrines && pl.seq > 0 && pl.seyan == 0) {
+			PanelText("Only a Seyan'du can use the Shrines of Kwai. The list is here to record and track them.", 12f, color = Theme.dim)
+		}
+		if (known && left == 0 && all.isNotEmpty()) {
+			PanelText("🏆 You've reached every $what.", 13f, color = Theme.good, modifier = Modifier.padding(vertical = 12.dp))
+		}
+		for (p in shown) key(p.id) { SpotRow(p, what) }
+		if (!shrines && pl.seq > 0) {
+			PanelText("In the server's order, by exp." + (if (pl.poles.any { it.rebirth }) " Rebirth poles give no exp." else ""), 11f,
+				color = Theme.dim, modifier = Modifier.padding(top = 6.dp))
+		}
+	}
+}
+
+@Composable
+private fun SpotRow(p: Spot, what: String) {
+	val m = GameModel
+	val shape = RoundedCornerShape(9.dp)
+	val t = p.target
+	Column(
+		Modifier
+			.fillMaxWidth()
+			.alpha(if (p.reached) 0.6f else 1f)
+			.background(hex(0x1a1720), shape)
+			.border(1.dp, hex(0x2e2a22), shape)
+			.padding(horizontal = 10.dp, vertical = 7.dp),
+		verticalArrangement = Arrangement.spacedBy(4.dp),
+	) {
+		Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+			Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+				PanelText(p.area, 14f, weight = FontWeight.SemiBold, color = if (p.reached) Theme.dim else Theme.text, maxLines = 1,
+					modifier = Modifier.weight(1f, fill = false))
+				if (p.rebirth) QuestTag("REBIRTH", hex(0xd08cff))
+			}
+			if (p.reached) {
+				Spacer(Modifier.width(4.dp))
+				PanelText("✓ reached", 12f, weight = FontWeight.Medium, color = Theme.good, maxLines = 1)
+			} else if (p.exp > 0) {
+				Spacer(Modifier.width(4.dp))
+				PanelText("${p.exp.formatted()} exp", 12f, weight = FontWeight.Medium, color = Theme.accent, maxLines = 1)
+			}
+		}
+		if (m.questRecord) {
+			// a step on the way, the spot itself, and take back the last one
+			val here = m.markCount(t, "item"); val steps = m.markCount(t, "step")
+			Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+				SmallButton("🪜 Step" + (if (steps > 0) " · $steps" else ""), primary = steps > 0) { m.recordMark(t, "step") }
+				SmallButton("📍 Here" + (if (here > 0) " · $here" else ""), primary = here > 0) { m.recordMark(t, "item") }
+				Spacer(Modifier.weight(1f))
+				if (here + steps > 0) SmallButton("↶") { m.undoMark(t) }
+			}
+		}
+		// Track: the arrow points the way (step by step) to it; tap again to stop
+		val key = t.key
+		if (m.questMarkKinds(key).first) {
+			val on = m.trackKey == key
+			val tr = if (on) m.track else null
+			val label = when {
+				!on -> "🧭 Track"
+				tr != null && tr.step > 0 -> "🧭 Step ${tr.step} of ${tr.steps} · tap to skip"
+				else -> "🧭 ${what.replaceFirstChar { it.uppercase() }} · tap to stop"
+			}
+			Row(Modifier.fillMaxWidth().padding(top = 2.dp)) {
+				SmallButton(label, primary = on) { m.trackTap(key) }
+			}
+		}
+	}
 }
 
 // ---------------------------------------------------------------- chat

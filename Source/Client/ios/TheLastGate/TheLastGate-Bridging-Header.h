@@ -13,6 +13,7 @@ const char *ui_drag(int kind, float x, float y, int phase);
 const char *ui_target_next(void);
 const char *ui_pent_next(void);
 const char *ui_quests(void);
+const char *ui_poles(void);	/* the Poles and Shrines tabs: the server's pole list, which shrines are left */
 const char *ui_where(void);	/* where you stand and the selected character's tile (quest location log) */
 const char *ui_guide(int x, int y);	/* the quest guide's arrow to a tile: distance, screen angle */
 void ui_say(const char *text);

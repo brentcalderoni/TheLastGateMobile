@@ -2216,6 +2216,47 @@ void dd_gputtext(int xpos,int ypos,int font,char *text,int xoff,int yoff)
 	}
 }
 
+#ifdef TLG_TOUCH
+// part of the guide arrow (u along the way to go, v across it, in pixels from its middle)
+static int guide_in(double u,double v)
+{
+	if (v<0) v=-v;
+	if (u>=-10 && u<=1 && v<=2.2) return 1;		// the shaft
+	if (u>=1 && u<=11 && v<=(11-u)*0.75) return 1;	// the head
+	return 0;
+}
+
+// The quest guide's arrow, pointing angle degrees clockwise from straight up, its middle where
+// dd_gputtext would centre text at xpos,ypos,xoff,yoff (engine.c guide_arrow_draw): yellow, edged dark.
+void dd_guide_arrow(int xpos,int ypos,int xoff,int yoff,double angle)
+{
+	unsigned short *ptr,fill,edge;
+	int cx,cy,x,y,n;
+	double r=angle*3.14159265358979/180.0,ux=sin(r),uy=-cos(r),u,v;
+	static const int nx[8]={-1,0,1,-1,1,-1,0,1},ny[8]={-1,-1,-1,0,0,1,1,1};
+
+	cx=(xpos/2)+(ypos/2)+32+screen_tilexoff-((screen_renderdist-34)/2*32)+xoff;
+	cy=(xpos/4)-(ypos/4)+screen_tileyoff-64+yoff+4;
+	if (screen_windowed == 1) cy+=4;
+	fill=RED|GREEN;
+	edge=(RED&(RED>>4))|(GREEN&(GREEN>>4))|(BLUE&(BLUE>>4));
+
+	ptr=dd_get_ptr(sur2);
+	if (!ptr) return;
+	for (y=-14; y<=14; y++) {
+		if (cy+y<0 || cy+y>=screen_height) continue;
+		for (x=-14; x<=14; x++) {
+			if (cx+x<0 || cx+x>=screen_width) continue;
+			u=x*ux+y*uy; v=x*uy-y*ux;
+			if (guide_in(u,v)) { ptr[cx+x+(cy+y)*MAXX]=fill; continue; }
+			for (n=0; n<8; n++)
+				if (guide_in((x+nx[n])*ux+(y+ny[n])*uy,(x+nx[n])*uy-(y+ny[n])*ux)) { ptr[cx+x+(cy+y)*MAXX]=edge; break; }
+		}
+	}
+	dd_release_ptr(sur2);
+}
+#endif
+
 void dd_putc(int xpos,int ypos,char font,int c)
 {
 	unsigned short *fptr,*tptr;
