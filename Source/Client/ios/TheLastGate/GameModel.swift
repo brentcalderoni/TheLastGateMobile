@@ -248,12 +248,13 @@ struct QuestList {
 /// Kept between runs; the login screen's Export quest data shares them all as JSON.
 struct QuestMark: Codable, Identifiable {
 	var id = UUID()
-	let kind: String	// "giver" or "item"
+	let kind: String	// "giver", "item", or "step": a place on the way to the item (a hole, a door...)
 	let rank: String, who: String, place: String, reward: String	// the quest, as the Quests tab shows it ("who" "" undiscovered)
 	let x: Int, y: Int	// your tile
 	let npc: String?, npcX: Int?, npcY: Int?	// the character you had selected, when in sight
 	let character: String	// who recorded it
 	let time: Date
+	var step: Int? = nil	// a step's number on the way: 1 first
 
 	/// the quest it's for, the same for every record of it
 	var questKey: String { QuestMark.key(rank: rank, who: who, place: place, reward: reward) }
@@ -261,15 +262,28 @@ struct QuestMark: Codable, Identifiable {
 	static func key(_ q: Quest) -> String { key(rank: q.rankName, who: q.kind == .unknown ? "" : q.who, place: q.place, reward: q.reward) }
 }
 
-/// The quest guide's arrow (the Quests tab's Track): which way to go for a quest's item, then its giver,
-/// from the recorded locations (QuestMark). The nearest record of the kind is the one pointed at.
+/// The quest guide's arrow (the Quests tab's Track): which way to go for a quest's item (through its
+/// steps, if it has any: a hole, a door...), then its giver, from the recorded locations (QuestMark).
+/// Of several records of the same kind (and step), the nearest is the one pointed at.
 struct QuestTrack: Equatable {
 	let key: String		// QuestMark.questKey
-	let giver: Bool		// pointing at the giver, else at the item
+	let giver: Bool		// pointing at the giver, else at the item or a step on the way
+	let step: Int		// the step pointed at, 1 first; 0 the item / giver itself
+	let steps: Int		// how many steps the item has
 	let title: String	// whose quest (the giver, or the place for an undiscovered one)
 	let dist: Int		// steps away, -1 not known
 	let angle: Double	// on the screen, degrees clockwise from straight up
-	let next: Bool		// Track again goes on to the giver (else it stops)
+	let next: Bool		// Track again goes on to the giver (at the item; else it stops)
+	let me: [Int]?		// where you stand, for the map's markers
+	let points: [TrackPoint]	// the quest's records, for the map's markers
+}
+
+/// A recorded place of the tracked quest, drawn on the maps.
+struct TrackPoint: Equatable {
+	let x: Int, y: Int
+	let kind: String	// "step", "item", "giver"
+	let n: Int		// a step's number
+	let current: Bool	// the one the arrow points at
 }
 
 struct Waypoint: Identifiable {
@@ -1546,28 +1560,30 @@ final class GameModel: ObservableObject {
 		if let d = try? questCoder.0.encode(list) { try? d.write(to: questMarksFile, options: .atomic) }
 	}
 
-	/// how many givers / items are recorded for a quest
-	func questMarkCount(_ q: Quest, item: Bool) -> Int {
-		let k = QuestMark.key(q), kind = item ? "item" : "giver"
+	/// how many records of a kind ("giver", "item", "step") a quest has
+	func questMarkCount(_ q: Quest, kind: String) -> Int {
+		let k = QuestMark.key(q)
 		return questMarks.filter { $0.kind == kind && $0.questKey == k }.count
 	}
 
-	/// The Record buttons: save where you stand (and who you have selected) as this quest's giver or item.
-	func recordQuest(_ q: Quest, item: Bool) {
+	/// The Record buttons: save where you stand (and who you have selected) as this quest's giver,
+	/// its item, or the next step on the way to the item.
+	func recordQuest(_ q: Quest, kind: String) {
 		guard let w = ui_where(), let d = String(cString: w).data(using: .utf8),
 		      let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any], o["x"] != nil else {
 			showHint("Can't tell where you are")
 			return
 		}
-		let npc = str(o["t"]), seen = !npc.isEmpty
-		let mark = QuestMark(kind: item ? "item" : "giver", rank: q.rankName, who: q.kind == .unknown ? "" : q.who,
+		let npc = str(o["t"]), seen = !npc.isEmpty && kind != "step"
+		let step = kind == "step" ? (questMarks.filter { $0.questKey == QuestMark.key(q) }.compactMap(\.step).max() ?? 0) + 1 : nil
+		let mark = QuestMark(kind: kind, rank: q.rankName, who: q.kind == .unknown ? "" : q.who,
 				     place: q.place, reward: q.reward, x: int(o["x"]), y: int(o["y"]),
 				     npc: seen ? npc : nil, npcX: seen ? int(o["tx"]) : nil, npcY: seen ? int(o["ty"]) : nil,
-				     character: st?.name ?? "", time: Date())
+				     character: st?.name ?? "", time: Date(), step: step)
 		questMarks.append(mark)
 		Haptics.tap(.light)
 		let at = seen ? "\(npc) at \(mark.npcX ?? 0), \(mark.npcY ?? 0)" : "\(mark.x), \(mark.y)"
-		showHint("\(item ? "Item" : "Giver") saved: \(at)")
+		showHint(kind == "step" ? "Step \(step ?? 1) to the item saved: \(at)" : "\(kind == "item" ? "Item" : "Giver") saved: \(at)")
 	}
 
 	/// takes back the latest record for this quest
@@ -1583,18 +1599,57 @@ final class GameModel: ObservableObject {
 	/// the records for a quest: of its item, of its giver
 	func questMarkKinds(_ key: String) -> (item: Bool, giver: Bool) {
 		var item = false, giver = false
-		for mk in questMarks where mk.questKey == key { if mk.kind == "item" { item = true } else { giver = true } }
+		for mk in questMarks where mk.questKey == key { if mk.kind == "item" { item = true } else if mk.kind == "giver" { giver = true } }
 		return (item, giver)
 	}
 
-	/// The Quests tab's Track (and a tap on the arrow): point at the quest's item, then
-	/// (again) at its giver, then (again) stop. A quest with no item recorded starts at the giver.
+	/// the trackable step the arrow is on (index into the item's route), remembered
+	@Published private var trackStep = UserDefaults.standard.integer(forKey: "trackStep") {
+		didSet { UserDefaults.standard.set(trackStep, forKey: "trackStep") }
+	}
+
+	/// The item's way: its steps in order (a group per number: several people may have
+	/// recorded the same step), then the item. Each entry is the tiles it may be at.
+	private func itemRoute(_ key: String) -> [[(x: Int, y: Int)]] {
+		let marks = questMarks.filter { $0.questKey == key }
+		let steps = Dictionary(grouping: marks.filter { $0.kind == "step" }, by: { $0.step ?? 1 })
+		var route = steps.keys.sorted().map { n in steps[n]!.map { (x: $0.x, y: $0.y) } }
+		let items = marks.filter { $0.kind == "item" }.map { (x: $0.x, y: $0.y) }
+		guard !items.isEmpty else { return [] }	// steps to nothing
+		route.append(items)
+		return route
+	}
+
+	private func giverSpots(_ key: String) -> [(x: Int, y: Int)] {
+		// the giver's own tile when they were selected, else where the recorder stood
+		questMarks.filter { $0.questKey == key && $0.kind == "giver" }.map { (x: $0.npcX ?? $0.x, y: $0.npcY ?? $0.y) }
+	}
+
+	private func whereAmI() -> (x: Int, y: Int)? {
+		guard gameVisible, let p = ui_where(), let d = String(cString: p).data(using: .utf8),
+		      let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], o["x"] != nil else { return nil }
+		return (int(o["x"]), int(o["y"]))
+	}
+
+	private static func steps(_ a: (x: Int, y: Int), _ b: (x: Int, y: Int)) -> Int { max(abs(a.x - b.x), abs(a.y - b.y)) }
+
+	/// The Quests tab's Track (and a tap on the arrow): point at the quest's item (through its steps:
+	/// each tap skips one), then (again) at its giver, then (again) stop. A quest with no item
+	/// recorded goes straight to the giver. It starts at whichever of the item's way is nearest.
 	func trackTap(_ key: String) {
 		let k = questMarkKinds(key)
 		if trackKey != key {
 			guard k.item || k.giver else { return }
 			trackGiver = !k.item
+			trackStep = 0
+			if k.item, let me = whereAmI() {
+				let route = itemRoute(key)
+				let near = route.map { g in g.map { GameModel.steps($0, me) }.min() ?? Int.max }
+				trackStep = near.indices.min { near[$0] < near[$1] } ?? 0
+			}
 			trackKey = key
+		} else if !trackGiver && trackStep < itemRoute(key).count - 1 {
+			trackStep += 1
 		} else if !trackGiver && k.giver {
 			trackGiver = true
 		} else {
@@ -1608,31 +1663,45 @@ final class GameModel: ObservableObject {
 	func trackStop() {
 		trackKey = nil
 		trackGiver = false
+		trackStep = 0
 		track = nil
 	}
 
-	/// the arrow, from where you stand to the nearest record (every poll)
+	/// the arrow, from where you stand to the nearest record of what's next (every poll);
+	/// reaching a step on the way to the item goes on to the next
 	func trackPoll() {
 		guard let key = trackKey else { if track != nil { track = nil }; return }
-		let kind = trackGiver ? "giver" : "item"
-		let marks = questMarks.filter { $0.questKey == key && $0.kind == kind }
-		guard let first = marks.first else { trackStop(); return }
-		func json(_ p: UnsafePointer<CChar>?) -> [String: Any]? {
-			guard let p, let d = String(cString: p).data(using: .utf8) else { return nil }
-			return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
-		}
-		// the giver's own tile when they were selected, else where the recorder stood
-		let spots = marks.map { (x: $0.npcX ?? $0.x, y: $0.npcY ?? $0.y) }
+		let route = itemRoute(key), givers = giverSpots(key)
+		if !trackGiver && route.isEmpty { if givers.isEmpty { trackStop(); return }; trackGiver = true }
+		if trackGiver && givers.isEmpty { trackStop(); return }
+		if trackStep >= route.count { trackStep = max(route.count - 1, 0) }
+		let me = whereAmI()
+		let spots = trackGiver ? givers : route[trackStep]
+		let target = me.map { me in spots.min { GameModel.steps($0, me) < GameModel.steps($1, me) }! } ?? spots[0]
 		var dist = -1, angle = track?.key == key ? track?.angle ?? 0 : 0
-		if gameVisible, let me = json(ui_where()), me["x"] != nil {
-			let mx = int(me["x"]), my = int(me["y"])
-			let best = spots.min { max(abs($0.x - mx), abs($0.y - my)) < max(abs($1.x - mx), abs($1.y - my)) }!
-			if let g = json(ui_guide(Int32(best.x), Int32(best.y))), g["d"] != nil {
-				dist = int(g["d"]); angle = Double(int(g["a"]))
-			}
+		if me != nil, let p = ui_guide(Int32(target.x), Int32(target.y)), let d = String(cString: p).data(using: .utf8),
+		   let g = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any], g["d"] != nil {
+			dist = int(g["d"]); angle = Double(int(g["a"]))
 		}
-		let t = QuestTrack(key: key, giver: trackGiver, title: first.who.isEmpty ? first.place : first.who,
-				   dist: dist, angle: angle, next: !trackGiver && questMarkKinds(key).giver)
+		let onStep = !trackGiver && trackStep < route.count - 1
+		if onStep && dist >= 0 && dist <= 1 {	// there (or stepping in): on to the next
+			trackStep += 1
+			Haptics.tap(.medium)
+			showHint(trackStep < route.count - 1 ? "Step reached: on to step \(trackStep + 1)" : "Step reached: on to the item")
+			trackPoll()
+			return
+		}
+		let marks = questMarks.filter { $0.questKey == key }
+		var points: [TrackPoint] = []
+		for mk in marks {
+			let giver = mk.kind == "giver"
+			let x = giver ? mk.npcX ?? mk.x : mk.x, y = giver ? mk.npcY ?? mk.y : mk.y
+			points.append(TrackPoint(x: x, y: y, kind: mk.kind, n: mk.step ?? 0, current: x == target.x && y == target.y))
+		}
+		let first = marks.first { $0.kind != "step" } ?? marks[0]
+		let t = QuestTrack(key: key, giver: trackGiver, step: onStep ? trackStep + 1 : 0, steps: max(route.count - 1, 0),
+				   title: first.who.isEmpty ? first.place : first.who, dist: dist, angle: angle,
+				   next: !trackGiver && !onStep && !givers.isEmpty, me: me.map { [$0.x, $0.y] }, points: points)
 		if t != track { track = t }
 	}
 

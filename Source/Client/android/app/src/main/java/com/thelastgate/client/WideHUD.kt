@@ -214,6 +214,7 @@ private fun DockedMap() {
 				Image(img, contentDescription = null, modifier = Modifier.size(DOCKED_MAP_SIDE.dp), contentScale = ContentScale.FillBounds,
 					filterQuality = FilterQuality.None)
 			}
+			TrackMarkers(m.dockMapSize, DOCKED_MAP_SIDE.dp)
 			// you are here
 			Canvas(Modifier.size(12.dp)) {
 				drawCircle(Color.White, radius = 6.dp.toPx() - 1.dp.toPx(), style = Stroke(2.dp.toPx()))

@@ -1516,7 +1516,7 @@ private fun QuestsView(st: GameState) {
 			SmallButton("↻ Refresh", enabled = !loading) { m.q(Op.QUESTS) }
 		}
 		if (m.questRecord) {
-			PanelText("Recording for the quest guide: stand at a quest's giver (select them first) or where its item is, then tap Giver here or Item here. Export it all from the login screen.",
+			PanelText("Recording for the quest guide: stand at a quest's giver (select them first) and tap Giver, or where its item is and tap Item. If the item takes a hole, a door or the like to reach, tap Step at each, in order, on the way. Export it all from the login screen.",
 				11f, color = Theme.dim)
 		}
 		if (st.questState == 3) {
@@ -1697,9 +1697,11 @@ private fun QuestTrackButton(q: Quest) {
 	val (item, giver) = m.questMarkKinds(key)
 	if (!item && !giver) return
 	val on = m.trackKey == key
+	val t = if (on) m.track else null
 	val label = when {
 		!on -> "🧭 Track" + (if (item) "" else " giver")
 		m.trackGiver -> "🧭 Giver · tap to stop"
+		t != null && t.step > 0 -> "🧭 Step ${t.step} of ${t.steps} · tap to skip"
 		giver -> "🧭 Item · tap for the giver"
 		else -> "🧭 Item · tap to stop"
 	}
@@ -1712,12 +1714,14 @@ private fun QuestTrackButton(q: Quest) {
 @Composable
 private fun QuestRecordButtons(q: Quest) {
 	val m = GameModel
-	val givers = m.questMarkCount(q, item = false); val items = m.questMarkCount(q, item = true)
+	val givers = m.questMarkCount(q, "giver"); val items = m.questMarkCount(q, "item"); val steps = m.questMarkCount(q, "step")
 	Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-		SmallButton("📍 Giver here" + (if (givers > 0) " · $givers" else ""), primary = givers > 0) { m.recordQuest(q, item = false) }
-		SmallButton("📦 Item here" + (if (items > 0) " · $items" else ""), primary = items > 0) { m.recordQuest(q, item = true) }
+		SmallButton("📍 Giver" + (if (givers > 0) " · $givers" else ""), primary = givers > 0) { m.recordQuest(q, "giver") }
+		// a place on the way to the item (a hole, a door...): record them in order, then the item
+		SmallButton("🪜 Step" + (if (steps > 0) " · $steps" else ""), primary = steps > 0) { m.recordQuest(q, "step") }
+		SmallButton("📦 Item" + (if (items > 0) " · $items" else ""), primary = items > 0) { m.recordQuest(q, "item") }
 		Spacer(Modifier.weight(1f))
-		if (givers + items > 0) SmallButton("↶") { m.undoQuestMark(q) }
+		if (givers + items + steps > 0) SmallButton("↶") { m.undoQuestMark(q) }
 	}
 }
 
@@ -2273,6 +2277,7 @@ private fun MapSheet() {
 					Image(img, contentDescription = null, modifier = Modifier.size(side), contentScale = ContentScale.FillBounds,
 						filterQuality = FilterQuality.None)
 				}
+				TrackMarkers(m.mapSize, side)
 				// you are here
 				Canvas(Modifier.size(14.dp)) {
 					drawCircle(Color.White, radius = 7.dp.toPx() - 1.dp.toPx(), style = Stroke(2.dp.toPx()))

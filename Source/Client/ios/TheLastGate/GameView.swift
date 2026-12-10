@@ -328,7 +328,7 @@ struct TrackChip: View {
 
 	var body: some View {
 		let here = t.dist >= 0 && t.dist <= 1
-		let color = t.giver ? Color(hex: 0x8fd47a) : Color(hex: 0x8fb4ff)
+		let color = TrackMarkers.color(t.giver ? "giver" : t.step > 0 ? "step" : "item")
 		HStack(spacing: 6) {
 			Button { m.trackTap(t.key) } label: {
 				HStack(spacing: 6) {
@@ -340,9 +340,10 @@ struct TrackChip: View {
 							.opacity(t.dist < 0 ? 0.3 : 1)
 					}
 					VStack(alignment: .leading, spacing: 0) {
-						Text((t.giver ? "Giver · " : "Item · ") + t.title).bold().lineLimit(1)
-						Text(here ? (t.giver ? "You're there" : t.next ? "You're there · tap for the giver" : "You're there")
-						     : t.dist < 0 ? "…" : "\(t.dist) step\(t.dist == 1 ? "" : "s") away" + (t.next ? " · tap for the giver" : ""))
+						Text((t.giver ? "Giver · " : t.step > 0 ? "Step \(t.step) of \(t.steps) · " : "Item · ") + t.title).bold().lineLimit(1)
+						let tail = t.step > 0 ? " · tap to skip" : t.next ? " · tap for the giver" : ""
+						Text(here ? "You're there" + tail
+						     : t.dist < 0 ? "…" : "\(t.dist) tile\(t.dist == 1 ? "" : "s") away" + tail)
 							.font(.system(size: 11)).foregroundColor(Theme.dim).lineLimit(1)
 					}
 				}
@@ -356,6 +357,50 @@ struct TrackChip: View {
 		.padding(.leading, 8).padding(.trailing, 6).padding(.vertical, 4)
 		.background(Capsule().fill(Color(hex: 0x14121a).opacity(0.85)))
 		.overlay(Capsule().stroke(color.opacity(0.8)))
+	}
+}
+
+/// The tracked quest's records on a map (the Map panel, the docked minimap): its steps (numbered),
+/// item and giver, the one the arrow points at ringed; those beyond the edge are pinned to it.
+/// ui_minimap's picture has you in the middle, world x down and world y across.
+struct TrackMarkers: View {
+	@EnvironmentObject var m: GameModel
+	let size: Int		// tiles across the map
+	let side: CGFloat	// points across the map
+
+	static func color(_ kind: String) -> Color {
+		kind == "giver" ? Color(hex: 0x8fd47a) : kind == "step" ? Color(hex: 0xffae5c) : Color(hex: 0x8fb4ff)
+	}
+
+	var body: some View {
+		if let t = m.track, let me = t.me, me.count == 2 {
+			ZStack {
+				// the current one last: on top
+				ForEach(Array(t.points.sorted { !$0.current && $1.current }.enumerated()), id: \.offset) { _, p in
+					marker(p, me)
+				}
+			}
+			.frame(width: side, height: side)
+			.allowsHitTesting(false)
+		}
+	}
+
+	private func marker(_ p: TrackPoint, _ me: [Int]) -> some View {
+		let s = side / CGFloat(size), half = side / 2, lim = half - 8
+		var dx = CGFloat(p.y - me[1]) * s, dy = CGFloat(p.x - me[0]) * s
+		let out = abs(dx) > lim || abs(dy) > lim
+		if out { let k = lim / max(abs(dx), abs(dy)); dx *= k; dy *= k }
+		let d: CGFloat = p.current ? 13 : 10
+		return ZStack {
+			Circle().fill(Self.color(p.kind))
+			Circle().stroke(p.current ? Color.white : Color.black.opacity(0.7), lineWidth: p.current ? 2 : 1)
+			if p.kind == "step" {
+				Text("\(p.n)").font(.system(size: 8, weight: .bold)).foregroundColor(.black)
+			}
+		}
+		.frame(width: d, height: d)
+		.opacity(out ? 0.65 : 1)
+		.position(x: half + dx, y: half + dy)
 	}
 }
 
@@ -1003,6 +1048,7 @@ struct DockedMap: View {
 				if let img = m.dockMapImage {
 					Image(uiImage: img).interpolation(.none).resizable()
 				}
+				TrackMarkers(size: m.dockMapSize, side: Self.side)
 				// you are here
 				Circle().stroke(Color.white, lineWidth: 2).frame(width: 12, height: 12)
 				Circle().fill(Theme.bad).frame(width: 5, height: 5)

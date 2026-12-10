@@ -1203,7 +1203,7 @@ struct QuestsView: View {
 					SmallButton(label: "↻ Refresh", enabled: !loading) { m.q(.quests) }
 				}
 				if m.questRecord {
-					Text("Recording for the quest guide: stand at a quest's giver (select them first) or where its item is, then tap Giver here or Item here. Export it all from the login screen.")
+					Text("Recording for the quest guide: stand at a quest's giver (select them first) and tap Giver, or where its item is and tap Item. If the item takes a hole, a door or the like to reach, tap Step at each, in order, on the way. Export it all from the login screen.")
 						.font(.system(size: 11)).foregroundColor(Theme.dim)
 				}
 				if st.questState == 3 {
@@ -1381,8 +1381,10 @@ struct QuestsView: View {
 		let key = QuestMark.key(q), k = m.questMarkKinds(key)
 		if k.item || k.giver {
 			let on = m.trackKey == key
+			let t = on ? m.track : nil
 			let label = !on ? "🧭 Track" + (k.item ? "" : " giver")
 				: m.trackGiver ? "🧭 Giver · tap to stop"
+				: (t?.step ?? 0) > 0 ? "🧭 Step \(t!.step) of \(t!.steps) · tap to skip"
 				: k.giver ? "🧭 Item · tap for the giver" : "🧭 Item · tap to stop"
 			HStack(spacing: 6) {
 				SmallButton(label: label, primary: on) { m.trackTap(key) }
@@ -1394,12 +1396,14 @@ struct QuestsView: View {
 
 	/// the Record switch's buttons: save where you stand as this quest's giver / item (GameModel.recordQuest)
 	private func recordButtons(_ q: Quest) -> some View {
-		let givers = m.questMarkCount(q, item: false), items = m.questMarkCount(q, item: true)
+		let givers = m.questMarkCount(q, kind: "giver"), items = m.questMarkCount(q, kind: "item"), steps = m.questMarkCount(q, kind: "step")
 		return HStack(spacing: 6) {
-			SmallButton(label: "📍 Giver here" + (givers > 0 ? " · \(givers)" : ""), primary: givers > 0) { m.recordQuest(q, item: false) }
-			SmallButton(label: "📦 Item here" + (items > 0 ? " · \(items)" : ""), primary: items > 0) { m.recordQuest(q, item: true) }
+			SmallButton(label: "📍 Giver" + (givers > 0 ? " · \(givers)" : ""), primary: givers > 0) { m.recordQuest(q, kind: "giver") }
+			// a place on the way to the item (a hole, a door...): record them in order, then the item
+			SmallButton(label: "🪜 Step" + (steps > 0 ? " · \(steps)" : ""), primary: steps > 0) { m.recordQuest(q, kind: "step") }
+			SmallButton(label: "📦 Item" + (items > 0 ? " · \(items)" : ""), primary: items > 0) { m.recordQuest(q, kind: "item") }
 			Spacer(minLength: 0)
-			if givers + items > 0 { SmallButton(label: "↶") { m.undoQuestMark(q) } }
+			if givers + items + steps > 0 { SmallButton(label: "↶") { m.undoQuestMark(q) } }
 		}
 		.padding(.top, 2)
 	}
@@ -2233,6 +2237,7 @@ struct MapSheet: View {
 						Image(uiImage: img).interpolation(.none).resizable()
 							.frame(width: side, height: side)
 					}
+					TrackMarkers(size: m.mapSize, side: side)
 					// you are here
 					Circle().stroke(Color.white, lineWidth: 2).frame(width: 14, height: 14)
 					Circle().fill(Theme.bad).frame(width: 6, height: 6)

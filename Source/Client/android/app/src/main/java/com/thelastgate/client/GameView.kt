@@ -107,11 +107,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -404,7 +406,7 @@ internal fun VitalsView(st: GameState) {
 private fun TrackChip(t: QuestTrack) {
 	val m = GameModel
 	val here = t.dist in 0..1
-	val color = if (t.giver) hex(0x8fd47a) else hex(0x8fb4ff)
+	val color = trackColor(if (t.giver) "giver" else if (t.step > 0) "step" else "item")
 	Row(
 		Modifier
 			.background(hex(0x14121a).copy(alpha = 0.85f), CircleShape)
@@ -433,20 +435,55 @@ private fun TrackChip(t: QuestTrack) {
 				}
 			}
 			Column {
-				Text((if (t.giver) "Giver · " else "Item · ") + t.title, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-					maxLines = 1, overflow = TextOverflow.Ellipsis)
-				val tail = if (t.next) " · tap for the giver" else ""
+				Text((if (t.giver) "Giver · " else if (t.step > 0) "Step ${t.step} of ${t.steps} · " else "Item · ") + t.title,
+					fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+				val tail = if (t.step > 0) " · tap to skip" else if (t.next) " · tap for the giver" else ""
 				Text(
 					when {
-						here -> if (t.giver) "You're there" else "You're there$tail"
+						here -> "You're there$tail"
 						t.dist < 0 -> "…"
-						else -> "${t.dist} step${if (t.dist == 1) "" else "s"} away$tail"
+						else -> "${t.dist} tile${if (t.dist == 1) "" else "s"} away$tail"
 					},
 					fontSize = 11.sp, color = Theme.dim, maxLines = 1, overflow = TextOverflow.Ellipsis,
 				)
 			}
 		}
 		Text("✕", fontSize = 15.sp, modifier = Modifier.clickable { m.trackStop() }.padding(horizontal = 4.dp))
+	}
+}
+
+internal fun trackColor(kind: String): Color = when (kind) {
+	"giver" -> hex(0x8fd47a)
+	"step" -> hex(0xffae5c)
+	else -> hex(0x8fb4ff)
+}
+
+/** The tracked quest's records on a map (the Map panel, the docked minimap): its steps (numbered),
+ *  item and giver, the one the arrow points at ringed; those beyond the edge are pinned to it.
+ *  ui_minimap's picture has you in the middle, world x down and world y across. */
+@Composable
+internal fun TrackMarkers(size: Int, side: Dp) {
+	val t = GameModel.track ?: return
+	val me = t.me ?: return
+	Box(Modifier.size(side)) {
+		val s = side.value / size; val half = side.value / 2; val lim = half - 8
+		for (p in t.points.sortedBy { it.current }) {	// the current one last: on top
+			var dx = (p.y - me.second) * s; var dy = (p.x - me.first) * s
+			val out = abs(dx) > lim || abs(dy) > lim
+			if (out) { val k = lim / max(abs(dx), abs(dy)); dx *= k; dy *= k }
+			val d = if (p.current) 13f else 10f
+			Box(
+				Modifier
+					.offset((half + dx - d / 2).dp, (half + dy - d / 2).dp)
+					.size(d.dp)
+					.alpha(if (out) 0.65f else 1f)
+					.background(trackColor(p.kind), CircleShape)
+					.border(if (p.current) 2.dp else 1.dp, if (p.current) Color.White else Color.Black.copy(alpha = 0.7f), CircleShape),
+				contentAlignment = Alignment.Center,
+			) {
+				if (p.kind == "step") Text("${p.n}", fontSize = 8.sp, lineHeight = 8.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+			}
+		}
 	}
 }
 

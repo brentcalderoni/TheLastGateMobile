@@ -270,12 +270,13 @@ data class Quest(
  *  Kept between runs; the login screen's Export quest data shares them all as JSON. */
 data class QuestMark(
 	val id: String = UUID.randomUUID().toString().uppercase(),
-	val kind: String,	// "giver" or "item"
+	val kind: String,	// "giver", "item", or "step": a place on the way to the item (a hole, a door...)
 	val rank: String, val who: String, val place: String, val reward: String,	// the quest, as the Quests tab shows it ("who" "" undiscovered)
 	val x: Int, val y: Int,	// your tile
 	val npc: String?, val npcX: Int?, val npcY: Int?,	// the character you had selected, when in sight
 	val character: String,	// who recorded it
 	val time: String,	// ISO 8601, UTC
+	val step: Int? = null,	// a step's number on the way: 1 first
 ) {
 	/** the quest it's for, the same for every record of it */
 	val questKey: String get() = key(rank, who, place, reward)
@@ -285,6 +286,7 @@ data class QuestMark(
 		put("x", x); put("y", y)
 		if (npc != null) { put("npc", npc); put("npcX", npcX); put("npcY", npcY) }
 		put("character", character); put("time", time)
+		if (step != null) put("step", step)
 	}
 
 	companion object {
@@ -298,6 +300,7 @@ data class QuestMark(
 			npc = if (o.has("npc")) o.optString("npc") else null,
 			npcX = if (o.has("npcX")) o.optInt("npcX") else null, npcY = if (o.has("npcY")) o.optInt("npcY") else null,
 			character = o.optString("character"), time = o.optString("time"),
+			step = if (o.has("step")) o.optInt("step") else null,
 		)
 
 		/** now, as iOS's JSONEncoder .iso8601 writes it */
@@ -305,15 +308,28 @@ data class QuestMark(
 	}
 }
 
-/** The quest guide's arrow (the Quests tab's Track): which way to go for a quest's item, then its giver,
- *  from the recorded locations (QuestMark). The nearest record of the kind is the one pointed at. */
+/** The quest guide's arrow (the Quests tab's Track): which way to go for a quest's item (through its
+ *  steps, if it has any: a hole, a door...), then its giver, from the recorded locations (QuestMark).
+ *  Of several records of the same kind (and step), the nearest is the one pointed at. */
 data class QuestTrack(
 	val key: String,	// QuestMark.questKey
-	val giver: Boolean,	// pointing at the giver, else at the item
+	val giver: Boolean,	// pointing at the giver, else at the item or a step on the way
+	val step: Int,	// the step pointed at, 1 first; 0 the item / giver itself
+	val steps: Int,	// how many steps the item has
 	val title: String,	// whose quest (the giver, or the place for an undiscovered one)
-	val dist: Int,	// steps away, -1 not known
+	val dist: Int,	// tiles away, -1 not known
 	val angle: Float,	// on the screen, degrees clockwise from straight up
-	val next: Boolean,	// Track again goes on to the giver (else it stops)
+	val next: Boolean,	// Track again goes on to the giver (at the item; else it stops)
+	val me: Pair<Int, Int>?,	// where you stand, for the map's markers
+	val points: List<TrackPoint>,	// the quest's records, for the map's markers
+)
+
+/** A recorded place of the tracked quest, drawn on the maps. */
+data class TrackPoint(
+	val x: Int, val y: Int,
+	val kind: String,	// "step", "item", "giver"
+	val n: Int,	// a step's number
+	val current: Boolean,	// the one the arrow points at
 )
 
 /** The contract you hold, from the server's /contract (read with the quest list). */
@@ -1783,27 +1799,30 @@ object GameModel {
 		} catch (e: Exception) { }
 	}
 
-	/** how many givers / items are recorded for a quest */
-	fun questMarkCount(q: Quest, item: Boolean): Int {
-		val k = QuestMark.key(q); val kind = if (item) "item" else "giver"
+	/** how many records of a kind ("giver", "item", "step") a quest has */
+	fun questMarkCount(q: Quest, kind: String): Int {
+		val k = QuestMark.key(q)
 		return questMarks.count { it.kind == kind && it.questKey == k }
 	}
 
-	/** The Record buttons: save where you stand (and who you have selected) as this quest's giver or item. */
-	fun recordQuest(q: Quest, item: Boolean) {
+	/** The Record buttons: save where you stand (and who you have selected) as this quest's giver,
+	 *  its item, or the next step on the way to the item. */
+	fun recordQuest(q: Quest, kind: String) {
 		val o = Native.uiWhere()?.let { try { JSONObject(it) } catch (e: Exception) { null } }
 		if (o == null || !o.has("x")) { showHint("Can't tell where you are"); return }
-		val npc = o.optString("t"); val seen = npc.isNotEmpty()
+		val npc = o.optString("t"); val seen = npc.isNotEmpty() && kind != "step"
+		val k = QuestMark.key(q)
+		val step = if (kind == "step") (questMarks.filter { it.questKey == k }.mapNotNull { it.step }.maxOrNull() ?: 0) + 1 else null
 		val mark = QuestMark(
-			kind = if (item) "item" else "giver", rank = q.rankName, who = if (q.kind == Quest.Kind.UNKNOWN) "" else q.who,
+			kind = kind, rank = q.rankName, who = if (q.kind == Quest.Kind.UNKNOWN) "" else q.who,
 			place = q.place, reward = q.reward, x = o.optInt("x"), y = o.optInt("y"),
 			npc = if (seen) npc else null, npcX = if (seen) o.optInt("tx") else null, npcY = if (seen) o.optInt("ty") else null,
-			character = st?.name ?: "", time = QuestMark.now(),
+			character = st?.name ?: "", time = QuestMark.now(), step = step,
 		)
 		questMarks = questMarks + mark
 		Haptics.tap()
 		val at = if (seen) "$npc at ${mark.npcX}, ${mark.npcY}" else "${mark.x}, ${mark.y}"
-		showHint("${if (item) "Item" else "Giver"} saved: $at")
+		showHint(if (kind == "step") "Step $step to the item saved: $at" else "${if (kind == "item") "Item" else "Giver"} saved: $at")
 	}
 
 	/** takes back the latest record for this quest */
@@ -1821,18 +1840,55 @@ object GameModel {
 	/** the records for a quest: of its item, of its giver */
 	fun questMarkKinds(key: String): Pair<Boolean, Boolean> {
 		var item = false; var giver = false
-		for (mk in questMarks) if (mk.questKey == key) { if (mk.kind == "item") item = true else giver = true }
+		for (mk in questMarks) if (mk.questKey == key) { if (mk.kind == "item") item = true else if (mk.kind == "giver") giver = true }
 		return item to giver
 	}
 
-	/** The Quests tab's Track (and a tap on the arrow): point at the quest's item, then
-	 *  (again) at its giver, then (again) stop. A quest with no item recorded starts at the giver. */
+	/** the trackable step the arrow is on (index into the item's route), remembered */
+	private var _trackStep by mutableStateOf<Int?>(null)
+	private var trackStep: Int
+		get() = _trackStep ?: Prefs.p.getInt("trackStep", 0).also { _trackStep = it }
+		set(v) { _trackStep = v; Prefs.p.edit().putInt("trackStep", v).apply() }
+
+	/** The item's way: its steps in order (a group per number: several people may have
+	 *  recorded the same step), then the item. Each entry is the tiles it may be at. */
+	private fun itemRoute(key: String): List<List<Pair<Int, Int>>> {
+		val marks = questMarks.filter { it.questKey == key }
+		val items = marks.filter { it.kind == "item" }.map { it.x to it.y }
+		if (items.isEmpty()) return emptyList()	// steps to nothing
+		val steps = marks.filter { it.kind == "step" }.groupBy { it.step ?: 1 }
+		return steps.keys.sorted().map { n -> steps.getValue(n).map { it.x to it.y } } + listOf(items)
+	}
+
+	/** the giver's own tile when they were selected, else where the recorder stood */
+	private fun giverSpots(key: String): List<Pair<Int, Int>> =
+		questMarks.filter { it.questKey == key && it.kind == "giver" }.map { (it.npcX ?: it.x) to (it.npcY ?: it.y) }
+
+	private fun whereAmI(): Pair<Int, Int>? {
+		if (!gameVisible) return null
+		val o = Native.uiWhere()?.let { try { JSONObject(it) } catch (e: Exception) { null } } ?: return null
+		return if (o.has("x")) o.optInt("x") to o.optInt("y") else null
+	}
+
+	private fun tiles(a: Pair<Int, Int>, b: Pair<Int, Int>) = max(abs(a.first - b.first), abs(a.second - b.second))
+
+	/** The Quests tab's Track (and a tap on the arrow): point at the quest's item (through its steps:
+	 *  each tap skips one), then (again) at its giver, then (again) stop. A quest with no item
+	 *  recorded goes straight to the giver. It starts at whichever of the item's way is nearest. */
 	fun trackTap(key: String) {
 		val (item, giver) = questMarkKinds(key)
 		if (trackKey != key) {
 			if (!item && !giver) return
 			trackGiver = !item
+			trackStep = 0
+			val me = whereAmI()
+			if (item && me != null) {
+				val near = itemRoute(key).map { g -> g.minOf { tiles(it, me) } }
+				trackStep = near.indices.minByOrNull { near[it] } ?: 0
+			}
 			trackKey = key
+		} else if (!trackGiver && trackStep < itemRoute(key).size - 1) {
+			trackStep += 1
 		} else if (!trackGiver && giver) {
 			trackGiver = true
 		} else {
@@ -1846,30 +1902,45 @@ object GameModel {
 	fun trackStop() {
 		trackKey = null
 		trackGiver = false
+		trackStep = 0
 		track = null
 	}
 
-	/** the arrow, from where you stand to the nearest record (every poll) */
+	/** the arrow, from where you stand to the nearest record of what's next (every poll);
+	 *  reaching a step on the way to the item goes on to the next */
 	fun trackPoll() {
 		val key = trackKey
 		if (key == null) { if (track != null) track = null; return }
-		val kind = if (trackGiver) "giver" else "item"
-		val marks = questMarks.filter { it.questKey == key && it.kind == kind }
-		val first = marks.firstOrNull() ?: run { trackStop(); return }
-		fun json(s: String?): JSONObject? = s?.let { try { JSONObject(it) } catch (e: Exception) { null } }
-		// the giver's own tile when they were selected, else where the recorder stood
-		val spots = marks.map { (it.npcX ?: it.x) to (it.npcY ?: it.y) }
+		val route = itemRoute(key); val givers = giverSpots(key)
+		if (!trackGiver && route.isEmpty()) { if (givers.isEmpty()) { trackStop(); return }; trackGiver = true }
+		if (trackGiver && givers.isEmpty()) { trackStop(); return }
+		if (trackStep >= route.size) trackStep = max(route.size - 1, 0)
+		val spots = if (trackGiver) givers else route[trackStep]
 		val last = track?.takeIf { it.key == key && it.giver == trackGiver }	// kept while the game is busy for a moment
-		var dist = last?.dist ?: -1
+		val me = whereAmI() ?: last?.me
+		val target = if (me != null) spots.minBy { tiles(it, me) } else spots[0]
+		var dist = -1
 		var angle = last?.angle ?: 0f
-		val me = if (gameVisible) json(Native.uiWhere()) else null
-		if (me != null && me.has("x")) {
-			val mx = me.optInt("x"); val my = me.optInt("y")
-			val best = spots.minBy { max(abs(it.first - mx), abs(it.second - my)) }
-			val g = json(Native.uiGuide(best.first, best.second))
-			if (g != null && g.has("d")) { dist = g.optInt("d"); angle = g.optInt("a").toFloat() }
+		val g = if (me != null) Native.uiGuide(target.first, target.second)?.let { try { JSONObject(it) } catch (e: Exception) { null } } else null
+		if (g != null && g.has("d")) { dist = g.optInt("d"); angle = g.optInt("a").toFloat() }
+		else if (last != null && last.step == (if (!trackGiver && trackStep < route.size - 1) trackStep + 1 else 0)) dist = last.dist
+		val onStep = !trackGiver && trackStep < route.size - 1
+		if (onStep && dist in 0..1) {	// there (or stepping in): on to the next
+			trackStep += 1
+			Haptics.tap(Haptics.MEDIUM)
+			showHint(if (trackStep < route.size - 1) "Step reached: on to step ${trackStep + 1}" else "Step reached: on to the item")
+			trackPoll()
+			return
 		}
-		val t = QuestTrack(key, trackGiver, first.who.ifEmpty { first.place }, dist, angle, !trackGiver && questMarkKinds(key).second)
+		val marks = questMarks.filter { it.questKey == key }
+		val points = marks.map { mk ->
+			val gv = mk.kind == "giver"
+			val x = if (gv) mk.npcX ?: mk.x else mk.x; val y = if (gv) mk.npcY ?: mk.y else mk.y
+			TrackPoint(x, y, mk.kind, mk.step ?: 0, x == target.first && y == target.second)
+		}
+		val first = marks.firstOrNull { it.kind != "step" } ?: marks[0]
+		val t = QuestTrack(key, trackGiver, if (onStep) trackStep + 1 else 0, max(route.size - 1, 0),
+			first.who.ifEmpty { first.place }, dist, angle, !trackGiver && !onStep && givers.isNotEmpty(), me, points)
 		if (t != track) track = t
 	}
 
