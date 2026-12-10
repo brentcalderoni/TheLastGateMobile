@@ -1,8 +1,8 @@
 {
   "format": "tlg-quest-marks",
   "version": 1,
-  "exported": "2026-12-10T20:17:27Z",
-  "count": 57,
+  "exported": "2026-12-10T21:03:13Z",
+  "count": 63,
   "marks": [
     {
       "id": "F095797B-7ACE-47BD-817F-CCA81B890240",
@@ -709,6 +709,78 @@
       "y": 471,
       "character": "Adept",
       "time": "2026-12-10T20:11:00Z"
+    },
+    {
+      "id": "CCD1D980-0442-4194-BB38-8DA251EE054A",
+      "kind": "item",
+      "rank": "Pole",
+      "who": "",
+      "place": "Novice Pentagram Quest",
+      "reward": "1",
+      "x": 706,
+      "y": 361,
+      "character": "Jaccki",
+      "time": "2026-12-10T20:25:05Z"
+    },
+    {
+      "id": "286BB853-F1ED-408F-ACC6-5DC1B14C4691",
+      "kind": "item",
+      "rank": "Pole",
+      "who": "",
+      "place": "Novice Pentagram Quest",
+      "reward": "2",
+      "x": 724,
+      "y": 387,
+      "character": "Jaccki",
+      "time": "2026-12-10T20:26:48Z"
+    },
+    {
+      "id": "B201F089-A68D-43E2-9824-B852CD163FB2",
+      "kind": "item",
+      "rank": "Pole",
+      "who": "",
+      "place": "Novice Pentagram Quest",
+      "reward": "3",
+      "x": 664,
+      "y": 426,
+      "character": "Jaccki",
+      "time": "2026-12-10T20:31:22Z"
+    },
+    {
+      "id": "F14E837C-AC53-4AA3-B946-340B8C944A19",
+      "kind": "item",
+      "rank": "Pole",
+      "who": "",
+      "place": "Thieves House Cellar",
+      "reward": "1",
+      "x": 687,
+      "y": 28,
+      "character": "Jaccki",
+      "time": "2026-12-10T20:36:57Z"
+    },
+    {
+      "id": "282FB232-FFFB-4939-9B31-501DA63FCCC2",
+      "kind": "item",
+      "rank": "Pole",
+      "who": "",
+      "place": "Weeping Woods",
+      "reward": "1",
+      "x": 777,
+      "y": 389,
+      "character": "Jaccki",
+      "time": "2026-12-10T20:53:01Z"
+    },
+    {
+      "id": "9DE983C1-BB17-4B52-9F8F-95702C8C3FBF",
+      "kind": "item",
+      "rank": "Pole",
+      "who": "",
+      "place": "Spider's Den",
+      "reward": "1",
+      "x": 784,
+      "y": 401,
+      "character": "Jaccki",
+      "time": "2026-12-10T21:00:00Z"
     }
   ]
 }
