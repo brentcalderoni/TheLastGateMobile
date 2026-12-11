@@ -479,7 +479,7 @@ static void enemy_select(int ask)
 #define QUIET_BURST	4000	// how far up the quest list lets it go (the server stops at seven seconds)
 static unsigned int quiet_said=0;	// when the last one went (GetTickCount)
 static int quiet_count=0;		// the server's count then, as far as we know (ms)
-static int quiet_last=0;		// whose it was: 1 the quest list, 2 the poles
+static int quiet_last=0;		// whose it was: 1 the quest list, 2 the poles, 3 the login /fightback read
 
 static int quiet_now(unsigned int now)
 {
@@ -1193,12 +1193,64 @@ static void macro_lost_focus(void);
 static int fightback=-1,spellignore=-1;
 static char fight_who[sizeof(pl.name)];	// whose they are: forgotten for another character
 
+// So the buttons show them from the start, on login each is sent twice, quietly: the first
+// turns it the other way, the second back, and the replies (hidden) say how it is.
+#define FP_DELAY	2500	// after the name comes, for the login to settle (ms)
+#define FP_HIDE		15000	// replies still hidden this long after the last went (ms)
+static int fp_state=0;		// 0 done, 1 /fightback twice next, 2 /spellignore twice next, 3 sent
+static int fp_hide=0;		// replies still to hide
+static unsigned int fp_t=0;	// when the next may go (1, 2) or the last went (3) (GetTickCount)
+
 static void fight_check(void)
 {
 	if (strncmp(fight_who,pl.name,sizeof(fight_who))) {
 		memcpy(fight_who,pl.name,sizeof(fight_who));
 		fightback=spellignore=-1;
+		fp_hide=0;
+		fp_state=pl.name[0] ? 1 : 0;
+		fp_t=GetTickCount()+FP_DELAY;
 	}
+}
+
+// from mobile_ui_tick(): the login read, as quiet_ready allows (two commands a time)
+static void fight_tick(void)
+{
+	static char buf[32];
+	unsigned int now;
+	int i;
+
+	fight_check();
+	if (!fp_state) return;
+	now=GetTickCount();
+	if (fp_state==3) {
+		if ((int)(now-fp_t)>FP_HIDE) fp_state=fp_hide=0;	// a reply that never came: stop hiding
+		return;
+	}
+	if (!pl.name[0] || so_net_state || (int)(now-fp_t)<0 || !quiet_ready(now,2)) return;
+	for (i=0; i<2; i++) {
+		memset(buf,0,sizeof(buf));
+		strcpy(buf,fp_state==1 ? "/fightback" : "/spellignore");
+		say(buf);
+	}
+	quiet_sent(now,2,3);
+	fp_hide+=2;
+	fp_state++;
+	fp_t=now;
+}
+
+// one of their replies: kept, and hidden while the login read waits for it
+static int fight_log(const char *text)
+{
+	int hit=1;
+
+	if (starts(text,"Auto-Fightback enabled")) fightback=1;
+	else if (starts(text,"Auto-Fightback disabled")) fightback=0;
+	else if (starts(text,"Now ignoring spell attacks")) spellignore=1;
+	else if (starts(text,"Now reacting to spell attacks")) spellignore=0;
+	else hit=0;
+	if (!hit || fp_hide<=0) return 0;
+	if (--fp_hide==0 && fp_state==3) fp_state=0;
+	return 1;
 }
 
 int mobile_log_hook(const char *text,int font)
@@ -1206,10 +1258,7 @@ int mobile_log_hook(const char *text,int font)
 	int a,b,c;
 
 	fight_check();
-	if (starts(text,"Auto-Fightback enabled")) fightback=1;
-	if (starts(text,"Auto-Fightback disabled")) fightback=0;
-	if (starts(text,"Now ignoring spell attacks")) spellignore=1;
-	if (starts(text,"Now reacting to spell attacks")) spellignore=0;
+	if (fight_log(text)) return 1;	// the login read of /fightback and /spellignore
 
 	if (starts(text,"You lost your focus")) macro_lost_focus();	// a respell macro casts that buff again
 
@@ -2802,6 +2851,7 @@ void mobile_ui_tick(void)
 	bg_tick();	// after it: a cast that wants the buff gear holds off the swap back
 	quest_tick();
 	pole_tick();
+	fight_tick();
 
 	while (qn) {	// pop first: run() can pump events and get back here
 		memcpy(c,q[0],sizeof(c));

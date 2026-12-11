@@ -764,6 +764,9 @@
 
 	/* ---------------- top left: vitals and chips ---------------- */
 	function buildHud() {
+		$('.vitals').addEventListener('click', function (e) {
+			if (e.target.closest('[data-c="speed"]')) speedNext();
+		});
 		$('.qtrack').addEventListener('click', function (e) {
 			var b = e.target.closest('[data-c]');
 			if (!b || !track) return;
@@ -790,8 +793,23 @@
 		return '<div class="bar ' + cls + '"><i style="width:' + pct(a).toFixed(1) + '%"></i><span><b>' + label + '</b><em>' + a[0] + ' / ' + a[1] + '</em></span></div>';
 	}
 
+	// movement speed beside the name: three chevrons, one lit for slow, two for normal, all three
+	// for fast (st.speed 0 slow, 1 normal, 2 fast); a tap goes to the next, fast back to slow
+	var SPEEDS = ['Slow', 'Normal', 'Fast'];
+	function speedHTML() {
+		var sp = st.speed >= 0 && st.speed <= 2 ? st.speed : 1;
+		return '<button class="spd" data-c="speed" title="Speed: ' + SPEEDS[sp] + ' (tap for ' + SPEEDS[(sp + 1) % 3].toLowerCase() + ')">' +
+			[0, 1, 2].map(function (i) { return '<i' + (i <= sp ? ' class="on"' : '') + '>›</i>'; }).join('') + '</button>';
+	}
+	function speedNext() {
+		var sp = st.speed >= 0 && st.speed <= 2 ? st.speed : 1, n = (sp + 1) % 3;
+		q(A.BUTTON, 2 - n);	// button_command: 0 fast (F1), 1 normal (F2), 2 slow (F3)
+		st.speed = n; renderHud();	// shown at once; the server's next state agrees
+		hint('🏃 ' + SPEEDS[n]);
+	}
+
 	function renderHud() {
-		var h = '<div class="vt"><b>' + esc(st.name) + '</b><span>' + esc(st.rank) + '</span></div>' +
+		var h = '<div class="vt"><b>' + esc(st.name) + '</b>' + speedHTML() + '<span>' + esc(st.rank) + '</span></div>' +
 			bar('hp', 'HP', st.hp) + bar('end', 'End', st.end) + bar('mana', 'Mana', st.mana);
 		var prog = st.rank_next > 0 && st.rank_to > st.rank_from ? Math.max(0, Math.min(1, (st.exp - st.rank_from) / (st.rank_to - st.rank_from))) : 1;
 		h += '<div class="xp" title="Experience toward the next rank"><i style="width:' + (100 * prog).toFixed(1) + '%"></i></div>';

@@ -75,6 +75,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
@@ -117,6 +118,7 @@ import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 // ---------------------------------------------------------------- small helpers (SwiftUI has these built in)
 
@@ -350,6 +352,40 @@ private fun BuffIcon(nr: Int, left: Int) {	// left: 0..16
 	}
 }
 
+private val speedNames = listOf("Slow", "Normal", "Fast")
+
+/** Movement speed beside the name: three chevrons, one lit for slow, two for normal, all three
+ *  for fast (st.speed 0 slow, 1 normal, 2 fast). A tap goes to the next, fast back to slow. */
+@Composable
+private fun SpeedButton(st: GameState) {
+	val m = GameModel
+	var shown by remember { mutableStateOf<Int?>(null) }	// the speed just tapped, until the server's state agrees
+	LaunchedEffect(st.speed) { if (st.speed == shown) shown = null }
+	LaunchedEffect(shown) { if (shown != null) { delay(1500); shown = null } }
+	val sp = shown ?: if (st.speed in 0..2) st.speed else 1
+	val shape = RoundedCornerShape(5.dp)
+	Row(
+		Modifier
+			.height(16.dp)
+			.clip(shape)
+			.border(1.dp, Theme.line.copy(alpha = 0.7f), shape)
+			.clickable {
+				val n = (sp + 1) % 3
+				m.q(Op.BUTTON, 2 - n)	// button_command: 0 fast (F1), 1 normal (F2), 2 slow (F3)
+				shown = n
+				m.showHint("🏃 ${speedNames[n]}")
+			}
+			.padding(horizontal = 5.dp)
+			.semantics { contentDescription = "Speed: ${speedNames[sp]}" },
+		horizontalArrangement = Arrangement.spacedBy(0.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		for (i in 0..2)
+			Text("›", fontSize = 14.sp, fontWeight = FontWeight.Bold, lineHeight = 14.sp,
+				color = if (i <= sp) Theme.accent else Theme.dim.copy(alpha = 0.35f))
+	}
+}
+
 @Composable
 internal fun VitalsView(st: GameState) {
 	val shape = RoundedCornerShape(10.dp)
@@ -364,6 +400,8 @@ internal fun VitalsView(st: GameState) {
 		Row(verticalAlignment = Alignment.CenterVertically) {
 			Text(st.name, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Theme.accent, maxLines = 1,
 				overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+			Spacer(Modifier.width(4.dp))
+			SpeedButton(st)
 			Spacer(Modifier.weight(1f).widthIn(min = 4.dp))
 			Text(st.rank, fontSize = 10.sp, color = Theme.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
 		}

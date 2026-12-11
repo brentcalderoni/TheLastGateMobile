@@ -222,6 +222,40 @@ struct BuffIcon: View {
 	}
 }
 
+/// Movement speed beside the name: three chevrons, one lit for slow, two for normal, all three
+/// for fast (st.speed 0 slow, 1 normal, 2 fast). A tap goes to the next, fast back to slow.
+struct SpeedButton: View {
+	@EnvironmentObject var m: GameModel
+	let st: GameState
+	@State private var shown: Int?	// the speed just tapped, until the server's state agrees
+
+	private static let names = ["Slow", "Normal", "Fast"]
+
+	var body: some View {
+		let sp = shown ?? (0...2 ~= st.speed ? st.speed : 1)
+		Button {
+			let n = (sp + 1) % 3
+			m.q(.button, 2 - n)	// button_command: 0 fast (F1), 1 normal (F2), 2 slow (F3)
+			shown = n
+			m.showHint("🏃 \(Self.names[n])")
+			DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { if shown == n { shown = nil } }
+		} label: {
+			HStack(spacing: -1) {
+				ForEach(0..<3, id: \.self) { i in
+					Text("›").font(.system(size: 14, weight: .bold))
+						.foregroundColor(i <= sp ? Theme.accent : Theme.dim.opacity(0.35))
+				}
+			}
+			.padding(.horizontal, 5).frame(height: 16)
+			.overlay(RoundedRectangle(cornerRadius: 5).stroke(Theme.line.opacity(0.7)))
+			.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+		.accessibilityLabel("Speed: \(Self.names[sp])")
+		.onChange(of: st.speed) { v in if v == shown { shown = nil } }
+	}
+}
+
 struct VitalsView: View {
 	let st: GameState
 	static let width: CGFloat = 196
@@ -241,6 +275,7 @@ struct VitalsView: View {
 		VStack(alignment: .leading, spacing: 3) {
 			HStack(spacing: 4) {
 				Text(st.name).font(.system(size: 12, weight: .semibold)).foregroundColor(Theme.accent).lineLimit(1)
+				SpeedButton(st: st)
 				Spacer(minLength: 4)
 				Text(st.rank).font(.system(size: 10)).foregroundColor(Theme.dim).lineLimit(1).minimumScaleFactor(0.8)
 			}
