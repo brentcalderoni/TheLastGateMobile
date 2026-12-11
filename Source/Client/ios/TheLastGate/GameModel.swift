@@ -143,6 +143,7 @@ struct Quest: Identifiable {
 	let who: String, place: String, rawReward: String
 	let exp: Int
 	let repeatable: Bool	// a repeatable one for your rank (the server's orange line)
+	let done: Bool		// done, or not open to your class (the server lists both alike): hidden unless Show done
 
 	enum Kind { case skill, gold, special, item, expOnly, unknown }
 
@@ -174,6 +175,7 @@ struct Quest: Identifiable {
 		who = w == "Lab XVII" && p.hasPrefix("Commandment") ? "Lab XVIII" : Quest.names[w] ?? w
 		rawReward = str(a[safe: 5]); exp = int(a[safe: 6])
 		repeatable = int(a[safe: 7]) == 6 || rawReward.hasPrefix("@")
+		done = int(a[safe: 8]) != 0
 	}
 
 	static let names = [
@@ -921,6 +923,10 @@ final class GameModel: ObservableObject {
 	/// the Quests tab's Record switch: each quest shows buttons that save where its giver / item is; remembered
 	@Published var questRecord = UserDefaults.standard.bool(forKey: "questRecord") {
 		didSet { UserDefaults.standard.set(questRecord, forKey: "questRecord") }
+	}
+	/// the Quests tab lists the done quests too (greyed), so one turned in before it was recorded can still be
+	@Published var questShowDone = UserDefaults.standard.bool(forKey: "questShowDone") {
+		didSet { UserDefaults.standard.set(questShowDone, forKey: "questShowDone") }
 	}
 	/// the quest locations in use (QuestMark): the game's own (questDefault) or the player's, which
 	/// are kept in a file between runs. Any change (changeQuestMarks) makes them the player's.

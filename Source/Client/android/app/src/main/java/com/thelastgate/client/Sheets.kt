@@ -1491,16 +1491,19 @@ private fun CombatView(st: GameState) {
 
 /** The Character panel's Quests tab: your Stronghold and contract points, the contract
  *  you hold and (seasonal characters) the season's challenges, then the quests you
- *  haven't done (the server's /quest, /contract and /challenges, read quietly when the
- *  tab opens), by rank. */
+ *  haven't done (the server's /allquests, /contract and /challenges, read quietly when the
+ *  tab opens), by rank; Show done adds those done, greyed, still with Record. */
 @Composable
 private fun QuestsView(st: GameState) {
 	val m = GameModel
 	val loading = st.questState == 1
 	val ql = m.quests
+	val left = ql.list.filter { !it.done }
+	val doneCount = ql.list.size - left.size
+	val shown = if (m.questShowDone) ql.list else left
 	// by rank, in the server's order
-	val groups = ql.list.groupBy { it.rank }
-	val ranks = ql.list.map { it.rank }.distinct()
+	val groups = shown.groupBy { it.rank }
+	val ranks = shown.map { it.rank }.distinct()
 	LaunchedEffect(Unit) { m.q(Op.QUESTS) }
 	Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
 		Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1509,14 +1512,19 @@ private fun QuestsView(st: GameState) {
 				PanelText("Asking the gods…", 13f, color = Theme.dim)
 			} else {
 				Text(buildAnnotatedString {
-					withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Theme.accent)) { append("${ql.list.size}") }
-					append(if (ql.list.size == 1) " quest left to do" else " quests left to do")
+					withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = Theme.accent)) { append("${left.size}") }
+					append(if (left.size == 1) " quest left to do" else " quests left to do")
 				}, fontSize = 14.sp, color = Theme.text)
 			}
 			Spacer(Modifier.weight(1f))
 			if (loading && ql.list.isNotEmpty()) Spinner(14.dp)
 			SmallButton("📝 Record", primary = m.questRecord) { m.questRecord = !m.questRecord }
 			SmallButton("↻ Refresh", enabled = !loading) { m.q(Op.QUESTS) }
+		}
+		if (doneCount > 0) {
+			Row(Modifier.fillMaxWidth()) {
+				SmallButton(if (m.questShowDone) "✓ Showing done · $doneCount" else "Show done · $doneCount", primary = m.questShowDone) { m.questShowDone = !m.questShowDone }
+			}
 		}
 		if (m.questRecord) {
 			PanelText("Recording for the quest guide: stand at a quest's giver (select them first) and tap Giver, or where its item is and tap Item. If the item takes a hole, a door or the like to reach, tap Step at each, in order, on the way. Export it all from the login screen.",
@@ -1525,7 +1533,7 @@ private fun QuestsView(st: GameState) {
 		if (st.questState == 3) {
 			PanelText("The server didn't answer. Try Refresh.", 12f, color = Theme.bad)
 		}
-		if (ql.seq > 0 && ql.list.isEmpty() && !loading && st.questState != 3) {
+		if (ql.seq > 0 && left.isEmpty() && !loading && st.questState != 3) {
 			PanelText("🏆 Nothing left — you've done every quest open to you.", 13f, color = Theme.good, modifier = Modifier.padding(vertical = 12.dp))
 		}
 		QuestPoints(st)
@@ -1533,15 +1541,16 @@ private fun QuestsView(st: GameState) {
 			QuestContract(ql.contract)
 			ql.challenges?.let { if (it.isNotEmpty()) QuestChallenges(it) }
 		}
-		if (ql.list.isNotEmpty()) QuestSectionHeader("Quests")
+		if (shown.isNotEmpty()) QuestSectionHeader("Quests")
 		for (r in ranks) {
 			val list = groups[r] ?: emptyList()
 			if (list.isEmpty()) continue
 			QuestRankHeader(list[0], above = r > ql.me, mine = r == ql.me)
 			for (q in list) key(q.id) { QuestRow(q, above = r > ql.me) }
 		}
-		if (ql.list.isNotEmpty()) {
-			PanelText("Exp is what the quest gives at most. Quests above your rank are dimmed.", 11f, color = Theme.dim,
+		if (shown.isNotEmpty()) {
+			PanelText("Exp is what the quest gives at most. Quests above your rank are dimmed." +
+				(if (m.questShowDone) " Done quests are greyed; the server lists those not open to your class as done too." else ""), 11f, color = Theme.dim,
 				modifier = Modifier.padding(top = 6.dp))
 		}
 	}
@@ -1664,7 +1673,7 @@ private fun QuestRow(q: Quest, above: Boolean) {
 	Column(
 		Modifier
 			.fillMaxWidth()
-			.alpha(if (above) 0.6f else 1f)
+			.alpha(if (q.done) 0.55f else if (above) 0.6f else 1f)
 			.background(hex(0x1a1720), shape)
 			.border(1.dp, if (q.repeatable) hex(0xffae5c).copy(alpha = 0.45f) else hex(0x2e2a22), shape)
 			.padding(horizontal = 10.dp, vertical = 7.dp),
@@ -1673,10 +1682,11 @@ private fun QuestRow(q: Quest, above: Boolean) {
 		Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
 			Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
 				PanelText(if (unknown) "Undiscovered" else q.who, 14f, weight = FontWeight.SemiBold,
-					color = if (unknown) Theme.dim else Theme.text, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
+					color = if (unknown || q.done) Theme.dim else Theme.text, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
 				if (q.repeatable) QuestTag("REPEATABLE", hex(0xffae5c))
+				if (q.done) QuestTag("DONE", Theme.dim)
 			}
-			if (q.exp > 0) {
+			if (q.exp > 0 && !q.done) {
 				Spacer(Modifier.width(4.dp))
 				PanelText("${q.exp.formatted()} exp", 12f, weight = FontWeight.Medium, color = Theme.accent, maxLines = 1)
 			}

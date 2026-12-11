@@ -452,27 +452,64 @@ static void enemy_select(int ask)
 	xlog(0,"You see no enemies nearby.");
 }
 
-/* ------------------------------------------------------------ the quest list (from /quest) */
+/* ------------------------------------------------------------ the quest list (from /allquests) */
 
-// The Quests tab of the character panel. The server only has /quest, a text
-// listing of the quests you haven't done, 16 to a page (Server/svr_do.c
+// The Quests tab of the character panel. The server has /quest (the quests you haven't done) and
+// /allquests (all of them, done ones too), text listings 16 to a page (Server/svr_do.c
 // do_questlist / display_quest):
 //   "Now listing available quests (PAGE %d):"
 //   "%-5.5s  %-8.8s  %-12.12s  %-8.8s  %6d"   rank, who, where, reward, exp
-//       (font 6: a repeatable one for your rank, else 1)
+//       (font 6: a repeatable one for your rank; else 3 done, a quarter of the exp; else 1)
 //   "Showing page %d of %d. #quest <x> to swap."
-// We ask for every page quietly, one after another, and keep the rows.
+// We read /allquests, every page quietly, one after another, and keep the rows; the Quests tab hides
+// the done ones unless asked (Show done), and they keep Record so a quest turned in before it was
+// recorded can still be. "Done" is the server's: a quest not open to your class is listed as done too.
+// The page count it gives stops at 8 though /allquests can fill 9, so a full page always asks for the next.
+// The server turns down commands sent too fast (svr_do.c do_say: each adds a second to a count that runs
+// down a tick at a time, and over seven seconds' worth it says "Oops, you're a bit too fast for me!"), so
+// the pages go as quiet_ready allows: a few at once, then about one a second, leaving room for your own.
+// A page turned down is asked for again QUEST_RETRY later. The first read shows the rows page by page.
 // These must match the server.
 #define QUEST_MAX	200
-#define QUEST_PAGES	9	// the server takes #quest 2..9
+#define QUEST_PAGES	9	// the server takes #allquests 2..9
+#define QUEST_RETRY	3000
 
-struct quest_row { char rank[8],who[12],where[16],reward[12]; int exp,font; };
+// the quiet reads' commands (the quest list's, the poles'), counted as the server counts them
+#define QUIET_SAY	1000	// what a command adds to the server's count (CNTSAY, a second), in ms
+#define QUIET_BURST	4000	// how far up the quest list lets it go (the server stops at seven seconds)
+static unsigned int quiet_said=0;	// when the last one went (GetTickCount)
+static int quiet_count=0;		// the server's count then, as far as we know (ms)
+static int quiet_last=0;		// whose it was: 1 the quest list, 2 the poles
+
+static int quiet_now(unsigned int now)
+{
+	int c=quiet_count-(int)(now-quiet_said);
+	return c>0 ? c : 0;
+}
+
+// may n more go now without nearing the server's limit
+static int quiet_ready(unsigned int now,int n) { return quiet_now(now)+n*QUIET_SAY<=QUIET_BURST; }
+
+// one went: n commands, whose (quiet_last)
+static void quiet_sent(unsigned int now,int n,int whose)
+{
+	quiet_count=quiet_now(now)+n*QUIET_SAY;
+	quiet_said=now;
+	quiet_last=whose;
+}
+
+struct quest_row { char rank[8],who[12],where[16],reward[12]; int exp,font,done; };
 static struct quest_row quest[QUEST_MAX],quest_new[QUEST_MAX];
 static int quest_n=0,quest_new_n=0;
 static int quest_state=0;	// 0 never asked, 1 reading, 2 read, 3 no reply
 static int quest_seq=0;		// counts finished reads (the app fetches ui_quests() when it changes)
 static int quest_page=0;	// the page asked for
 static int quest_in=0;		// inside that page's reply
+static int quest_rows=0;	// rows on the page being read
+static int quest_first=0;	// a read with nothing shown yet (the first): its rows are shown page by page
+static int quest_wait=0;	// a page (or, in phase 1, the contract and challenges) waits its turn (quest_tick)
+static int quest_tail=0;	// the page's closing " " is still to come
+static unsigned int quest_due=0;	// when it may go (GetTickCount)
 static time_t quest_asked=0;
 
 // After the quest pages the same read asks /contract and /challenges, quietly:
@@ -501,15 +538,47 @@ static const char *who_rank_abbr[]={
 	"Major","LtCol","Colnl","BrGen","MaGen","LtGen","Genrl","FDMAR","KNIGT","BARON","EARL","MARQS","WARLD",NULL
 };
 
-static void quest_ask(int page)
+// asks for a page (page 0: the contract and the challenges), delay ms from now at the soonest
+static void quest_ask_in(int page,unsigned int delay)
 {
-	static char buf[32];
+	unsigned int now=GetTickCount();
 
 	quest_page=page;
 	quest_in=0;
+	quest_rows=0;
+	quest_wait=1;
+	quest_due=now+delay;
 	quest_asked=time(NULL);
-	if (page>1) sprintf(buf,"/quest %d",page);
-	else strcpy(buf,"/quest");
+}
+
+static void quest_ask(int page) { quest_ask_in(page,0); }
+
+static void quest_done(int state);
+
+// from mobile_ui_tick: sends the page that waits once its time comes
+static void quest_tick(void)
+{
+	static char buf[32];
+	unsigned int now;
+
+	if (quest_state!=1) return;
+	if (!quest_wait) {	// waiting for a reply: no answer at all ends the read
+		if (time(NULL)-quest_asked>10) quest_done(3);
+		return;
+	}
+	now=GetTickCount();
+	if ((int)(now-quest_due)<0 || !quiet_ready(now,quest_phase==1 ? 2 : 1)) return;
+	quest_wait=0;
+	quiet_sent(now,quest_phase==1 ? 2 : 1,1);
+	quest_asked=time(NULL);	// the reply's 10 seconds start now
+	if (quest_phase==1) {
+		memset(buf,0,sizeof(buf)); strcpy(buf,"/contract"); say(buf);
+		memset(buf,0,sizeof(buf)); strcpy(buf,"/challenges"); say(buf);
+		return;
+	}
+	memset(buf,0,sizeof(buf));
+	if (quest_page>1) sprintf(buf,"/allquests %d",quest_page);
+	else strcpy(buf,"/allquests");
 	say(buf);
 }
 
@@ -520,54 +589,40 @@ static void quests_request(void)
 	quest_new_n=0;
 	quest_state=1;
 	quest_phase=0;
+	quest_first=quest_n==0;
 	quest_ask(1);
 }
 
 // the quest pages are read: on to the contract and the challenges
-static void quest_ask_extra(void)
+// (again, delay ms from now, when the server turned them down: what came of the first try is dropped)
+static void quest_ask_extra_in(unsigned int delay)
 {
-	static char buf[32];
-
 	memset(&qx_new,0,sizeof(qx_new));
 	qx_new.seasonal=-1;
 	quest_phase=1;
-	quest_in=0;
 	cont_font=-1;
 	chal_in=0;
-	quest_asked=time(NULL);
-	memset(buf,0,sizeof(buf)); strcpy(buf,"/contract"); say(buf);
-	memset(buf,0,sizeof(buf)); strcpy(buf,"/challenges"); say(buf);
+	quest_ask_in(0,delay);
 }
 
-// Quests always listed, done or not: Robin's and Monica's potion turn-ins (svr_do.c do_questlist) can be
-// done again and again, but /quest drops them once done. Put back as the server shows a done one (a
-// quarter of the exp) and as repeatable (font 6), so the Quests tab keeps them, with Record and Track.
-static const struct quest_row quest_always[]={
-	{"1Sg","Robin","South End","Potion",10000/4,6},
-	{"LtCol","Monica","South End","Potion",48000/4,6},
-};
+static void quest_ask_extra(void) { quest_ask_extra_in(0); }
 
-static int quest_rank_nr(const char *abbr)
+// Quests that stay open once done: Robin's and Monica's potion turn-ins (svr_do.c do_questlist) can be
+// done again and again, but the server lists them as done afterwards. Shown as repeatable (font 6) and
+// not done, so the Quests tab keeps them in view, with Record and Track.
+static const char *quest_again[][2]={ {"Robin","South End"}, {"Monica","South End"} };
+
+static void quest_keep_again(void)
 {
-	int r;
+	int a,n;
 
-	for (r=0; who_rank_abbr[r]; r++) if (!strcmp(who_rank_abbr[r],abbr)) return r;
-	return -1;
-}
-
-// adds those missing, each after the last quest of its rank or below (the listing is by rank)
-static void quest_add_always(void)
-{
-	int a,n,at,r;
-
-	for (a=0; a<(int)(sizeof(quest_always)/sizeof(quest_always[0])); a++) {
-		for (n=0; n<quest_n; n++) if (!strcmp(quest[n].who,quest_always[a].who) && !strcmp(quest[n].where,quest_always[a].where)) break;
-		if (n<quest_n || quest_n>=QUEST_MAX) continue;
-		r=quest_rank_nr(quest_always[a].rank);
-		for (at=0; at<quest_n && quest_rank_nr(quest[at].rank)<=r; at++) ;
-		memmove(quest+at+1,quest+at,sizeof(quest[0])*(quest_n-at));
-		quest[at]=quest_always[a];
-		quest_n++;
+	for (n=0; n<quest_n; n++) {
+		if (!quest[n].done) continue;
+		for (a=0; a<(int)(sizeof(quest_again)/sizeof(quest_again[0])); a++) {
+			if (strcmp(quest[n].who,quest_again[a][0]) || strcmp(quest[n].where,quest_again[a][1])) continue;
+			quest[n].done=0;
+			quest[n].font=6;
+		}
 	}
 }
 
@@ -576,12 +631,13 @@ static void quest_done(int state)
 	if (state==2 || (state==3 && quest_phase==1)) {	// the quests were read even if the rest wasn't
 		memcpy(quest,quest_new,sizeof(quest[0])*quest_new_n);
 		quest_n=quest_new_n;
-		quest_add_always();
+		quest_keep_again();
 		if (quest_phase==1) qx=qx_new;
 		state=2;
 	}
 	quest_state=state;
 	quest_in=0;
+	quest_wait=0;
 	quest_phase=0;
 	cont_font=-1;
 	chal_in=0;
@@ -674,6 +730,7 @@ static int quest_parse(const char *text,int font,struct quest_row *q)
 	quest_field(q->reward,sizeof(q->reward),text,31,8);
 	q->exp=atoi(text+41);
 	q->font=font;
+	q->done=font==3;
 	return 1;
 }
 
@@ -682,8 +739,16 @@ static int quest_log(const char *text,int font)
 {
 	int a,b;
 
+	if (quest_tail && (!strcmp(text," ") || !text[0])) { quest_tail=0; return 1; }
 	if (quest_state!=1) return -1;
+	if (quest_wait) return -1;	// nothing asked for yet
 	if (time(NULL)-quest_asked>10) { quest_done(3); return -1; }
+	// the server turned the request down (too many commands): the same again, a little later
+	if (!quest_in && quiet_last==1 && !strncmp(text,"Oops, you're a bit too fast",27)) {
+		if (quest_phase==1) quest_ask_extra_in(QUEST_RETRY);
+		else quest_ask_in(quest_page,QUEST_RETRY);
+		return 1;
+	}
 	if (quest_phase==1) return quest_extra_log(text,font);
 
 	if (sscanf(text,"Now listing available quests (PAGE %d)",&a)==1) {
@@ -694,12 +759,20 @@ static int quest_log(const char *text,int font)
 	if (!quest_in) return -1;
 	if (!strcmp(text," ") || !text[0]) return 1;
 	if (sscanf(text,"Showing page %d of %d.",&a,&b)==2) {
-		if (a<b && a<QUEST_PAGES) quest_ask(a+1);
+		quest_tail=1;
+		if (quest_first) {	// the first read: show what's in so far (quest_done gives the whole list)
+			memcpy(quest,quest_new,sizeof(quest[0])*quest_new_n);
+			quest_n=quest_new_n;
+			quest_keep_again();
+			quest_seq++;
+		}
+		if ((a<b || quest_rows>=16) && a<QUEST_PAGES) quest_ask(a+1);
 		else quest_ask_extra();
 		return 1;
 	}
 	if (quest_new_n<QUEST_MAX && quest_parse(text,font,&quest_new[quest_new_n])) {
 		quest_new_n++;
+		quest_rows++;
 		return 1;
 	}
 	return -1;	// chat in between
@@ -762,7 +835,7 @@ static int pole_read_find=0;	// the find the read under way covers
 static int find_ready=0;	// the find the last finished read covers (0 none)
 static int pole_again=0;	// a find came while reading: read again when done
 static int pole_wait=0;		// a page is waiting its turn (pole_tick sends it)
-static unsigned int pole_due=0,pole_said=0;	// when it may go, when the last one went (GetTickCount)
+static unsigned int pole_due=0;	// when it may go (GetTickCount); the last quiet command: quiet_said
 
 static void pole_ask_in(int phase,int page,unsigned int delay)
 {
@@ -774,7 +847,7 @@ static void pole_ask_in(int phase,int page,unsigned int delay)
 	pole_rows=0;
 	pole_wait=1;
 	pole_due=now+delay;
-	if (pole_said && (int)(pole_said+pole_gap-pole_due)>0) pole_due=pole_said+pole_gap;
+	if (quiet_said && (int)(quiet_said+pole_gap-pole_due)>0) pole_due=quiet_said+pole_gap;
 	pole_asked=time(NULL);
 }
 
@@ -796,7 +869,7 @@ static void pole_tick(void)
 	now=GetTickCount();
 	if ((int)(now-pole_due)<0) return;
 	pole_wait=0;
-	pole_said=now;
+	quiet_sent(now,1,2);
 	pole_asked=time(NULL);	// the reply's 10 seconds start now
 	memset(buf,0,sizeof(buf));
 	if (pole_page>1) sprintf(buf,pole_phase ? "/shrine %d" : "/allpoles %d",pole_page);
@@ -976,7 +1049,7 @@ EMSCRIPTEN_KEEPALIVE const char *ui_quests(void)
 		put_str(quest[n].who); put(",");
 		put_str(quest[n].where); put(",");
 		put_str(quest[n].reward);
-		put(",%d,%d]",quest[n].exp,quest[n].font);
+		put(",%d,%d,%d]",quest[n].exp,quest[n].font,quest[n].done);
 	}
 	put("],\"contract\":");
 	if (qx.contract) {
@@ -2727,6 +2800,7 @@ void mobile_ui_tick(void)
 
 	macro_tick();
 	bg_tick();	// after it: a cast that wants the buff gear holds off the swap back
+	quest_tick();
 	pole_tick();
 
 	while (qn) {	// pop first: run() can pump events and get back here

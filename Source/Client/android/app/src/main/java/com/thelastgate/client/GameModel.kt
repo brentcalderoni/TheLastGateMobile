@@ -205,6 +205,7 @@ data class Quest(
 	val who: String, val place: String, val rawReward: String,
 	val exp: Int,
 	val repeatable: Boolean,	// a repeatable one for your rank (the server's orange line)
+	val done: Boolean,	// done, or not open to your class (the server lists both alike): hidden unless Show done
 ) {
 	enum class Kind { SKILL, GOLD, SPECIAL, ITEM, EXP_ONLY, UNKNOWN }
 
@@ -239,6 +240,7 @@ data class Quest(
 				who = if (w == "Lab XVII" && p.startsWith("Commandment")) "Lab XVIII" else names[w] ?: w,
 				rawReward = raw, exp = int(a.getOrNull(6)),
 				repeatable = int(a.getOrNull(7)) == 6 || raw.startsWith("@"),
+				done = int(a.getOrNull(8)) != 0,
 			)
 		}
 
@@ -1107,6 +1109,11 @@ object GameModel {
 	var questRecord: Boolean
 		get() = _questRecord ?: Prefs.p.getBoolean("questRecord", false).also { _questRecord = it }
 		set(v) { _questRecord = v; Prefs.p.edit().putBoolean("questRecord", v).apply() }
+	/** the Quests tab lists the done quests too (greyed), so one turned in before it was recorded can still be */
+	private var _questShowDone by mutableStateOf<Boolean?>(null)
+	var questShowDone: Boolean
+		get() = _questShowDone ?: Prefs.p.getBoolean("questShowDone", false).also { _questShowDone = it }
+		set(v) { _questShowDone = v; Prefs.p.edit().putBoolean("questShowDone", v).apply() }
 	/** the quest locations in use (QuestMark): the game's own (questDefault) or the player's, which
 	 *  are kept in a file between runs. Any change (changeQuestMarks) makes them the player's. */
 	private var _questMarks by mutableStateOf<List<QuestMark>?>(null)

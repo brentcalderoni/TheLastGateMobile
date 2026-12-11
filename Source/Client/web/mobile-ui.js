@@ -1853,6 +1853,7 @@
 			case 'meta': openMeta = openMeta === v ? -1 : v; renderAll(); break;
 			case 'quests': q(A.QUESTS); break;
 			case 'qrec': qrec = !qrec; store('questRecord', qrec); renderAll(); break;
+			case 'qdone': qdone = !qdone; store('questShowDone', qdone); renderAll(); break;
 			case 'qgiver': case 'qstep': case 'qitem': if (quests.list[v]) recordQuest(quests.list[v], a.slice(1)); renderAll(); break;
 			case 'qundo': if (quests.list[v]) undoMark(quests.list[v]); renderAll(); break;
 			case 'qtrack': if (quests.list[v]) trackTap(qkeyOf(quests.list[v])); renderAll(); break;
@@ -2173,7 +2174,7 @@
 					return '<span class="tag ' + (got ? 'good' : 'dim') + '">' + (got ? '✓' : '🎁') + ' ' + r[0] + ': ' + esc(r[1]) + '</span>';
 				}).join('') + '</div>';
 		}
-		if (ql.list.length) h += '<div class="qrank qsec"><b class="acc">Quests</b><hr></div>';
+		if (ql.list.some(questShown)) h += '<div class="qrank qsec"><b class="acc">Quests</b><hr></div>';
 		return h;
 	}
 	function quest(a) {
@@ -2181,6 +2182,7 @@
 		var qd = { rank: a[0], rankName: a[1] || '', badge: a[2] || 0, place: QPLACES[p] || p, raw: raw, exp: a[6] || 0,
 			who: w === 'Lab XVII' && p.indexOf('Commandment') === 0 ? 'Lab XVIII' : QNAMES[w] || w };
 		qd.repeatable = a[7] === 6 || raw[0] === '@';
+		qd.done = !!a[8];	// done, or not open to your class (the server lists both alike): hidden unless Show done
 		qd.kind = qd.who === '???' ? 'unknown' : raw[0] === '*' ? 'skill' : raw[0] === '@' ? 'gold' : raw[0] === '+' ? 'special' : raw[0] === '-' ? 'exp' : raw === 'Gold' ? 'gold' : 'item';
 		var r = '*@+'.indexOf(raw[0]) >= 0 ? raw.slice(1) : raw;
 		qd.reward = QREWARDS[r] || r;
@@ -2280,19 +2282,25 @@
 		return h;
 	}
 
+	// the Quests tab lists /allquests: the done ones only with Show done (greyed, still with Record)
+	function questShown(x) { return qdone || !x.done; }
 	function questsHTML() {
 		var loading = st.quests[0] === 1, ql = quests;
+		var left = ql.list.filter(function (x) { return !x.done; }).length, doneN = ql.list.length - left;
 		var h = '<div class="row">' + (ql.seq <= 0 || (loading && !ql.list.length) ? '<span class="dim">Asking the gods…</span>' :
-			'<span><b class="acc">' + ql.list.length + '</b> ' + (ql.list.length === 1 ? 'quest' : 'quests') + ' left to do</span>') +
+			'<span><b class="acc">' + left + '</b> ' + (left === 1 ? 'quest' : 'quests') + ' left to do</span>') +
 			'<span class="grow"></span>' + btn('📝 Record', 'qrec', null, { on: qrec, title: 'Save where quests\' givers, items and the steps on the way are, for the quest guide' }) +
 			btn('↻ Refresh', 'quests', null, { dis: loading }) + '</div>';
+		if (doneN > 0) h += '<div class="row">' + btn(qdone ? '✓ Showing done · ' + doneN : 'Show done · ' + doneN, 'qdone', null,
+			{ on: qdone, title: 'List the quests you have done too, so one turned in before it was recorded can still be' }) + '</div>';
 		if (qrec) h += '<p class="dim small">Recording for the quest guide: stand at a quest\'s giver (select them first) and click Giver, or where its item is and click Item. ' +
 			'If the item takes a hole, a door or the like to reach, click Step at each, in order, on the way. Export it all from the login screen.</p>';
 		if (st.quests[0] === 3) h += '<p class="bad small">The server didn\'t answer. Try Refresh.</p>';
-		if (ql.seq > 0 && !ql.list.length && !loading && st.quests[0] !== 3) h += '<p class="good">🏆 Nothing left — you\'ve done every quest open to you.</p>';
+		if (ql.seq > 0 && !left && !loading && st.quests[0] !== 3) h += '<p class="good">🏆 Nothing left — you\'ve done every quest open to you.</p>';
 		h += questExtrasHTML(ql);
 		var last = null;
 		ql.list.forEach(function (x, qi) {
+			if (!questShown(x)) return;
 			var above = x.rank > ql.me;
 			if (x.rank !== last) {
 				last = x.rank;
@@ -2301,14 +2309,16 @@
 			}
 			var unknown = x.kind === 'unknown';
 			var rw = { skill: ['📖', '#8fb4ff'], gold: ['🪙', '#e8c860'], special: ['⭐', '#d08cff'], exp: ['✦', 'var(--dim)'] }[x.kind] || ['🎁', 'var(--good)'];
-			h += '<div class="quest' + (above ? ' above' : '') + (x.repeatable ? ' rep' : '') + '"><div class="row"><b class="' + (unknown ? 'dim' : '') + '">' +
-				esc(unknown ? 'Undiscovered' : x.who) + '</b>' + (x.repeatable ? '<span class="tag orange">REPEATABLE</span>' : '') + '<span class="grow"></span>' +
-				(x.exp > 0 ? '<span class="acc small">' + num(x.exp) + ' exp</span>' : '') + '</div><div class="row small"><span class="dim">📍 ' +
+			h += '<div class="quest' + (x.done ? ' done' : above ? ' above' : '') + (x.repeatable ? ' rep' : '') + '"><div class="row"><b class="' + (unknown || x.done ? 'dim' : '') + '">' +
+				esc(unknown ? 'Undiscovered' : x.who) + '</b>' + (x.repeatable ? '<span class="tag orange">REPEATABLE</span>' : '') +
+				(x.done ? '<span class="tag dim">DONE</span>' : '') + '<span class="grow"></span>' +
+				(x.exp > 0 && !x.done ? '<span class="acc small">' + num(x.exp) + ' exp</span>' : '') + '</div><div class="row small"><span class="dim">📍 ' +
 				esc(unknown ? 'Somewhere in ' + x.place : x.place) + '</span><span class="grow"></span>' +
 				(unknown ? '' : '<span class="reward" style="--rc:' + rw[1] + '">' + rw[0] + ' ' + esc(x.kind === 'exp' ? 'Exp only' : x.kind === 'skill' ? 'Learn ' + x.reward : x.reward) + '</span>') +
 				'</div>' + questToolsHTML(x, qi) + '</div>';
 		});
-		if (ql.list.length) h += '<p class="dim small">Exp is what the quest gives at most. Quests above your rank are dimmed.</p>';
+		if (ql.list.some(questShown)) h += '<p class="dim small">Exp is what the quest gives at most. Quests above your rank are dimmed.' +
+			(qdone ? ' Done quests are greyed; the server lists those not open to your class as done too.' : '') + '</p>';
 		return h;
 	}
 
@@ -3054,6 +3064,7 @@
 	if (qdef === null && qown.length) qdef = false;
 	var qmarks = qdef === false ? qown : [];
 	var qrec = !!load('questRecord', false);
+	var qdone = !!load('questShowDone', false);	// the Quests tab's Show done
 	var qtr = load('questTrack', null);	// what's tracked: {key, giver, step (index into the item's route)}
 	var track = null;	// what the arrow shows: {key, giver, step, steps, title, dist, angle, next, me, points}
 

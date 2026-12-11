@@ -1177,8 +1177,8 @@ struct CombatView: View {
 
 /// The Character panel's Quests tab: your Stronghold and contract points, the contract
 /// you hold and (seasonal characters) the season's challenges, then the quests you
-/// haven't done (the server's /quest, /contract and /challenges, read quietly when the
-/// tab opens), by rank.
+/// haven't done (the server's /allquests, /contract and /challenges, read quietly when the
+/// tab opens), by rank; Show done adds those done, greyed, still with Record.
 struct QuestsView: View {
 	@EnvironmentObject var m: GameModel
 	let st: GameState
@@ -1187,9 +1187,11 @@ struct QuestsView: View {
 
 	var body: some View {
 		let ql = m.quests
+		let left = ql.list.filter { !$0.done }, doneCount = ql.list.count - left.count
+		let shown = m.questShowDone ? ql.list : left
 		// by rank, in the server's order
-		let groups = Dictionary(grouping: ql.list, by: { $0.rank })
-		let ranks = ql.list.map(\.rank).reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }
+		let groups = Dictionary(grouping: shown, by: { $0.rank })
+		let ranks = shown.map(\.rank).reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }
 		ScrollView {
 			VStack(alignment: .leading, spacing: 6) {
 				HStack {
@@ -1197,13 +1199,19 @@ struct QuestsView: View {
 						ProgressView().tint(Theme.accent).scaleEffect(0.8)
 						Text("Asking the gods…").font(.system(size: 13)).foregroundColor(Theme.dim)
 					} else {
-						Text("\(ql.list.count)").bold().foregroundColor(Theme.accent).font(.system(size: 14))
-							+ Text(ql.list.count == 1 ? " quest left to do" : " quests left to do").font(.system(size: 14))
+						Text("\(left.count)").bold().foregroundColor(Theme.accent).font(.system(size: 14))
+							+ Text(left.count == 1 ? " quest left to do" : " quests left to do").font(.system(size: 14))
 					}
 					Spacer()
 					if loading && !ql.list.isEmpty { ProgressView().tint(Theme.accent).scaleEffect(0.7) }
 					SmallButton(label: "📝 Record", primary: m.questRecord) { m.questRecord.toggle() }
 					SmallButton(label: "↻ Refresh", enabled: !loading) { m.q(.quests) }
+				}
+				if doneCount > 0 {
+					HStack {
+						SmallButton(label: m.questShowDone ? "✓ Showing done · \(doneCount)" : "Show done · \(doneCount)", primary: m.questShowDone) { m.questShowDone.toggle() }
+						Spacer()
+					}
 				}
 				if m.questRecord {
 					Text("Recording for the quest guide: stand at a quest's giver (select them first) and tap Giver, or where its item is and tap Item. If the item takes a hole, a door or the like to reach, tap Step at each, in order, on the way. Export it all from the login screen.")
@@ -1212,7 +1220,7 @@ struct QuestsView: View {
 				if st.questState == 3 {
 					Text("The server didn't answer. Try Refresh.").font(.system(size: 12)).foregroundColor(Theme.bad)
 				}
-				if ql.seq > 0 && ql.list.isEmpty && !loading && st.questState != 3 {
+				if ql.seq > 0 && left.isEmpty && !loading && st.questState != 3 {
 					Text("🏆 Nothing left — you've done every quest open to you.")
 						.font(.system(size: 13)).foregroundColor(Theme.good).padding(.vertical, 12)
 				}
@@ -1221,14 +1229,15 @@ struct QuestsView: View {
 					contract(ql.contract)
 					if let c = ql.challenges, !c.isEmpty { challenges(c) }
 				}
-				if !ql.list.isEmpty { header("Quests") }
+				if !shown.isEmpty { header("Quests") }
 				ForEach(ranks, id: \.self) { r in
 					let list = groups[r] ?? []
 					rankHeader(list[0], above: r > ql.me, mine: r == ql.me)
 					ForEach(list) { row($0, above: r > ql.me) }
 				}
-				if !ql.list.isEmpty {
-					Text("Exp is what the quest gives at most. Quests above your rank are dimmed.")
+				if !shown.isEmpty {
+					Text("Exp is what the quest gives at most. Quests above your rank are dimmed."
+						+ (m.questShowDone ? " Done quests are greyed; the server lists those not open to your class as done too." : ""))
 						.font(.system(size: 11)).foregroundColor(Theme.dim).padding(.top, 6)
 				}
 			}
@@ -1355,10 +1364,11 @@ struct QuestsView: View {
 		return VStack(alignment: .leading, spacing: 4) {
 			HStack(alignment: .firstTextBaseline, spacing: 6) {
 				Text(unknown ? "Undiscovered" : q.who).font(.system(size: 14, weight: .semibold))
-					.foregroundColor(unknown ? Theme.dim : Theme.text).lineLimit(1)
+					.foregroundColor(unknown || q.done ? Theme.dim : Theme.text).lineLimit(1)
 				if q.repeatable { tag("REPEATABLE", Color(hex: 0xffae5c)) }
+				if q.done { tag("DONE", Theme.dim) }
 				Spacer(minLength: 4)
-				if q.exp > 0 {
+				if q.exp > 0 && !q.done {
 					Text("\(q.exp.formatted()) exp").font(.system(size: 12, weight: .medium)).foregroundColor(Theme.accent)
 						.lineLimit(1)
 				}
@@ -1375,7 +1385,7 @@ struct QuestsView: View {
 		.padding(.horizontal, 10).padding(.vertical, 7)
 		.background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0x1a1720)))
 		.overlay(RoundedRectangle(cornerRadius: 9).stroke(q.repeatable ? Color(hex: 0xffae5c).opacity(0.45) : Color(hex: 0x2e2a22)))
-		.opacity(above ? 0.6 : 1)
+		.opacity(q.done ? 0.55 : above ? 0.6 : 1)
 	}
 
 	/// Track: the arrow on the map points at the quest's item, Track again at its giver, again it stops
