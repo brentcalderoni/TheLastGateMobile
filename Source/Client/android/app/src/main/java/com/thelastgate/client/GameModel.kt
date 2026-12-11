@@ -293,7 +293,10 @@ data class QuestMark(
 	}
 
 	companion object {
-		fun key(rank: String, who: String, place: String, reward: String) = listOf(rank, who, place, reward).joinToString("|")
+		/** A quest's guide is its giver's: every quest from the same giver (Inga's four, Faiza's three, a Lab's two ...)
+		 *  shares the same records. A pole or shrine (no giver) is its own. */
+		fun key(rank: String, who: String, place: String, reward: String) =
+			if (who.isEmpty()) listOf(rank, who, place, reward).joinToString("|") else listOf("giver", who, place).joinToString("|")
 		fun key(q: Quest) = q.target.key
 
 		fun fromJson(o: JSONObject) = QuestMark(

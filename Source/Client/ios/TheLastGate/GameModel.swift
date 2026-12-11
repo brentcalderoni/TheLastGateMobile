@@ -260,7 +260,11 @@ struct QuestMark: Codable, Identifiable {
 
 	/// the quest it's for, the same for every record of it
 	var questKey: String { QuestMark.key(rank: rank, who: who, place: place, reward: reward) }
-	static func key(rank: String, who: String, place: String, reward: String) -> String { [rank, who, place, reward].joined(separator: "|") }
+	/// A quest's guide is its giver's: every quest from the same giver (Inga's four, Faiza's three, a Lab's two ...)
+	/// shares the same records. A pole or shrine (no giver) is its own.
+	static func key(rank: String, who: String, place: String, reward: String) -> String {
+		who.isEmpty ? [rank, who, place, reward].joined(separator: "|") : ["giver", who, place].joined(separator: "|")
+	}
 	static func key(_ q: Quest) -> String { q.target.key }
 }
 

@@ -3068,7 +3068,9 @@
 	var qtr = load('questTrack', null);	// what's tracked: {key, giver, step (index into the item's route)}
 	var track = null;	// what the arrow shows: {key, giver, step, steps, title, dist, angle, next, me, points}
 
-	function qkey(rank, who, place, reward) { return [rank, who, place, reward].join('|'); }
+	// a quest's guide is its giver's: every quest from the same giver (Inga's four, Faiza's three, a Lab's two ...)
+	// shares the same records; a pole or shrine (no giver) is its own (as GameModel.swift / .kt QuestMark.key)
+	function qkey(rank, who, place, reward) { return who ? ['giver', who, place].join('|') : [rank, who, place, reward].join('|'); }
 	function qkeyOf(x) { return qkey(x.rankName, x.kind === 'unknown' ? '' : x.who, x.place, x.reward); }
 	function mkey(m) { return qkey(m.rank, m.who, m.place, m.reward); }
 	// after every change (Record, undo, Import, Clear): saved as the player's own; if the defaults were
