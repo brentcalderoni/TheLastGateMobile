@@ -10,6 +10,10 @@
 # the chosen branch under that tag; without one it only builds, and the files
 # are on the run's page under Artifacts for a day.
 #
+# Each build job adds its files to the tag's release itself (release files
+# don't count toward the account's Actions storage quota); the first one there
+# creates the release.
+#
 # Signing: the app is signed with the Developer ID Application certificate in
 # CSC_LINK (base64 of the .p12) and CSC_KEY_PASSWORD, and notarized with the
 # App Store Connect API key in APPLE_API_KEY_P8 (the .p8's contents),
@@ -50,15 +54,18 @@ jobs:
           actions-cache-folder: emsdk-cache
 
       - name: Build
-        run: make -f Makefile.web OBJDIR=obj-electron DIST=web/electron/dist -j"$(nproc)"
+        run: |
+          make -f Makefile.web OBJDIR=obj-electron DIST=web/electron/dist -j"$(nproc)"
+          # only these go into the app
+          find web/electron/dist -type f ! -name index.html ! -name '*.gz' -delete
 
-      - uses: actions/upload-artifact@v4
+      # passed on to the build jobs through the cache, which (unlike artifacts)
+      # doesn't count toward the account's storage quota
+      - uses: actions/cache/save@v4
         with:
-          name: electron-web
-          retention-days: 1  # only passed on to the release job; the release keeps the files
-          path: |
-            Source/Client/web/electron/dist/index.html
-            Source/Client/web/electron/dist/*.gz
+          key: electron-web-${{ github.run_id }}
+          enableCrossOsArchive: true
+          path: Source/Client/web/electron/dist
 
   electron:
     needs: web
@@ -76,9 +83,11 @@ jobs:
           cache: npm
           cache-dependency-path: Source/Client/web/electron/package-lock.json
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/cache/restore@v4
         with:
-          name: electron-web
+          key: electron-web-${{ github.run_id }}
+          enableCrossOsArchive: true
+          fail-on-cache-miss: true
           path: Source/Client/web/electron/dist
 
       - run: npm ci
@@ -124,33 +133,25 @@ jobs:
           done
           ls -l "$R"
 
+      - name: Add to the release
+        if: env.TAG != ''
+        shell: bash
+        working-directory: ${{ github.workspace }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # the first job to get here creates the release; the others (or one
+          # that loses the race) find it there and add their files
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --title "The Last Gate $TAG" --target "$GITHUB_SHA" --generate-notes ||
+            gh release view "$TAG" >/dev/null
+          gh release upload "$TAG" release/TheLastGate-* --clobber
+
+      # a run without a tag: the files on the run's page, for a day
       - uses: actions/upload-artifact@v4
+        if: env.TAG == ''
         with:
           name: electron-mac
-          retention-days: 1  # only passed on to the release job; the release keeps the files
+          retention-days: 1
           path: release/*
-
-  release:
-    needs: electron
-    if: (github.event_name == 'push' && github.ref_type == 'tag') || inputs.tag != ''
-    runs-on: ubuntu-latest
-    # android.yml, desktop.yml and mac.yml add their files to the same release
-    # for a tag: one at a time, so they don't both create it
-    concurrency:
-      group: release-${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: release
-          merge-multiple: true
-
-      - run: ls -l release/TheLastGate-*
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.TAG }}
-          name: The Last Gate ${{ env.TAG }}
-          target_commitish: ${{ github.sha }}
-          generate_release_notes: true
-          files: release/TheLastGate-*
