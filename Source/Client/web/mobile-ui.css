@@ -599,6 +599,7 @@
 .dock .pack { width: calc(10 * 4.4rem + 9 * .4rem + 1.6rem + 1rem); box-sizing: border-box; }	/* ten columns and the scrollbar */
 .dock .pack.sized .in { display: flex; flex-direction: column; height: 100%; }
 .dock header { display: flex; align-items: center; gap: .5rem; padding-left: 1.4rem; }
+.dock .pack header { flex-wrap: wrap; row-gap: .4rem; }	/* too many buttons wrap onto a second line, never off the panel */
 .dock .pack header .gold { font-size: 1.35rem; margin-right: .2rem; }
 .dock .db {
 	padding: .5rem .9rem; border-radius: .8rem; background: var(--btn); border: 1px solid var(--line);
