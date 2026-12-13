@@ -746,6 +746,9 @@ int sv_terminology(unsigned char *buf)
 			case ST_META_DESC20: memcpy(metaStats[n].desc+190, buf+3, 10); return 13;
 			case ST_META_VALUES: 
 			              metaStats[n].value   =*(unsigned short*)(buf+3);
+						  // Zephyr Hit Damage (40): the server leaves out that a Zephyr hit deals
+						  // twice its power (svr_do.c), so double it to show the real hit
+						  if (n==40) metaStats[n].value = metaStats[n].value>32765 ? 65530 : metaStats[n].value*2;
 						  metaStats[n].flag    = *(unsigned char*)(buf+5);
 			                        memcpy(metaStats[n].affix, buf+6,  8);
 			              metaStats[n].font   = *(unsigned char*)(buf+14); 
