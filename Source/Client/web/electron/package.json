@@ -44,8 +44,8 @@
           ]
         }
       ],
-      "identity": "-",
-      "hardenedRuntime": false
+      "hardenedRuntime": true,
+      "notarize": true
     },
     "win": {
       "target": [

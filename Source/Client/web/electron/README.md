@@ -44,12 +44,9 @@ Only the gzipped copies in `dist/` go into the app; the server sends those to th
 
 ## Signing
 
-The builds are unsigned, so players see a warning the first time:
-
-* **macOS:** "cannot be opened" / "can't be checked for malicious software". They open it with
-  System Settings → Privacy & Security → **Open Anyway** (on older macOS: right-click the app → Open).
-  To avoid that, sign with a *Developer ID Application* certificate (Apple Developer Program) and notarize:
-  set `build.mac.identity` to it (or remove the `"-"` to let electron-builder find it), set
-  `hardenedRuntime` to true and add `notarize` in `package.json`. An *Apple Development* certificate won't do.
+* **macOS:** the release builds (`.github/workflows/mac.yml`) are signed with a *Developer ID Application*
+  certificate and notarized, so they open without a warning. `npm run dist:mac` on your own Mac signs with
+  a Developer ID certificate in your keychain if there is one, and notarizes when `APPLE_API_KEY` (the
+  `.p8`'s path), `APPLE_API_KEY_ID` and `APPLE_API_ISSUER` are set; otherwise it skips that step.
 * **Windows:** SmartScreen's "Windows protected your PC" → More info → Run anyway, until the installer is
   code-signed (`build.win` signing options) or has built up a reputation.
