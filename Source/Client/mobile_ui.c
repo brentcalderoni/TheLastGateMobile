@@ -1323,6 +1323,7 @@ static int fight_log(const char *text)
 #define CA_STAND	64
 #define CA_DOUBLE	128
 
+#define CS_HR_TAKE	5	// High Roller: cash out once the pot is this many times the stake (cs_tip)
 #define CS_BUSY		2500	// after a button, the others wait this long for the dealer's answer (ms)
 
 static struct casino {
@@ -1338,6 +1339,8 @@ static struct casino {
 	int staked;		// tokens on the table (a double down doubles it)
 	unsigned int busy;	// a button was pressed then (GetTickCount), 0 none waiting
 	int asked;		// that button: 1 the dealer, 2 Kaiba (tokens)
+	int asked_acts;		// what the dealer asked for before it (back if the server drops the word: too fast)
+	unsigned int slow;	// the server said we talk too fast then (GetTickCount), 0 not lately
 	// High Roller: the dealer's three dice, their total, your guess on the one before, the pot, the next multiplier (tenths)
 	int dice[3],roll,prev,guess,pot,mult;
 	// Snake Eyes: scores, your turn so far, your last dice, the dealer's last turn (up to three rolls)
@@ -1428,6 +1431,13 @@ static int cs_log(const char *text,int font)
 		return 0;
 	}
 
+	// the server's talk limit (Server/svr_do.c: about a line a second, 7 at once): the word was dropped,
+	// so the dealer still asks for the same
+	if (cs.busy && starts(text,"Oops, you're a bit too fast for me!")) {
+		cs.busy=0; cs.acts=cs.asked_acts; cs.slow=GetTickCount();
+		cs_say("Too fast for the server: wait a moment.",2);
+		return 0;
+	}
 	if (sscanf(text,"You paid %d tokens. You now have %d",&a,&b)==2) { cs_begin(cs.game); cs.cost=cs.staked=a; return 0; }
 	// Kaiba's tokens (answer_tokens)
 	if (sscanf(text,"You got %d tokens. You now have %d",&a,&b)==2) { cs.busy=0; snprintf(who,sizeof(who),"Bought %d tokens.",a); cs_say(who,1); return 0; }
@@ -1523,6 +1533,7 @@ EMSCRIPTEN_KEEPALIVE void ui_casino(int what)
 	if (!s) return;
 	if (what>=1 && what<=3) { cs.game=what; cs.result=0; }
 	if (what==20 || what==21) cs.dln=0;
+	cs.asked_acts=cs.acts;
 	cs.acts=0;	// until the dealer asks again
 	cs.said[0]=0;
 	cs.busy=GetTickCount();
@@ -1532,17 +1543,59 @@ EMSCRIPTEN_KEEPALIVE void ui_casino(int what)
 	say(buf);
 }
 
+// Blackjack: what to do, by the dealer's open card (A 2 3 4 5 6 7 8 9 10 J Q K). Worked out exactly
+// for this server (Server/talk.c casino_bjack), not the casino's usual basic strategy: a win pays 3x
+// (not 2x), each hand comes from its own 26 cards (two of each rank), two aces can count 11 + 11
+// (A A 10 busts), and the dealer shows the lower of his two cards in the deck's order, so a 10 hides
+// more J Q K than a K does. 58.9% of the stake a game on average, the usual strategy 58.1%.
+// H hit, S stand, D double down (the first move, with 9 to 11)
+static const char *cs_bj_hard[6]={	// 12 .. 17; 11 or less hit, 18 or more stand
+	"HHSSSSHHHHHHH",	// 12
+	"HSSSSSHHHHHHH",	// 13
+	"HSSSSSHHHHHHH",	// 14
+	"HSSSSSHHHHHHH",	// 15
+	"HSSSSSHHHHHHH",	// 16
+	"SSSSSSSHHHSSS",	// 17: hit against 8, 9 or 10
+};
+static const char *cs_bj_soft[2]={	// 12 (two aces) and 18; 13 to 17 hit, 19 or more stand
+	"HHHSSSHHHHHHH",	// 12
+	"HSSSSSSHHHHHH",	// 18
+};
+static const char *cs_bj_double[3]={	// 9, 10, 11
+	"HDDDDDDDHHHHH",	// 9
+	"HDDDDDDDDDDDD",	// 10
+	"DDDDDDDDDDDDD",	// 11
+};
+
 // The move the odds favour (the apps light its button): CA_* and why, in a few words
 static int cs_tip(char *why,int size)
 {
-	int n,up=0,hard=0,aces=0,soft;
+	// three dice: how many of the 216 rolls come to 3 .. 18
+	static const int sum3[19]={ 0,0,0,1,3,6,10,15,21,25,27,27,25,21,15,10,6,3,1 };
+	int n,hard=0,aces=0,soft,hi,lo,best;
 	char card[12];
 
 	why[0]=0;
 	if (!cs.live || !cs.acts || cs.busy) return 0;
-	if (cs.game==1 && cs.roll) {	// three dice: 10.5 is the middle
-		snprintf(why,size,"After a %d the next roll is likely %s",cs.roll,cs.roll<=10 ? "higher" : "lower");
-		return cs.roll<=10 ? CA_HIGH : CA_LOW;
+	if (cs.game==1 && cs.roll>=3 && cs.roll<=18) {	// a tie loses: strictly higher or lower
+		for (n=cs.roll+1,hi=0; n<=18; n++) hi+=sum3[n];
+		for (n=3,lo=0; n<cs.roll; n++) lo+=sum3[n];
+		best=hi>=lo ? hi : lo;
+		// cash out once the next guess is worth less than what's in the pot (its chance times the multiplier),
+		// or once the pot is 5x the stake. Guessing on while the odds hold wins more on average, but only
+		// through the rare huge pot: most games end with nothing, and half of 20-game runs end down.
+		// Taking 5x ends about 9 runs in 10 up (about +60% of the stake a game).
+		if ((cs.acts&CA_PAYOUT) && cs.mult>0 && best*cs.mult<=216*10) {
+			snprintf(why,size,"Cash out: %d%% to win after a %d, at x%d.%d",(best*100+108)/216,cs.roll,cs.mult/10,cs.mult%10);
+			return CA_PAYOUT;
+		}
+		n=cs.staked>0 ? cs.staked : cs.cost;
+		if ((cs.acts&CA_PAYOUT) && n>0 && cs.pot>=CS_HR_TAKE*n) {
+			snprintf(why,size,"Cash out: the pot is %dx your stake",cs.pot/n);
+			return CA_PAYOUT;
+		}
+		snprintf(why,size,"After a %d the next roll is %s %d%% of the time",cs.roll,hi>=lo ? "higher" : "lower",(best*100+108)/216);
+		return hi>=lo ? CA_HIGH : CA_LOW;
 	}
 	if (cs.game==2) {	// bank around 20, or when it wins
 		if (cs.you+cs.turn>=100) { snprintf(why,size,"End your turn: %d wins",cs.you+cs.turn); return CA_END; }
@@ -1550,23 +1603,42 @@ static int cs_tip(char *why,int size)
 		snprintf(why,size,"Keep rolling until about 20");
 		return CA_ROLL;
 	}
-	if (cs.game==3 && cs.pn) {	// basic strategy against the dealer's open card (stands on 17)
-		for (n=0; n<cs.dn && !up; n++) up=cs_card_value(cs.dc[n]);
+	if (cs.game==3 && cs.pn) {	// against the dealer's open card: CS_BJ_* (worked out for this server's rules)
+		const char *u=NULL,*row;
+		int k=-1,act;
+
+		for (n=0; n<cs.dn && !u; n++) if (cs.dc[n][0]) u=cs.dc[n];
+		if (u) k=u[0]=='A' ? 0 : u[0]=='J' ? 10 : u[0]=='Q' ? 11 : u[0]=='K' ? 12 : atoi(u)-1;
+		if (k<0 || k>12) return 0;
 		for (n=0; n<cs.pn; n++) { int v=cs_card_value(cs.pc[n]); if (v==11) { aces++; v=1; } hard+=v; }
 		soft=aces && hard+10<=21;
-		if (up==11) strcpy(card,"an ace"); else snprintf(card,sizeof(card),up==8 ? "an %d" : "a %d",up);
-		if ((cs.acts&CA_DOUBLE) && (cs.ptot==11 || (cs.ptot==10 && up<10) || (cs.ptot==9 && up>=3 && up<=6))) {
+		if (k==0) strcpy(card,"an ace"); else snprintf(card,sizeof(card),k==7 ? "an %s" : "a %s",u);
+		if (cs.ptot>=9 && cs.ptot<=11 && (cs.acts&CA_DOUBLE) && cs_bj_double[cs.ptot-9][k]=='D') {
 			snprintf(why,size,"Double down: %d against %s",cs.ptot,card);
 			return CA_DOUBLE;
 		}
-		if (soft ? cs.ptot>=18 : cs.ptot>=17 || (cs.ptot>=13 && up<=6) || (cs.ptot==12 && up>=4 && up<=6)) {
-			snprintf(why,size,"Stand: %s%d against %s",soft ? "soft " : "",cs.ptot,card);
-			return CA_STAND;
-		}
-		snprintf(why,size,"Hit: %s%d against %s",soft ? "soft " : "",cs.ptot,card);
-		return CA_HIT;
+		if (soft) row=cs.ptot<=17 ? (cs.ptot==12 ? cs_bj_soft[0] : NULL) : cs.ptot==18 ? cs_bj_soft[1] : "SSSSSSSSSSSSS";
+		else row=cs.ptot<=11 ? NULL : cs.ptot>=18 ? "SSSSSSSSSSSSS" : cs_bj_hard[cs.ptot-12];
+		act=row && row[k]=='S' ? CA_STAND : CA_HIT;
+		snprintf(why,size,"%s: %s%d against %s",act==CA_STAND ? "Stand" : "Hit",soft ? "soft " : "",cs.ptot,card);
+		return act;
 	}
 	return 0;
+}
+
+// the dealer didn't answer a button in time: out of earshot
+static void cs_busy_check(void)
+{
+	if (cs.busy && (int)(GetTickCount()-cs.busy)>CS_BUSY) {
+		cs.busy=0;
+		cs_say(cs.asked==2 ? "No answer. Stand next to Kaiba to buy tokens." : "No answer. Stand next to Yugi, the dealer.",2);
+	}
+}
+
+// from mobile_ui_tick(): the dealer's silence is noticed with the panel closed too
+static void casino_tick(void)
+{
+	cs_busy_check();
 }
 
 // "casino":{"seq":games started,"game","live","acts","cost","result","won","said","mood","busy",
@@ -1576,10 +1648,7 @@ static void put_casino(void)
 {
 	int n;
 
-	if (cs.busy && (int)(GetTickCount()-cs.busy)>CS_BUSY) {	// no answer: out of earshot
-		cs.busy=0;
-		cs_say(cs.asked==2 ? "No answer. Stand next to Kaiba to buy tokens." : "No answer. Stand next to Yugi, the dealer.",2);
-	}
+	cs_busy_check();
 	put("\"casino\":{\"seq\":%d,\"game\":%d,\"live\":%d,\"acts\":%d,\"cost\":%d,\"result\":%d,\"won\":%d,\"said\":",
 	    cs.seq,cs.game,cs.live,cs.acts,cs.cost,cs.result,cs.won);
 	put_str(cs.said);
@@ -3220,6 +3289,7 @@ void mobile_ui_tick(void)
 
 	macro_tick();
 	bg_tick();	// after it: a cast that wants the buff gear holds off the swap back
+	casino_tick();
 	quest_tick();
 	pole_tick();
 	fight_tick();

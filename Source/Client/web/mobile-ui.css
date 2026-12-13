@@ -481,6 +481,16 @@
 #mui .cstable .csbar > b { width: 3.2rem; text-align: right; }
 #mui .cstable .csacts { margin: .8rem 0 .4rem; }
 #mui .csres { font-size: 1.6rem; font-weight: 700; margin-top: .8rem; }
+/* fixed sizes, so the Casino panel's buttons don't move as a game goes on */
+#mui .cssaid { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+#mui .cssaid.keep { min-height: calc(2lh + 1.2rem); box-sizing: border-box; }
+#mui .cstable .cshead { position: relative; margin-bottom: .6rem; }
+#mui .cstable .cshead h3 { margin: 0; padding: 0 6rem; line-height: 3.2rem; }
+#mui .cstable .cshead > button { position: absolute; right: 0; top: 50%; transform: translateY(-50%); }
+#mui .cstable .nowrap { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#mui .cstable .cshand .cscards:empty, #mui .cstable .cshand .cscards { min-height: 4.8rem; align-items: center; }
+#mui .csslot { height: 4rem; margin: .6rem 0 0; line-height: 2rem; font-size: 1.3rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+#mui .csslot.csres { font-size: 1.5rem; }
 #mui .csgame { display: flex; align-items: center; gap: .8rem; padding: .6rem 0; border-bottom: 1px solid rgba(110, 100, 63, .25); }
 #mui .csgame b { display: block; }
 #mui .csgame small { display: block; font-size: 1.2rem; }

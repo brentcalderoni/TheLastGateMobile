@@ -520,14 +520,17 @@ struct CasinoSheet: View {
 					Spacer()
 					Text("A game: \(cost.formatted()) tokens").font(.system(size: 12)).foregroundColor(Theme.dim)
 				}
-				if !c.said.isEmpty {
-					Text(c.said).font(.system(size: 13))
+				// top to bottom, nothing above the table changes size as a game goes on, so its buttons stay put
+				let tableShown = c.live || c.result != 0
+				if tableShown || !c.said.isEmpty {	// with a table: two lines kept for it, said or not
+					Text(c.said.isEmpty ? " " : c.said).font(.system(size: 13))
+						.lineLimit(2, reservesSpace: tableShown)
 						.frame(maxWidth: .infinity, alignment: .leading)
 						.padding(.horizontal, 10).padding(.vertical, 7)
 						.background(RoundedRectangle(cornerRadius: 8).fill(Color(hex: 0x1d1a22)))
 						.overlay(RoundedRectangle(cornerRadius: 8).stroke(c.mood == 1 ? Theme.good : c.mood == 2 ? Theme.bad : Theme.line))
 				}
-				if c.live || c.result != 0 { table }
+				if tableShown { table }
 				if !c.live { gameList }
 				SectionTitle(text: "Buy tokens from Kaiba — 10G each")
 				HStack(spacing: 6) {
@@ -539,16 +542,20 @@ struct CasinoSheet: View {
 		}
 	}
 
+	/// a move of this game: always there (so the buttons don't move), greyed out when the dealer isn't asking for it
 	private func act(_ label: String, _ bit: Int, _ what: Int) -> some View {
-		Group {
-			if c.acts & bit != 0 { SmallButton(label: label, primary: c.tip == bit, enabled: !c.busy) { m.casino(what) } }
-		}
+		SmallButton(label: label, primary: c.live && c.tip == bit, enabled: c.live && c.acts & bit != 0 && !c.busy) { m.casino(what) }
 	}
 
 	private var table: some View {
 		VStack(spacing: 8) {
-			if let g = Self.games.first(where: { $0.id == c.game }) {
-				Text(g.name).font(.custom("Georgia", size: 16)).foregroundColor(Theme.accent)
+			// the game's name, and Stop in the corner (there even when it can't be pressed)
+			ZStack {
+				Text(Self.games.first(where: { $0.id == c.game })?.name ?? " ").font(.custom("Georgia", size: 16)).foregroundColor(Theme.accent)
+				HStack {
+					Spacer()
+					SmallButton(label: "Stop", enabled: c.live && !c.busy) { stop() }
+				}
 			}
 			switch c.game {
 			case 1: highRoller
@@ -556,17 +563,20 @@ struct CasinoSheet: View {
 			case 3: blackjack
 			default: EmptyView()
 			}
-			if c.live && !c.tipWhy.isEmpty {
-				Text("💡 " + c.tipWhy).font(.system(size: 12)).foregroundColor(Theme.dim).multilineTextAlignment(.center)
+			// one slot, two lines kept: the tip, the dealer thinking, or how the game ended
+			Group {
+				if !c.live && c.result != 0 {
+					Text(c.result == 1 ? "You won \(c.won.formatted()) tokens" : c.result == 3 ? "Your \(c.won.formatted()) tokens back" : "No win this time")
+						.font(.system(size: 15, weight: .bold))
+						.foregroundColor(c.result == 1 ? Theme.good : c.result == 2 ? Theme.bad : Theme.text)
+				} else if c.live && !c.tipWhy.isEmpty {
+					Text("💡 " + c.tipWhy).font(.system(size: 12)).foregroundColor(Theme.dim)
+				} else {
+					Text(c.busy ? "The dealer…" : " ").font(.system(size: 12)).foregroundColor(Theme.dim)
+				}
 			}
-			if c.live {
-				if c.busy && c.acts == 0 { Text("The dealer…").font(.system(size: 12)).foregroundColor(Theme.dim) }
-				SmallButton(label: "Stop", enabled: !c.busy) { stop() }
-			} else {
-				Text(c.result == 1 ? "You won \(c.won.formatted()) tokens" : c.result == 3 ? "Your \(c.won.formatted()) tokens back" : "No win this time")
-					.font(.system(size: 16, weight: .bold))
-					.foregroundColor(c.result == 1 ? Theme.good : c.result == 2 ? Theme.bad : Theme.text)
-			}
+			.lineLimit(2).multilineTextAlignment(.center)
+			.frame(height: 40)	// the same for each, so the table doesn't change size when a game ends
 		}
 		.frame(maxWidth: .infinity)
 		.padding(12)
@@ -580,22 +590,18 @@ struct CasinoSheet: View {
 				if c.roll > 0 {
 					Text(c.dice.map { Self.die[safe: $0] ?? "" }.joined()).font(.system(size: 40))
 					Text("\(c.roll)").font(.system(size: 24, weight: .bold)).foregroundColor(Theme.accent)
-				} else { Text("…").foregroundColor(Theme.dim) }
+				} else { Text("…").font(.system(size: 40)).foregroundColor(Theme.dim) }
 			}
-			if c.guess != 0 {
-				Text("You said \(c.guess == 1 ? "higher" : "lower") than \(c.prev)").font(.system(size: 12)).foregroundColor(Theme.dim)
-			}
+			Text(c.guess != 0 ? "You said \(c.guess == 1 ? "higher" : "lower") than \(c.prev)" : " ").font(.system(size: 12)).foregroundColor(Theme.dim)
 			HStack(spacing: 4) {
 				Text("Pot"); Text(c.pot.formatted()).bold().foregroundColor(Theme.accent)
 				if c.mult > 0 { Text("· next win ×\(c.mult / 10).\(c.mult % 10)").foregroundColor(Theme.dim) }
 			}
 			.font(.system(size: 14))
-			if c.live {
-				HStack(spacing: 6) {
-					act("⬆ Higher", Casino.Act.high, 10)
-					act("⬇ Lower", Casino.Act.low, 11)
-					act("💰 Cash out \(c.pot.formatted())", Casino.Act.payout, 12)
-				}
+			HStack(spacing: 6) {
+				act("⬆ Higher", Casino.Act.high, 10)
+				act("⬇ Lower", Casino.Act.low, 11)
+				act("💰 Cash out", Casino.Act.payout, 12)
 			}
 		}
 	}
@@ -619,18 +625,14 @@ struct CasinoSheet: View {
 			bar("You", c.you)
 			bar("Dealer", c.dealer)
 			HStack(spacing: 10) {
-				if c.mine[0] > 0 { Text(c.mine.map { Self.die[safe: $0] ?? "" }.joined()).font(.system(size: 30)) }
+				Text(c.mine[0] > 0 ? c.mine.map { Self.die[safe: $0] ?? "" }.joined() : " ").font(.system(size: 30))
 				HStack(spacing: 4) { Text("This turn"); Text("\(c.turn)").bold().foregroundColor(Theme.accent) }.font(.system(size: 14))
 			}
-			if c.dealerRolls.count >= 2 {
-				let pairs = stride(from: 0, to: c.dealerRolls.count - 1, by: 2).map { (Self.die[safe: c.dealerRolls[$0]] ?? "") + (Self.die[safe: c.dealerRolls[$0 + 1]] ?? "") }
-				Text("Dealer rolled " + pairs.joined(separator: " · ")).font(.system(size: 12)).foregroundColor(Theme.dim)
-			}
-			if c.live {
-				HStack(spacing: 6) {
-					act("🎲 Roll", Casino.Act.roll, 20)
-					act("✋ End turn" + (c.turn > 0 ? " (+\(c.turn))" : ""), Casino.Act.end, 21)
-				}
+			let pairs = stride(from: 0, to: max(0, c.dealerRolls.count - 1), by: 2).map { (Self.die[safe: c.dealerRolls[$0]] ?? "") + (Self.die[safe: c.dealerRolls[$0 + 1]] ?? "") }
+			Text(pairs.isEmpty ? " " : "Dealer rolled " + pairs.joined(separator: " · ")).font(.system(size: 12)).foregroundColor(Theme.dim).lineLimit(1)
+			HStack(spacing: 6) {
+				act("🎲 Roll", Casino.Act.roll, 20)
+				act("✋ End turn", Casino.Act.end, 21)
 			}
 		}
 	}
@@ -638,7 +640,7 @@ struct CasinoSheet: View {
 	private func hand(_ who: String, _ cards: [String], _ total: Int, mine: Bool) -> some View {
 		HStack(spacing: 8) {
 			Text(who).font(.system(size: 13)).foregroundColor(Theme.dim).frame(width: 46, alignment: .leading)
-			if cards.isEmpty { Text("—").foregroundColor(Theme.dim) }
+			if cards.isEmpty { Text("—").foregroundColor(Theme.dim).frame(height: 42) }
 			HStack(spacing: 4) {
 				ForEach(Array(cards.enumerated()), id: \.offset) { _, card in PlayingCard(rank: card) }
 			}
@@ -651,12 +653,10 @@ struct CasinoSheet: View {
 		VStack(spacing: 8) {
 			hand("Dealer", c.dealerCards, c.dealerTotal, mine: false)
 			hand("You", c.yourCards, c.yourTotal, mine: true)
-			if c.live {
-				HStack(spacing: 6) {
-					act("Hit", Casino.Act.hit, 30)
-					act("Stand", Casino.Act.stand, 31)
-					act("Double down", Casino.Act.double, 32)
-				}
+			HStack(spacing: 6) {
+				act("Hit", Casino.Act.hit, 30)
+				act("Stand", Casino.Act.stand, 31)
+				act("Double down", Casino.Act.double, 32)
 			}
 		}
 	}

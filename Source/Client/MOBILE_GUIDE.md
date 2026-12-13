@@ -252,10 +252,13 @@ from what he says back. It opens by itself when a game starts, even one you star
 * **Snake Eyes**: your score and the dealer's on the way to 100, this turn's total, your dice and the
   dealer's last rolls. **🎲 Roll**, **✋ End turn**.
 * **Blackjack**: both hands as cards (the dealer's face-down card shows its back) with their totals.
-  **Hit**, **Stand**, **Double down** (when the dealer offers it).
-* Only the moves the dealer offers right now are shown. The one the odds favour is lit, with
-  why underneath (💡).
-* **Stop** leaves a game (asks first: the tokens on the table are lost).
+  **Hit**, **Stand**, **Double down** (when the dealer offers it). The lit move is worked out for this
+  server's rules (a win pays 3×, two of each card), not the usual basic strategy.
+* A game's moves are always there, greyed out when the dealer isn't offering them, so nothing moves
+  as the game goes on. The one the odds favour is lit, with why underneath (💡).
+* **Stop**, top right of the table, leaves a game (asks first: the tokens on the table are lost).
+* High Roller's lit move cashes out once the pot is 5× the stake, or sooner when the next guess's odds
+  times its multiplier is under 1.
 * When a game ends, the panel shows what you won and offers the games again.
 * **Buy tokens from Kaiba**: 10 / 100 / 1,000 tokens at 10G each (stand next to Kaiba).
 * If nobody answers within a few seconds, the panel says so: you're out of earshot.

@@ -2592,48 +2592,50 @@
 		var c = st.casino;
 		if (!c) return '';
 		var cost = c.cost || 10, busy = c.busy, acts = c.acts, tip = c.tip[0];
+		// a move of this game: always there (so the buttons don't move), greyed out when the dealer isn't asking for it
 		function act(label, bit, v, o) {
 			o = o || {};
-			return (acts & bit) ? btn(label, 'cs', v, { pri: tip === bit, dis: busy, title: o.title }) : '';
+			return btn(label, 'cs', v, { pri: c.live && tip === bit, dis: !c.live || !(acts & bit) || busy, title: o.title });
 		}
 		var h = '<div class="row"><span class="gold">🎟️ ' + num(c.tokens) + ' <span class="dim small">tokens</span></span><span class="grow"></span>' +
 			'<span class="dim small">A game: ' + num(cost) + ' tokens</span></div>';
-		if (c.said) h += '<p class="cssaid ' + (c.mood === 1 ? 'good' : c.mood === 2 ? 'bad' : '') + '">' + esc(c.said) + '</p>';
+		// top to bottom, nothing above the table changes size as a game goes on, so its buttons stay put
+		var tableShown = c.live || c.result;
+		if (tableShown || c.said) h += '<p class="cssaid ' + (c.mood === 1 ? 'good' : c.mood === 2 ? 'bad' : '') + (tableShown ? ' keep' : '') + '">' + esc(c.said) + '</p>';
 
-		if (c.live || c.result) {
+		if (tableShown) {
 			var g = CS_GAMES[c.game - 1];
-			h += '<div class="cstable">' + (g ? '<h3>' + g[1] + '</h3>' : '');
+			// the game's name, and Stop in the corner (there even when it can't be pressed)
+			h += '<div class="cstable"><div class="cshead"><h3>' + (g ? g[1] : '&nbsp;') + '</h3>' +
+				btn('Stop', 'csstop', null, { danger: true, dis: !c.live || busy, title: 'Leave the game: the tokens on the table are lost' }) + '</div>';
 			if (c.game === 1) {
 				var hr = c.hr;
 				h += '<div class="dice">' + (hr[3] ? DIE[hr[0]] + DIE[hr[1]] + DIE[hr[2]] + '<b>' + hr[3] + '</b>' : '<span class="dim">…</span>') + '</div>';
-				if (hr[5]) h += '<p class="center dim small">You said ' + (hr[5] === 1 ? 'higher' : 'lower') + ' than ' + hr[4] + '</p>';
+				h += '<p class="center dim small">' + (hr[5] ? 'You said ' + (hr[5] === 1 ? 'higher' : 'lower') + ' than ' + hr[4] : '&nbsp;') + '</p>';
 				h += '<div class="row center"><span>Pot <b class="acc">' + num(hr[6]) + '</b></span>' +
 					(hr[7] ? '<span class="dim">· next win ×' + (hr[7] / 10).toFixed(1) + '</span>' : '') + '</div>';
-				if (c.live) h += '<div class="row center wrap csacts">' + act('⬆ Higher', CA.HIGH, 10) + act('⬇ Lower', CA.LOW, 11) +
-					act('💰 Cash out ' + num(hr[6]), CA.PAYOUT, 12) + '</div>';
+				h += '<div class="row center wrap csacts">' + act('⬆ Higher', CA.HIGH, 10) + act('⬇ Lower', CA.LOW, 11) +
+					act('💰 Cash out', CA.PAYOUT, 12) + '</div>';
 			} else if (c.game === 2) {
 				var se = c.se;
 				h += csBar('You', se[0]) + csBar('Dealer', se[1]);
-				h += '<div class="row center"><span class="dice">' + (se[3] ? DIE[se[3]] + DIE[se[4]] : '') + '</span>' +
+				h += '<div class="row center"><span class="dice">' + (se[3] ? DIE[se[3]] + DIE[se[4]] : '&nbsp;') + '</span>' +
 					'<span>This turn <b class="acc">' + se[2] + '</b></span></div>';
-				if (se[5].length) {
-					var d = [];
-					for (var i = 0; i + 1 < se[5].length; i += 2) d.push(DIE[se[5][i]] + DIE[se[5][i + 1]]);
-					h += '<p class="center dim small">Dealer rolled ' + d.join(' · ') + '</p>';
-				}
-				if (c.live) h += '<div class="row center wrap csacts">' + act('🎲 Roll', CA.ROLL, 20) + act('✋ End turn' + (se[2] ? ' (+' + se[2] + ')' : ''), CA.END, 21) + '</div>';
+				var d = [];
+				for (var i = 0; i + 1 < se[5].length; i += 2) d.push(DIE[se[5][i]] + DIE[se[5][i + 1]]);
+				h += '<p class="center dim small nowrap">' + (d.length ? 'Dealer rolled ' + d.join(' · ') : '&nbsp;') + '</p>';
+				h += '<div class="row center wrap csacts">' + act('🎲 Roll', CA.ROLL, 20) + act('✋ End turn', CA.END, 21) + '</div>';
 			} else if (c.game === 3) {
 				var bj = c.bj;
 				h += '<div class="cshand"><span class="dim">Dealer</span>' + csCards(bj[1]) + '<b>' + (bj[3] || '') + '</b></div>';
 				h += '<div class="cshand"><span class="dim">You</span>' + csCards(bj[0]) + '<b class="acc">' + (bj[2] || '') + '</b></div>';
-				if (c.live) h += '<div class="row center wrap csacts">' + act('Hit', CA.HIT, 30) + act('Stand', CA.STAND, 31) +
+				h += '<div class="row center wrap csacts">' + act('Hit', CA.HIT, 30) + act('Stand', CA.STAND, 31) +
 					act('Double down', CA.DOUBLE, 32, { title: 'Double your bet, take one more card and stand' }) + '</div>';
 			}
-			if (c.live && c.tip[1]) h += '<p class="center dim small">💡 ' + esc(c.tip[1]) + '</p>';
-			if (!c.live) h += '<p class="center csres ' + (c.result === 1 ? 'good' : c.result === 2 ? 'bad' : '') + '">' +
+			// one slot, two lines kept: the tip, the dealer thinking, or how the game ended
+			if (!c.live && c.result) h += '<p class="center csslot csres ' + (c.result === 1 ? 'good' : c.result === 2 ? 'bad' : '') + '">' +
 				(c.result === 1 ? 'You won ' + num(c.won) + ' tokens' : c.result === 3 ? 'Your ' + num(c.won) + ' tokens back' : 'No win this time') + '</p>';
-			else h += '<div class="row center">' + btn('Stop', 'csstop', null, { danger: true, dis: busy, title: 'Leave the game: the tokens on the table are lost' }) + '</div>';
-			if (c.live && busy && !acts) h += '<p class="center dim small">The dealer…</p>';
+			else h += '<p class="center csslot dim small">' + (c.live && c.tip[1] ? '💡 ' + esc(c.tip[1]) : busy ? 'The dealer…' : '') + '</p>';
 			h += '</div>';
 		}
 

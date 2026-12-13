@@ -270,6 +270,7 @@ internal fun PanelText(
 	shadow: Boolean = false,
 	serif: Boolean = false,
 	tabular: Boolean = false,	// SwiftUI's monospacedDigit
+	minLines: Int = 1,	// room kept for this many lines (SwiftUI's lineLimit(_, reservesSpace: true))
 ) {
 	Text(
 		text,
@@ -283,6 +284,7 @@ internal fun PanelText(
 		letterSpacing = tracking.sp,
 		textAlign = align,
 		maxLines = maxLines,
+		minLines = minLines,
 		overflow = if (maxLines == Int.MAX_VALUE) TextOverflow.Clip else TextOverflow.Ellipsis,
 		style = TextStyle(shadow = if (shadow) Shadow(Color.Black, Offset.Zero, 3f) else null,
 			fontFeatureSettings = if (tabular) "tnum" else null),
@@ -994,14 +996,17 @@ private fun CasinoSheet(st: GameState, c: Casino) {
 			Spacer(Modifier.weight(1f))
 			PanelText("A game: ${cost.formatted()} tokens", 12f, color = Theme.dim)
 		}
-		if (c.said.isNotEmpty()) {
+		// top to bottom, nothing above the table changes size as a game goes on, so its buttons stay put
+		val tableShown = c.live || c.result != 0
+		if (tableShown || c.said.isNotEmpty()) {	// with a table: two lines kept for it, said or not
 			val shape = RoundedCornerShape(8.dp)
 			PanelText(c.said, 13f, Modifier.fillMaxWidth()
 				.background(hex(0x1d1a22), shape)
 				.border(1.dp, if (c.mood == 1) Theme.good else if (c.mood == 2) Theme.bad else Theme.line, shape)
-				.padding(horizontal = 10.dp, vertical = 7.dp))
+				.padding(horizontal = 10.dp, vertical = 7.dp),
+				maxLines = 2, minLines = if (tableShown) 2 else 1)
 		}
-		if (c.live || c.result != 0) CasinoTable(c, cost)
+		if (tableShown) CasinoTable(c, cost)
 		if (!c.live) CasinoGames(c, cost)
 		SectionTitle("Buy tokens from Kaiba — 10G each")
 		Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1012,10 +1017,12 @@ private fun CasinoSheet(st: GameState, c: Casino) {
 	}
 }
 
-/** a move the dealer asks for now: lit when the odds favour it */
+/** a move of this game: always there (so the buttons don't move), greyed out when the dealer isn't
+ *  asking for it; lit when the odds favour it */
 @Composable
 private fun CasinoAct(c: Casino, label: String, bit: Int, what: Int) {
-	if ((c.acts and bit) != 0) SmallButton(label, primary = c.tip == bit, enabled = !c.busy) { GameModel.casino(what) }
+	SmallButton(label, primary = c.live && c.tip == bit,
+		enabled = c.live && (c.acts and bit) != 0 && !c.busy) { GameModel.casino(what) }
 }
 
 @Composable
@@ -1027,28 +1034,35 @@ private fun CasinoTable(c: Casino, cost: Int) {
 		horizontalAlignment = Alignment.CenterHorizontally,
 		verticalArrangement = Arrangement.spacedBy(8.dp),
 	) {
-		casinoGames.firstOrNull { it.id == c.game }?.let { PanelText(it.name, 16f, color = Theme.accent, serif = true) }
+		// the game's name, and Stop in the corner (there even when it can't be pressed)
+		Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+			PanelText(casinoGames.firstOrNull { it.id == c.game }?.name ?: " ", 16f, color = Theme.accent, serif = true)
+			Box(Modifier.align(Alignment.CenterEnd)) {
+				SmallButton("Stop", enabled = c.live && !c.busy) {
+					m.menu = ContextMenu("Stop this game? Your ${cost.formatted()} tokens are lost.", listOf(
+						MenuItem("✋", "Stop and lose them", danger = true) { m.casino(40) },
+						MenuItem("↩︎", "Keep playing") {},
+					))
+				}
+			}
+		}
 		when (c.game) {
 			1 -> HighRollerTable(c)
 			2 -> SnakeEyesTable(c)
 			3 -> BlackjackTable(c)
 		}
-		if (c.live && c.tipWhy.isNotEmpty()) PanelText("💡 " + c.tipWhy, 12f, color = Theme.dim, align = TextAlign.Center)
-		if (c.live) {
-			if (c.busy && c.acts == 0) PanelText("The dealer…", 12f, color = Theme.dim)
-			SmallButton("Stop", enabled = !c.busy) {
-				m.menu = ContextMenu("Stop this game? Your ${cost.formatted()} tokens are lost.", listOf(
-					MenuItem("✋", "Stop and lose them", danger = true) { m.casino(40) },
-					MenuItem("↩︎", "Keep playing") {},
-				))
-			}
-		} else {
+		// one slot, two lines kept: the tip, the dealer thinking, or how the game ended (the same height for
+		// each, so the table doesn't change size when a game ends)
+		Box(Modifier.fillMaxWidth().height(40.dp), contentAlignment = Alignment.Center) { if (!c.live && c.result != 0) {
 			PanelText(
 				when (c.result) { 1 -> "You won ${c.won.formatted()} tokens"; 3 -> "Your ${c.won.formatted()} tokens back"; else -> "No win this time" },
-				16f, weight = FontWeight.Bold,
+				15f, weight = FontWeight.Bold, align = TextAlign.Center, maxLines = 2,
 				color = when (c.result) { 1 -> Theme.good; 2 -> Theme.bad; else -> Theme.text },
 			)
-		}
+		} else {
+			PanelText(if (c.live && c.tipWhy.isNotEmpty()) "💡 " + c.tipWhy else if (c.busy) "The dealer…" else "",
+				12f, color = Theme.dim, align = TextAlign.Center, maxLines = 2)
+		} }
 	}
 }
 
@@ -1058,20 +1072,18 @@ private fun HighRollerTable(c: Casino) {
 		if (c.roll > 0) {
 			PanelText(c.dice.joinToString("") { die(it) }, 40f)
 			PanelText("${c.roll}", 24f, color = Theme.accent, weight = FontWeight.Bold)
-		} else PanelText("…", 14f, color = Theme.dim)
+		} else PanelText("…", 40f, color = Theme.dim)
 	}
-	if (c.guess != 0) PanelText("You said ${if (c.guess == 1) "higher" else "lower"} than ${c.prev}", 12f, color = Theme.dim)
+	PanelText(if (c.guess != 0) "You said ${if (c.guess == 1) "higher" else "lower"} than ${c.prev}" else "", 12f, color = Theme.dim)
 	Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
 		PanelText("Pot", 14f)
 		PanelText(c.pot.formatted(), 14f, color = Theme.accent, weight = FontWeight.Bold)
 		if (c.mult > 0) PanelText("· next win ×${c.mult / 10}.${c.mult % 10}", 14f, color = Theme.dim)
 	}
-	if (c.live) {
-		Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-			CasinoAct(c, "⬆ Higher", Casino.Act.HIGH, 10)
-			CasinoAct(c, "⬇ Lower", Casino.Act.LOW, 11)
-			CasinoAct(c, "💰 Cash out ${c.pot.formatted()}", Casino.Act.PAYOUT, 12)
-		}
+	Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+		CasinoAct(c, "⬆ Higher", Casino.Act.HIGH, 10)
+		CasinoAct(c, "⬇ Lower", Casino.Act.LOW, 11)
+		CasinoAct(c, "💰 Cash out", Casino.Act.PAYOUT, 12)
 	}
 }
 
@@ -1091,19 +1103,15 @@ private fun SnakeEyesTable(c: Casino) {
 	CasinoBar("You", c.you)
 	CasinoBar("Dealer", c.dealer)
 	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-		if (c.mine[0] > 0) PanelText(c.mine.joinToString("") { die(it) }, 30f)
+		PanelText(if (c.mine[0] > 0) c.mine.joinToString("") { die(it) } else "", 30f)
 		PanelText("This turn", 14f)
 		PanelText("${c.turn}", 14f, color = Theme.accent, weight = FontWeight.Bold)
 	}
-	if (c.dealerRolls.size >= 2) {
-		val pairs = (0 until c.dealerRolls.size - 1 step 2).map { die(c.dealerRolls[it]) + die(c.dealerRolls[it + 1]) }
-		PanelText("Dealer rolled " + pairs.joinToString(" · "), 12f, color = Theme.dim)
-	}
-	if (c.live) {
-		Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-			CasinoAct(c, "🎲 Roll", Casino.Act.ROLL, 20)
-			CasinoAct(c, "✋ End turn" + (if (c.turn > 0) " (+${c.turn})" else ""), Casino.Act.END, 21)
-		}
+	val pairs = (0 until (c.dealerRolls.size - 1).coerceAtLeast(0) step 2).map { die(c.dealerRolls[it]) + die(c.dealerRolls[it + 1]) }
+	PanelText(if (pairs.isEmpty()) "" else "Dealer rolled " + pairs.joinToString(" · "), 12f, color = Theme.dim, maxLines = 1)
+	Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+		CasinoAct(c, "🎲 Roll", Casino.Act.ROLL, 20)
+		CasinoAct(c, "✋ End turn", Casino.Act.END, 21)
 	}
 }
 
@@ -1111,7 +1119,7 @@ private fun SnakeEyesTable(c: Casino) {
 private fun CasinoHand(who: String, cards: List<String>, total: Int, mine: Boolean) {
 	Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
 		PanelText(who, 13f, Modifier.width(46.dp), color = Theme.dim)
-		if (cards.isEmpty()) PanelText("—", 14f, color = Theme.dim)
+		if (cards.isEmpty()) Box(Modifier.height(42.dp), contentAlignment = Alignment.Center) { PanelText("—", 14f, color = Theme.dim) }
 		Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { cards.forEach { PlayingCard(it) } }
 		Spacer(Modifier.weight(1f))
 		if (total > 0) PanelText("$total", 18f, color = if (mine) Theme.accent else Theme.text, weight = FontWeight.Bold)
@@ -1138,12 +1146,10 @@ private fun PlayingCard(rank: String) {
 private fun BlackjackTable(c: Casino) {
 	CasinoHand("Dealer", c.dealerCards, c.dealerTotal, mine = false)
 	CasinoHand("You", c.yourCards, c.yourTotal, mine = true)
-	if (c.live) {
-		Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-			CasinoAct(c, "Hit", Casino.Act.HIT, 30)
-			CasinoAct(c, "Stand", Casino.Act.STAND, 31)
-			CasinoAct(c, "Double down", Casino.Act.DOUBLE, 32)
-		}
+	Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+		CasinoAct(c, "Hit", Casino.Act.HIT, 30)
+		CasinoAct(c, "Stand", Casino.Act.STAND, 31)
+		CasinoAct(c, "Double down", Casino.Act.DOUBLE, 32)
 	}
 }
 
