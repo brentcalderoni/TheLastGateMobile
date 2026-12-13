@@ -492,7 +492,10 @@
 	function catchLook(added) {
 		if (!added.length) return;
 		var now = Date.now();
-		if (lookAsked && now - lookAsked.at < 2500) {
+		// a right click on the map that has not sent a look (yet): what comes now is only chat
+		var noLook = lookAsked && lookAsked.map && M._ui_map_looks && M._ui_map_looks() === lookAsked.looks;
+		if (noLook && now - lookAsked.at >= 2500) { lookAsked = null; noLook = false; }
+		if (lookAsked && !noLook && now - lookAsked.at < 2500) {
 			var ask = lookAsked;
 			lookAsked = null;
 			var card = { sprite: ask.sprite, source: ask.source, title: ask.title || null, lines: [], map: ask.map, at: now };
@@ -3193,8 +3196,8 @@
 			if (!live()) return;
 			if (typing(document.activeElement)) document.activeElement.blur();
 			if (root.classList.contains('drawer')) root.classList.remove('drawer');
-			// a right click: if it looks at something, its text goes on a card
-			if (e.button === 2) lookAsked = { sprite: 0, source: null, at: Date.now(), map: true };
+			// a right click: if it looks at something (the game counts the looks it sends), its text goes on a card
+			if (e.button === 2) lookAsked = { sprite: 0, source: null, at: Date.now(), map: true, looks: M._ui_map_looks ? M._ui_map_looks() : -1 };
 		}, true);
 		cv.addEventListener('focus', function () { if (live()) cv.blur(); });
 		// the wheel over the map zooms (over a game window it scrolls it)

@@ -34,6 +34,7 @@ extern int tlog_count;
 extern int do_exit;
 extern int look_seq;
 extern int noshop;
+extern int map_looks;
 extern int got_meta;
 void cmd1s(int cmd,int x);
 extern char tutorial_text[6][3][12][45];
@@ -2220,6 +2221,12 @@ EMSCRIPTEN_KEEPALIVE int ui_cursor_ok(float x,float y)
 	int gx,gy,tx,ty;
 
 	return map && mobile_map_point(x,y,&gx,&gy) && tile_at(gx,gy,&tx,&ty)>=0;
+}
+
+// how many looks a right click on the map has sent (inter.c): one that sent none looked at nothing
+EMSCRIPTEN_KEEPALIVE int ui_map_looks(void)
+{
+	return map_looks;
 }
 
 // where you stand, in the window: where the cursor starts

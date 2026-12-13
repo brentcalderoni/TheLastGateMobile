@@ -10,6 +10,8 @@
 #include "inter.h"
 
 // Zarro 2020 - Define gui rectangles as arrays - easier to find and change them here (sort of)
+int map_looks=0;	// looks sent by a right click on the map (the web interface's look card waits for one)
+
 int gui_inv_up[] 	= { 600,   5, 612,  35 };
 int gui_inv_down[]	= { 600,  76, 612, 106 };
 
@@ -1537,7 +1539,7 @@ void mouse_mapbox(int x,int y,int state)
 				if (map[m].flags&ISUSABLE) { xmove=xxtimer=0; cmd(CL_CMD_USE,map[m].x,map[m].y); noshop=0; }
 				else { xmove=xxtimer=0; cmd(CL_CMD_PICKUP,map[m].x,map[m].y); }
 			}
-			if (state==MS_RB_UP) { xmove=xxtimer=0; cmd(CL_CMD_LOOK_ITEM,map[m].x,map[m].y); }
+			if (state==MS_RB_UP) { xmove=xxtimer=0; map_looks++; cmd(CL_CMD_LOOK_ITEM,map[m].x,map[m].y); }
 			tile_type=1;
 		}
 		return;
@@ -1581,7 +1583,7 @@ void mouse_mapbox(int x,int y,int state)
 		if (map[m].flags&ISCHAR) {
 			if (pl.citem && state==MS_LB_UP) { xmove=xxtimer=0; cmd1(CL_CMD_GIVE,map[m].ch_nr); }
 			else if (state==MS_LB_UP) { xmove=xxtimer=0; cmd1(CL_CMD_ATTACK,map[m].ch_nr); }
-			else if (state==MS_RB_UP) { xmove=xxtimer=0; cmd1(CL_CMD_LOOK,map[m].ch_nr); noshop=0; }
+			else if (state==MS_RB_UP) { xmove=xxtimer=0; map_looks++; cmd1(CL_CMD_LOOK,map[m].ch_nr); noshop=0; }
 			tile_type=2;
 		}
 	}
@@ -1619,7 +1621,7 @@ void mouse_mapbox(int x,int y,int state)
 		if (map[m].flags&ISCHAR) {
 			cursor_type=CT_SEL;
 			if (state==MS_LB_UP) { xmove=xxtimer=0; if (selected_char==map[m].ch_nr) selected_char=0; else selected_char=map[m].ch_nr; }
-			else if (state==MS_RB_UP) { xmove=xxtimer=0; cmd1(CL_CMD_LOOK,map[m].ch_nr); noshop=0; }
+			else if (state==MS_RB_UP) { xmove=xxtimer=0; map_looks++; cmd1(CL_CMD_LOOK,map[m].ch_nr); noshop=0; }
 			tile_type=2;
 		} else if (state==MS_LB_UP) selected_char=0;
 	}
