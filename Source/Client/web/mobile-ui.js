@@ -192,7 +192,14 @@
 
 	// a tab: 'all', 'shout', 'local', 'group' or 'dm:<name>'
 	var chat = { tab: 'all', dms: [], unread: {}, invite: null, who: false, lines: [], nextId: 1, logN: 0, history: load('sent', []), hpos: -1, draft: '' };
-	var TAB_COLOR = { all: 'var(--accent)', shout: COLORS[3], local: COLORS[1], group: COLORS[6], dm: COLORS[7] };
+	var TAB_COLOR = { all: 'var(--accent)', shout: COLORS[3], local: COLORS[1], group: COLORS[8], dm: COLORS[2] };	// tells green, group purple
+	// a chat line's color: the game's font, but a tell (font 7) or group-tell (font 6) in its
+	// channel's color (Server/svr_do.c: do_tell, do_gtell); the same font elsewhere keeps its own
+	function lineColor(l) {
+		var k = l.chan && tabKind(l.chan);
+		if ((k === 'dm' && l.font === 7) || (k === 'group' && l.font === 6)) return TAB_COLOR[k];
+		return COLORS[l.font] || COLORS[1];
+	}
 	function tabKind(t) { return t.indexOf('dm:') === 0 ? 'dm' : t; }
 	function tabPeer(t) { return t.indexOf('dm:') === 0 ? t.slice(3) : null; }
 	function tabLabel(t) { return tabPeer(t) || { all: 'All', shout: 'Shout', local: 'Local', group: 'Group' }[t]; }
@@ -1095,7 +1102,7 @@
 		var t = esc(l.text) || '&nbsp;', m;
 		if (!l.kind && (m = /^([A-Za-z][A-Za-z' -]{1,24}?)( tells you| shouts| group-tells)?: &quot;/.exec(t)) && st && m[1] !== st.name && m[1] !== 'Somebody' && m[1].indexOf(' ') < 0)
 			t = '<span class="nm" data-who="' + m[1] + '" title="Talk to ' + m[1] + '">' + m[1] + '</span>' + t.slice(m[1].length);
-		return '<div class="' + (l.kind ? 'nt' : '') + '" style="color:' + (COLORS[l.font] || COLORS[1]) + '">' + t + '</div>';
+		return '<div class="' + (l.kind ? 'nt' : '') + '" style="color:' + lineColor(l) + '">' + t + '</div>';
 	}
 	function shownIn(l, tab) { return !quiet[l.id] && (tab === 'all' || l.chan === tab); }
 
