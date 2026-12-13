@@ -1,15 +1,9 @@
 Source/Client/TheLastGate/*
-Source/Server/.vscode/*
 *.moa
 *.cgi
 *.zip
-Source/Server/\.obj/
-Source/Server/password
-Source/Server/respawn
-Source/Server/server
 datBK/*
 Source/NewClient
-Source/Server/Web
 Source/Client/obj-linux/
 Source/Client/thelastgate
 Source/Client/TheLastGate-linux/

@@ -1,17 +1,20 @@
 # Working in this repo
 
-## This repo is for the clients; the server comes from upstream
+## This repo is for client development only; the server lives upstream
 
-This repo (`brentcalderoni/TheLastGateMobile`) is for client changes only. The live server and its contract with the
-clients (packets, commands, chat lines, NPC talk, game rules and numbers) come from the upstream repo,
-**https://github.com/ZarroTsu/TheLastGate** (branch `master`; pending changes in its
-[pull requests](https://github.com/ZarroTsu/TheLastGate/pulls)).
+This repo (`brentcalderoni/TheLastGateMobile`) holds only the clients. There is no server code here. The
+live server lives in **https://github.com/ZarroTsu/TheLastGate** (branch `master`; pending changes in its
+[pull requests](https://github.com/ZarroTsu/TheLastGate/pulls)), and every client change must keep to the
+server contract that repo defines: packets, commands, chat lines, NPC talk, game rules and numbers.
 
-- `Source/Server/` here is an old copy: don't read it as the server's behaviour, and don't change it.
+- Never change the protocol or the game's rules from this side: the clients follow the server, not the
+  other way round. A feature that needs something new from the server is a change for upstream first.
 - Whenever server behaviour matters (what the server sends or accepts, its rules or odds), read the latest
-  upstream first: `git fetch https://github.com/ZarroTsu/TheLastGate.git master`, then read files from
+  upstream: `git fetch https://github.com/ZarroTsu/TheLastGate.git master`, then read files from
   `FETCH_HEAD` (`git show FETCH_HEAD:Source/Server/talk.c`); `gh pr list -R ZarroTsu/TheLastGate` shows changes on
   their way. Say which upstream commit an answer or a change is based on.
+- Comments in the client that name server files (`Server/talk.c`, `Source/Server/use_driver.c`, ...) mean
+  those files in the upstream repo.
 
 ## Change iOS, Android and the web / desktop app together
 

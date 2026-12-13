@@ -9,6 +9,9 @@ Mercenaries of Astonia v2. It brings the client to phones, tablets and the brows
 (`Source/Client/*.c`) runs on every platform, with a touch interface built for each one around the
 game map.
 
+This repository holds only the clients. The game server is
+[ZarroTsu/TheLastGate](https://github.com/ZarroTsu/TheLastGate), and the clients keep to its protocol and rules.
+
 Supported platforms
 ==================================================================================
 | Platform | What it is | Where |
