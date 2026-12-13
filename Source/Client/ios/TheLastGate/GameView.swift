@@ -741,20 +741,20 @@ struct PanelButtons: View {
 	}
 }
 
-/// The Chat button's badges, a dot for each kind of message waiting: blue shouts,
-/// green tells, purple group, red a group invite (until the Group tab is looked at).
+/// The Chat button's badges, a dot for each kind of message waiting, in its channel's
+/// chat color (tabColor): shouts, tells, group; red a group invite (until the Group tab is looked at).
 struct ChatBadges: View {
 	@EnvironmentObject var m: GameModel
 	var dot: CGFloat = 7
 
-	static let shout = Color(hex: 0x4a90e2), tell = Color(hex: 0x4cc36a), group = Color(hex: 0xa070e0), invite = Color(hex: 0xe0504a)
+	static let invite = Color(hex: 0xe0504a)
 
 	var body: some View {
 		let tells = m.unread.contains { $0.peer != nil }
 		HStack(spacing: 2) {
-			if m.unread.contains(.shout) { Circle().fill(Self.shout).frame(width: dot, height: dot) }
-			if tells { Circle().fill(Self.tell).frame(width: dot, height: dot) }
-			if m.unread.contains(.group) { Circle().fill(Self.group).frame(width: dot, height: dot) }
+			if m.unread.contains(.shout) { Circle().fill(tabColor(.shout)).frame(width: dot, height: dot) }
+			if tells { Circle().fill(tabColor(.dm(""))).frame(width: dot, height: dot) }
+			if m.unread.contains(.group) { Circle().fill(tabColor(.group)).frame(width: dot, height: dot) }
 			if m.groupInvite != nil { Circle().fill(Self.invite).frame(width: dot, height: dot) }
 		}
 		.allowsHitTesting(false)

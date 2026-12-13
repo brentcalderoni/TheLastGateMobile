@@ -165,15 +165,15 @@ private fun PanelButton(icon: String, name: String, short: String? = null, on: B
 	}
 }
 
-/** The Chat button's badges, a dot for each kind of message waiting: blue shouts,
- *  green tells, purple group, red a group invite (until the Group tab is looked at). */
+/** The Chat button's badges, a dot for each kind of message waiting, in its channel's
+ *  chat color (tabColor): shouts, tells, group; red a group invite (until the Group tab is looked at). */
 @Composable
 fun ChatBadges(modifier: Modifier = Modifier, dot: Int = 7) {
 	val m = GameModel
 	val dots = buildList {
-		if (ChatTab.Shout in m.unread) add(ChatBadgeColor.SHOUT)
-		if (m.unread.any { it is ChatTab.Dm }) add(ChatBadgeColor.TELL)
-		if (ChatTab.Group in m.unread) add(ChatBadgeColor.GROUP)
+		if (ChatTab.Shout in m.unread) add(tabColor(ChatTab.Shout))
+		if (m.unread.any { it is ChatTab.Dm }) add(tabColor(ChatTab.Dm("")))
+		if (ChatTab.Group in m.unread) add(tabColor(ChatTab.Group))
 		if (m.groupInvite != null) add(ChatBadgeColor.INVITE)
 	}
 	if (dots.isEmpty()) return
@@ -183,9 +183,6 @@ fun ChatBadges(modifier: Modifier = Modifier, dot: Int = 7) {
 }
 
 object ChatBadgeColor {
-	val SHOUT = hex(0x4a90e2)
-	val TELL = hex(0x4cc36a)
-	val GROUP = hex(0xa070e0)
 	val INVITE = hex(0xe0504a)
 }
 

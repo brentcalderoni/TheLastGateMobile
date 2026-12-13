@@ -205,8 +205,8 @@
 	var GROUP_NEWS = [' added to your group.', ' removed from your group.', 'Two way group established.',
 			  'You are now part of ', 'You are no longer part of ', 'Inactive player removed from your group.',
 			  "You don't have a group to talk to!"];
-	// the unread dots: blue shouts, green tells, purple group, red a group invite (as the apps' Chat button)
-	var BADGE = { shout: '#4a90e2', dm: '#4cc36a', group: '#a070e0', invite: '#e0504a' };
+	// the unread dots, in their channel's chat color (TAB_COLOR); red a group invite (as the apps' Chat button)
+	var BADGE = { shout: TAB_COLOR.shout, dm: TAB_COLOR.dm, group: TAB_COLOR.group, invite: '#e0504a' };
 	// who asked you into their group: the server's `Use "#group NAME" to add her/him to your group.`
 	// (svr_do.c: do_group). The game wraps log lines at 48 letters (engine.c: tlog), so this is usually only its first line.
 	function inviter(text) {
