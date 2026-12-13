@@ -9,10 +9,14 @@
 # on the run's page under Artifacts for a day. A pull request that changes the Android
 # app or the shared C client builds it too, as a check.
 #
-# Signing: without the ANDROID_DEBUG_KEYSTORE secret every run signs with a
-# fresh debug key, so players have to uninstall before installing a new
-# release. To keep one key, add the secret (base64 of your keystore):
-#   base64 -i ~/.android/debug.keystore | gh secret set ANDROID_DEBUG_KEYSTORE
+# Signing: release builds are signed with the release keystore from these
+# repo secrets (app/build.gradle.kts reads them as TLG_KEYSTORE_*):
+#   ANDROID_KEYSTORE_BASE64    base64 -i thelastgate-release.jks | gh secret set ANDROID_KEYSTORE_BASE64
+#   ANDROID_KEYSTORE_PASSWORD  the keystore's password
+#   ANDROID_KEY_ALIAS          the key's alias
+#   ANDROID_KEY_PASSWORD       the key's password
+# Without them (e.g. a pull request from a fork) the build is signed with a
+# fresh debug key: it installs, but not over a release.
 name: Android
 
 on:
@@ -43,7 +47,7 @@ jobs:
   android:
     runs-on: ubuntu-latest
     env:
-      KEYSTORE: ${{ secrets.ANDROID_DEBUG_KEYSTORE }}
+      KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
     defaults:
       run:
         working-directory: Source/Client/android
@@ -67,14 +71,24 @@ jobs:
       - name: Signing key
         if: env.KEYSTORE != ''
         run: |
-          mkdir -p ~/.android
-          echo "$KEYSTORE" | base64 -d > ~/.android/debug.keystore
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "TLG_KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
       - name: Dependencies
         run: ./fetch-deps.sh
 
       - name: Build
+        env:
+          TLG_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          TLG_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          TLG_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --no-daemon
+
+      - name: Check signature
+        if: env.KEYSTORE != ''
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/*.apk | grep -i 'certificate DN'
 
       - name: Collect
         run: |

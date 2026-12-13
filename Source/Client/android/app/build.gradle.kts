@@ -33,11 +33,25 @@ android {
 		}
 	}
 
+	// Release signing: the keystore named by TLG_KEYSTORE_FILE (with TLG_KEYSTORE_PASSWORD,
+	// TLG_KEY_ALIAS, TLG_KEY_PASSWORD), as GitHub Actions sets them from the repo's secrets.
+	// Without them a release build is signed with the debug key, so it still installs.
+	val releaseKeystore = System.getenv("TLG_KEYSTORE_FILE")?.takeIf { it.isNotEmpty() }?.let { file(it) }
+	signingConfigs {
+		if (releaseKeystore != null) {
+			create("release") {
+				storeFile = releaseKeystore
+				storePassword = System.getenv("TLG_KEYSTORE_PASSWORD")
+				keyAlias = System.getenv("TLG_KEY_ALIAS")
+				keyPassword = System.getenv("TLG_KEY_PASSWORD")
+			}
+		}
+	}
+
 	buildTypes {
 		release {
 			isMinifyEnabled = false
-			// signed with the debug key so a release build installs; set up your own key to publish
-			signingConfig = signingConfigs.getByName("debug")
+			signingConfig = signingConfigs.getByName(if (releaseKeystore != null) "release" else "debug")
 		}
 	}
 

@@ -34,8 +34,12 @@ Windows client ships (`Resources/Server Files`); `./gradlew assembleDebug -Pgame
 that came with this source (`Resources/Packaged Files`) instead. iOS: `TLG_GAME_DATA=vanilla`.
 
 The `bundleGame` task (`bundle-game.sh`) copies the graphics and sounds from `Resources/` into the APK's
-assets (generating `pnglib` once, cached in `deps/game`). Release builds are signed with the debug key so
-they install; set up your own signing key to publish.
+assets (generating `pnglib` once, cached in `deps/game`).
+
+**Signing:** a release build is signed with the release keystore when `TLG_KEYSTORE_FILE`,
+`TLG_KEYSTORE_PASSWORD`, `TLG_KEY_ALIAS` and `TLG_KEY_PASSWORD` are set (GitHub Actions sets them from the
+repo's `ANDROID_KEYSTORE_*` / `ANDROID_KEY_*` secrets, see `.github/workflows/android.yml`); without them it
+is signed with the debug key, so it still installs, but not over a release.
 
 ## How it plays
 
