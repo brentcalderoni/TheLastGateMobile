@@ -94,8 +94,7 @@ The page uses the same interface as the iPad app, on desktops as well as phones 
 * In a wide window, the backpack and gear stay out top left with the vitals beside them, as on an
   iPad held sideways (each box folds away from its title; **Settings → Backpack and gear always out**
   turns it off). A panel opens over them; the Bag button goes away.
-* Tells are green and group-tells purple in the chat. Unread chat tabs get a dot in their channel's
-  color (blue shouts, green tells, purple group), and a red one on Group for a
+* Unread chat tabs get a dot in their channel's chat color (shouts, tells, group), and a red one on Group for a
   group invite. **Settings → Chat**: **Notify me of tells** shows a tell as a browser notification
   while the page is hidden (the browser asks once); **Auto accept group invites** adds the inviter back.
 * **Settings → Buff gear**: respell macros swap to a saved gear set to cast buffs, and

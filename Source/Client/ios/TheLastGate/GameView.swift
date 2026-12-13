@@ -466,7 +466,7 @@ struct MiniChat: View {
 		if !lines.isEmpty {
 			VStack(alignment: .leading, spacing: 1) {
 				ForEach(lines) { l in
-					Text(l.text.isEmpty ? " " : l.text).foregroundColor(lineColor(l)).lineLimit(1)
+					Text(l.text.isEmpty ? " " : l.text).foregroundColor(Theme.logColor(l.font)).lineLimit(1)
 				}
 			}
 			.font(.system(size: 12, design: .monospaced))

@@ -2037,7 +2037,7 @@ struct ChatSheet: View {
 			ScrollView {
 				LazyVStack(alignment: .leading, spacing: 1) {
 					ForEach(list) { l in
-						Text(l.text.isEmpty ? " " : l.text).foregroundColor(lineColor(l))
+						Text(l.text.isEmpty ? " " : l.text).foregroundColor(Theme.logColor(l.font))
 							.frame(maxWidth: .infinity, alignment: .leading)
 							.id(l.id)
 					}
@@ -2277,24 +2277,14 @@ struct ChatCommand: Identifiable {
 	]
 }
 
-/// a channel's color in the chat: the game's font numbers, but tells green and group purple
+/// the color a channel's lines have in the chat (the game's font numbers)
 func tabColor(_ t: ChatTab) -> Color {
 	switch t {
 	case .all: return Theme.accent
 	case .shout: return Theme.logColor(3)
 	case .local: return Theme.logColor(1)
-	case .group: return Theme.logColor(8)
-	case .dm: return Theme.logColor(2)
-	}
-}
-
-/// a chat line's color: the game's font, but a tell (font 7) or group-tell (font 6) in its
-/// channel's color (Server/svr_do.c: do_tell, do_gtell); the same font elsewhere keeps its own
-func lineColor(_ l: LogLine) -> Color {
-	switch l.chan {
-	case .dm? where l.font == 7: return tabColor(.dm(""))
-	case .group? where l.font == 6: return tabColor(.group)
-	default: return Theme.logColor(l.font)
+	case .group: return Theme.logColor(6)
+	case .dm: return Theme.logColor(7)
 	}
 }
 

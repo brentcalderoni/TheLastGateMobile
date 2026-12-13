@@ -599,7 +599,7 @@ internal fun MiniChat(count: Int = 3) {	// lines shown
 				lines.forEach { l ->
 					key(l.id) {
 						Text(
-							l.text.ifEmpty { " " }, color = lineColor(l), maxLines = 1, overflow = TextOverflow.Ellipsis,
+							l.text.ifEmpty { " " }, color = Theme.logColor(l.font), maxLines = 1, overflow = TextOverflow.Ellipsis,
 							fontSize = 12.sp, fontFamily = FontFamily.Monospace,
 						)
 					}

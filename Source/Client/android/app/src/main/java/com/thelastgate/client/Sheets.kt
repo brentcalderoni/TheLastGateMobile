@@ -2330,7 +2330,7 @@ private fun ChatLines() {
 	SelectionContainer {
 		LazyColumn(Modifier.fillMaxSize(), state = state, verticalArrangement = Arrangement.spacedBy(1.dp)) {
 			items(list, key = { it.id }) { l ->
-				PanelText(l.text.ifEmpty { " " }, 13f, mono = true, color = lineColor(l), modifier = Modifier.fillMaxWidth())
+				PanelText(l.text.ifEmpty { " " }, 13f, mono = true, color = Theme.logColor(l.font), modifier = Modifier.fillMaxWidth())
 			}
 			if (list.isEmpty()) {
 				item {
@@ -2591,16 +2591,8 @@ fun tabColor(t: ChatTab): Color = when (t) {
 	ChatTab.All -> Theme.accent
 	ChatTab.Shout -> Theme.logColor(3)
 	ChatTab.Local -> Theme.logColor(1)
-	ChatTab.Group -> Theme.logColor(8)
-	is ChatTab.Dm -> Theme.logColor(2)
-}
-
-/** a chat line's color: the game's font, but a tell (font 7) or group-tell (font 6) in its
- *  channel's color (Server/svr_do.c: do_tell, do_gtell); the same font elsewhere keeps its own */
-fun lineColor(l: LogLine): Color = when {
-	l.chan is ChatTab.Dm && l.font == 7 -> tabColor(ChatTab.Dm(""))
-	l.chan == ChatTab.Group && l.font == 6 -> tabColor(ChatTab.Group)
-	else -> Theme.logColor(l.font)
+	ChatTab.Group -> Theme.logColor(6)
+	is ChatTab.Dm -> Theme.logColor(7)
 }
 
 /** All, Shout, Local, Group, a tab per player you talked with (✕ to close it), and 👥 Online. */
