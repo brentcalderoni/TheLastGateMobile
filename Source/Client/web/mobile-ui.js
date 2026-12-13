@@ -2579,7 +2579,7 @@
 		[3, '🃏 Blackjack', 'Get closer to 21 than the dealer (who stands on 17). A win pays 3×, a blackjack 5×.']
 	];
 	var DIE = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
-	function casinoShown() { return !!(st && st.casino && (st.casino.tokens > 0 || st.casino.seq > 0)); }
+	function casinoShown() { return !!(st && st.casino); }	// always (with no tokens yet, it's where you buy them)
 	function csCards(cards) {
 		return '<div class="cscards">' + (cards.length ? cards.map(function (c) {
 			return c ? '<span class="cscard' + (/[AJQK]/.test(c) ? ' face' : '') + '">' + esc(c) + '</span>' : '<span class="cscard down"></span>';

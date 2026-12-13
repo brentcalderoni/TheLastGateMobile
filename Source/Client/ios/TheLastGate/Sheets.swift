@@ -306,8 +306,8 @@ struct BagSheet: View {
 		}
 	}
 
-	/// casino tokens, or a game played this time: the way to the Casino panel
-	private var casinoShown: Bool { (st.casino?.tokens ?? 0) > 0 || (st.casino?.seq ?? 0) > 0 }
+	/// the way to the Casino panel, always (with no tokens yet, it's where you buy them)
+	private var casinoShown: Bool { st.casino != nil }
 
 	private var gold: some View {
 		Text("💰 \((st.gold / 100).formatted())G \(st.gold % 100)S").font(.system(size: 14, weight: .semibold)).fixedSize()

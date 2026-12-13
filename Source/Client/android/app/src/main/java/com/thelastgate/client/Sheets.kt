@@ -430,8 +430,8 @@ private fun BagSheet(st: GameState) {
 	}
 }
 
-/** casino tokens, or a game played this time: the way to the Casino panel */
-private fun casinoShown(st: GameState): Boolean = (st.casino?.tokens ?: 0) > 0 || (st.casino?.seq ?: 0) > 0
+/** the way to the Casino panel, always (with no tokens yet, it's where you buy them) */
+private fun casinoShown(st: GameState): Boolean = st.casino != null
 
 @Composable
 private fun BagGold(st: GameState) {

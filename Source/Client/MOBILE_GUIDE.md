@@ -134,7 +134,7 @@ Panels slide in from the right. ✕ (or a tap outside, or Android's Back) closes
 ### Bag
 
 * **Gold**, and buttons to take 100 / 1,000 / 10,000 out as coins.
-* **🎟️ Casino tokens** and **🎰 Casino**, once you have tokens (or have played this time). Docked on a tablet
+* **🎟️ Casino tokens** and **🎰 Casino** (buy your first tokens there). Docked on a tablet
   held sideways, the 🎟️ count in the bag's header opens it.
 * **Equipment**, laid out like the desktop's, with **📖 Guide** (the Gear Guide) and **⇄ Swap set**.
 * **Backpack**, with **↕ Sort**.
