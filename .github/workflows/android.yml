@@ -6,7 +6,7 @@
 #
 # Or run it by hand (Actions → Android → Run workflow): with a tag it releases
 # the chosen branch under that tag; without one it only builds, and the APK is
-# on the run's page under Artifacts. A pull request that changes the Android
+# on the run's page under Artifacts for a day. A pull request that changes the Android
 # app or the shared C client builds it too, as a check.
 #
 # Signing: without the ANDROID_DEBUG_KEYSTORE secret every run signs with a
@@ -86,6 +86,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: android
+          retention-days: 1  # only passed on to the release job; the release keeps the files
           path: release/*
 
   release:

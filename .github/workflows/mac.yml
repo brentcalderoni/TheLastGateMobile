@@ -8,7 +8,7 @@
 #
 # Or run it by hand (Actions → Desktop (macOS) → Run workflow): with a tag it releases
 # the chosen branch under that tag; without one it only builds, and the files
-# are on the run's page under Artifacts.
+# are on the run's page under Artifacts for a day.
 name: Desktop (macOS)
 
 on:
@@ -50,6 +50,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: electron-web
+          retention-days: 1  # only passed on to the release job; the release keeps the files
           path: |
             Source/Client/web/electron/dist/index.html
             Source/Client/web/electron/dist/*.gz
@@ -96,6 +97,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: electron-mac
+          retention-days: 1  # only passed on to the release job; the release keeps the files
           path: release/*
 
   release:
