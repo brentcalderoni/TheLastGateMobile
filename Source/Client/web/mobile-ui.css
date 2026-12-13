@@ -425,6 +425,39 @@
 #mui .wp b { display: block; color: var(--accent); }
 #mui .wp.unknown b { color: var(--dim); }
 #mui .wp small { display: block; color: var(--dim); font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* the skill tree (treeHTML): an SVG of the branches and rings, the node pictures over it */
+#mui .tree-head { gap: .6rem; align-items: center; margin-bottom: .8rem; }
+#mui .tree-head .dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: var(--accent); vertical-align: middle; margin-left: .3rem; }
+#mui .tree-board { position: relative; width: 100%; max-width: 38rem; margin: 0 auto 1rem; aspect-ratio: 228 / 230; }
+#mui .tree-board svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+#mui .tree-board line { stroke-linecap: round; }
+#mui .tree-board .br-glow { stroke: rgba(200, 180, 110, .35); stroke-width: 7; }
+#mui .tree-board .br-lit { stroke: var(--accent); stroke-width: 2.5; }
+#mui .tree-board .br-open { stroke: rgba(200, 180, 110, .7); stroke-width: 1.5; stroke-dasharray: 4 3; }
+#mui .tree-board .br-off { stroke: rgba(110, 100, 63, .45); stroke-width: 1.5; }
+#mui .tree-board .mid { fill: #1d1a22; stroke: var(--accent); stroke-width: 2; }
+#mui .tree-board .ring { fill: #15131a; stroke: rgba(110, 100, 63, .6); stroke-width: 1.5; }
+#mui .tree-board .ring.ready { stroke: rgba(200, 180, 110, .8); stroke-dasharray: 4 3; }
+#mui .tree-board .ring.lit { fill: #2a2418; stroke: var(--accent); stroke-width: 2.5; }
+#mui .tree-board .ring.lit.corrupt { stroke: #b58ae6; }
+#mui .tree-board .sel { fill: none; stroke: var(--text); stroke-width: 2; }
+#mui .tree-board .tmid, #mui .tree-board .tnode { position: absolute; padding: 0; border-radius: 50%; }
+#mui .tree-board .tnode { border: 0; background: none; cursor: pointer; }
+#mui .tree-board .tnode:hover { box-shadow: 0 0 0 2px rgba(200, 180, 110, .5); }
+#mui .tree-board img { position: absolute; inset: 14%; width: 72%; height: 72%; object-fit: contain; image-rendering: pixelated; }
+#mui .tree-board .tmid img { inset: 12%; width: 76%; height: 76%; }
+#mui .tree-board .tnode:not(.lit) img { opacity: .8; }
+#mui .tree-board .tnode.off img { opacity: .4; filter: grayscale(1); }
+#mui .tree-board .tnode img.over { opacity: 1; filter: none; }
+#mui .tcard { padding: 1rem; border-radius: 1rem; background: #1d1a22; border: 1px solid rgba(110, 100, 63, .6); }
+#mui .tcard .row { gap: .8rem; align-items: center; }
+#mui .tcard .ic { width: 2.8rem; height: 2.8rem; flex: none; }
+#mui .tcard .ic img { width: 100%; height: 100%; object-fit: contain; }
+#mui .tcard b { display: block; color: var(--accent); font-family: Georgia, serif; font-size: 1.6rem; }
+#mui .tcard small { display: block; font-size: 1.2rem; }
+#mui .tcard p { margin: .6rem 0; }
+#mui p.center { text-align: center; }
+#mui .corrupt, #mui .tcard b.corrupt { color: #b58ae6; }
 
 /* settings */
 #mui .tog { display: flex; align-items: center; width: 100%; padding: .7rem 0; background: none; border: 0; font-size: 1.5rem; text-align: left; }

@@ -97,10 +97,11 @@ static int nareas;
 int mobile_native_shop(void);
 int mobile_native_note(void);
 int mobile_native_wps(void);
+int mobile_native_tree(void);
 
 static int dialog_open(void)
 {
-	return (show_shop && !mobile_native_shop()) || (show_wps && !mobile_native_wps()) || show_tree ||
+	return (show_shop && !mobile_native_shop()) || (show_wps && !mobile_native_wps()) || (show_tree && !mobile_native_tree()) ||
 	       (!mobile_native_note() && (show_book || show_motd || show_newp || show_tuto));
 }
 

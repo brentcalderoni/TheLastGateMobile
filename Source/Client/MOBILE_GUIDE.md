@@ -165,7 +165,7 @@ Three tabs:
   * Points to spend and **Apply**.
   * Your rank with a bar toward the next.
   * Pentagram progress while you're in the pents.
-  * Weapon / armor / exp, and **Skill tree**.
+  * Weapon / armor / exp, and **Skill tree** (once the character has tree points; a dot: points to spend).
   * **Attributes**: tap a name for its description (in chat). Use **+ / −** to raise; hold them for ×10.
   * **Skills & spells**: tap a name to use it, hold it for ✨ use / 📖 describe and put on a spell button.
   * With "Show base values" on, a blue column shows what you raised each one to, before gear and buffs.
@@ -230,6 +230,15 @@ are marked. Pages are remembered; ↻ asks again.
 * Using a waypoint opens the **Waypoints** panel: every waypoint with its picture, the found ones lit
   and listed first. Tap one to travel; ⓘ says where it goes.
 
+### Skill tree
+
+* **Skill tree** in the Character panel opens the **Skill Tree** panel, drawn as a tree: the class
+  picture in the middle, three nodes around it and three past each of those. Allocated nodes glow,
+  with their branch lit; a dashed ring is one you can allocate now; greyed ones need the node before them.
+* Tap a node to read it, then **Allocate** (a point) or **De-allocate · 1000G** (once nothing past it
+  is allocated; asks first). Holding a corruptor, **Use held item** corrupts the node (purple).
+* With a contract tree too, **Class** and **Contract** tabs switch between them (a dot: points to spend).
+
 ### Settings
 
 * **Movement**: Slow / Normal / Fast.
@@ -259,7 +268,7 @@ with its corners free, so the interface moves into them. Upright, a tablet looks
 | Bottom left | A live **minimap**: tap it for the Map panel, ➖ / ➕ to zoom it |
 | Bottom right | Action buttons above a two-row spell bar |
 
-Game windows (the skill tree) open clear of the bag.
+Game windows open clear of the bag.
 
 ### Touchpad mode
 

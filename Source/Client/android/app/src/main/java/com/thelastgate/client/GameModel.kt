@@ -49,8 +49,11 @@ enum class Op(val v: Int) {
 	BUTTON(11), MODE(12), UNTARGET(13), ATTRINFO(14), KEY(15),
 	SHOP(16), DEPOT(17), DEPOT_PAGE(18), QSHOP(19), SHOP_CLOSE(20), NOTE(21), PENTS(22), XUSE(23), WPS(24),
 	WPS_CLOSE(25), SELECT_GC(26), PENT(27), QUESTS(28), MAP_LOCK(29), META(30), LOOK_CHAR(31),
-	SMITH(32), SMITH_PUT(33), POLES(34)
+	SMITH(32), SMITH_PUT(33), POLES(34), TREE(35), TREE_DO(36)
 }
+
+/** A_TREEDO: on a skill tree node (the game window's left click, right click, Shift + left click) */
+object TreeAction { const val ALLOCATE = 0; const val DESCRIBE = 1; const val DEALLOCATE = 2 }
 
 /** A_NOTE buttons */
 object NoteButton { const val CLOSE = 0; const val OK = 1; const val TUTORIAL = 2; const val PREVIOUS = 3; const val NEXT = 4 }
@@ -450,6 +453,41 @@ data class Waypoint(
 	val sprite: Int get() = if (known) 4500 + nr else 4533 + nr
 }
 
+/** The open skill tree (mobile_ui.c put_tree): the class tree (which 1) or the contract tree (2).
+ *  Nodes in the game's order: 0-2 next to the middle (left, top, right), then three past each
+ *  of them (3-5 past 0, 6-8 past 1, 9-11 past 2). */
+data class SkillTree(val which: Int, val have: Int, val all: Int, val center: Int, val nodes: List<Node>) {
+	data class Node(
+		val id: Int,
+		val icon: Int,
+		val learned: Boolean,
+		val corrupted: Boolean,	// a corruptor changed it (the class tree)
+		val name: String, val desc: String,
+	)
+
+	fun learned(n: Int): Boolean = nodes.getOrNull(n)?.learned ?: false
+	/** can be allocated now: not yet, and the one before it is */
+	fun open(n: Int): Boolean = !learned(n) && (parent(n) < 0 || learned(parent(n)))
+	/** can be de-allocated: nothing past it is allocated */
+	fun removable(n: Int): Boolean = learned(n) && children(n).none { learned(it) }
+
+	companion object {
+		/** the node a node hangs from (-1: from the middle) */
+		fun parent(n: Int): Int = if (n < 3) -1 else (n - 3) / 3
+		/** the nodes that hang from a node */
+		fun children(n: Int): List<Int> = if (n < 3) listOf(3 + n * 3, 4 + n * 3, 5 + n * 3) else emptyList()
+
+		fun parse(o: JSONObject): SkillTree = SkillTree(
+			int(o.opt("which")), int(o.opt("have")), int(o.opt("all")), int(o.opt("center")),
+			arr(o.opt("nodes")).mapIndexed { i, v ->
+				val a = arr(v)
+				Node(i, int(a.getOrNull(0)), int(a.getOrNull(1)) != 0, int(a.getOrNull(2)) != 0,
+					str(a.getOrNull(3)).trim(), (str(a.getOrNull(4)) + str(a.getOrNull(5))).trim())
+			},
+		)
+	}
+}
+
 data class XButton(val name: String, val skill: Int)
 
 data class GameState(
@@ -491,6 +529,9 @@ data class GameState(
 	val shopInfo: ShopInfo? = null,
 	val noteInfo: NoteInfo? = null,
 	val waypoints: List<Waypoint>? = null,	// the waypoint list is open
+	/** the skill trees' points: [class to spend, class in all, contract to spend, contract in all] */
+	val treePoints: List<Int> = listOf(0, 0, 0, 0),
+	val tree: SkillTree? = null,	// a skill tree is open
 ) {
 	/** A spell button set to a bag slot (100+) or a gear slot (200+): what's in that slot now, [sprite, stack]. */
 	fun xbuttonItem(n: Int): List<Int>? = slotItem(xbuttons.getOrNull(n)?.skill ?: -1)
@@ -595,6 +636,8 @@ data class GameState(
 				waypoints = (o.opt("wps") as? JSONArray)?.let { w ->
 					arr(w).map { val a = arr(it); Waypoint(int(a.getOrNull(0)), int(a.getOrNull(1)) != 0, str(a.getOrNull(2)), str(a.getOrNull(3))) }
 				},
+				treePoints = (ints(o.opt("tpts")) + listOf(0, 0, 0, 0)).take(4),
+				tree = o.optJSONObject("tree")?.let { SkillTree.parse(it) },
 				lookInfo = if (lk != null) LookInfo(
 					seq = int(lk.opt("seq")), name = str(lk.opt("name")), rank = str(lk.opt("rank")),
 					badge = int(lk.opt("badge")), sprite = int(lk.opt("sprite")),
@@ -798,7 +841,7 @@ data class ContextMenu(
 	val id: Long = nextId(),
 )
 
-enum class Sheet { BAG, HERO, CHAT, MAP, LOOK, SHOP, NOTE, WPS, SETTINGS, GUIDE }
+enum class Sheet { BAG, HERO, CHAT, MAP, LOOK, SHOP, NOTE, WPS, TREE, SETTINGS, GUIDE }
 
 /** A page of the Gear Guide: a server command that lists gear and what it needs
  *  (svr_do.c: do_listweapons, do_listarmors, do_listbelts, do_listrings, do_listtarots). */
@@ -1093,6 +1136,8 @@ object GameModel {
 			if (oldValue == Sheet.NOTE && value != Sheet.NOTE && gameVisible && st?.noteInfo != null) Native.uiQueue(Op.NOTE.v, NoteButton.CLOSE, 0, 0)
 			// ... and the waypoint list
 			if (oldValue == Sheet.WPS && value != Sheet.WPS && gameVisible && st?.waypoints != null) Native.uiQueue(Op.WPS_CLOSE.v, 0, 0, 0)
+			// ... and the skill tree
+			if (oldValue == Sheet.TREE && value != Sheet.TREE && gameVisible && st?.tree != null) Native.uiQueue(Op.TREE.v, 0, 0, 0)
 		}
 
 	var drawerOpen by mutableStateOf(false)
@@ -1214,6 +1259,7 @@ object GameModel {
 	private var shopWasOpen = false
 	private var noteWasOpen = false
 	private var wpsWasOpen = false
+	private var treeWasOpen = false
 	private var gameSwitch = false
 	private var hintToken = 0
 	private var lookAsked: Triple<Int, ItemSource?, Double>? = null	// a look at an item was sent: (sprite, where, when)
@@ -1257,6 +1303,7 @@ object GameModel {
 			shopWasOpen = false
 			noteWasOpen = false
 			wpsWasOpen = false
+			treeWasOpen = false
 		}
 		updateTimer()
 	}
@@ -1308,14 +1355,18 @@ object GameModel {
 				lookSeen = seq
 				// a shop, grave or depot or a notice opened (or the game closed it: walked away, ...)
 				val shopOpen = s.shopInfo != null; val noteOpen = s.noteInfo != null; val wpsOpen = s.waypoints != null
+				val treeOpen = s.tree != null
 				var opened: Sheet? = null
 				if (shopOpen && !shopWasOpen) opened = Sheet.SHOP
 				if (wpsOpen && !wpsWasOpen) opened = Sheet.WPS
+				if (treeOpen && !treeWasOpen) opened = Sheet.TREE
 				if (noteOpen && !noteWasOpen) opened = Sheet.NOTE
-				val closed = (sheet == Sheet.SHOP && !shopOpen) || (sheet == Sheet.NOTE && !noteOpen) || (sheet == Sheet.WPS && !wpsOpen)
+				val closed = (sheet == Sheet.SHOP && !shopOpen) || (sheet == Sheet.NOTE && !noteOpen) || (sheet == Sheet.WPS && !wpsOpen) ||
+					(sheet == Sheet.TREE && !treeOpen)
 				shopWasOpen = shopOpen
 				noteWasOpen = noteOpen
 				wpsWasOpen = wpsOpen
+				treeWasOpen = treeOpen
 				gameSwitch = true
 				try {
 					if (opened != null) {
@@ -1326,7 +1377,7 @@ object GameModel {
 						updateInsets()
 					} else if (closed) {
 						// back to the other game window if one is still open
-						sheet = if (noteOpen) Sheet.NOTE else if (shopOpen) Sheet.SHOP else if (wpsOpen) Sheet.WPS else null
+						sheet = if (noteOpen) Sheet.NOTE else if (shopOpen) Sheet.SHOP else if (wpsOpen) Sheet.WPS else if (treeOpen) Sheet.TREE else null
 						updateInsets()
 					}
 				} finally { gameSwitch = false }

@@ -31,7 +31,10 @@
 	var A = { MAP: 1, INV: 2, WORN: 3, GOLD: 4, TRASH: 5, GEARSWAP: 6, STAT: 7, UPDATE: 8, SKILL: 9, XBUTTON: 10,
 		  BUTTON: 11, MODE: 12, UNTARGET: 13, ATTRINFO: 14, KEY: 15, SHOP: 16, DEPOT: 17, DEPOTPAGE: 18, QSHOP: 19,
 		  SHOPCLOSE: 20, NOTE: 21, PENTS: 22, XUSE: 23, WPS: 24, WPSCLOSE: 25, SELECTGC: 26, PENT: 27,
-		  QUESTS: 28, MAPLOCK: 29, META: 30, LOOKCHAR: 31, SMITH: 32, SMITHPUT: 33, POLES: 34 };
+		  QUESTS: 28, MAPLOCK: 29, META: 30, LOOKCHAR: 31, SMITH: 32, SMITHPUT: 33, POLES: 34,
+		  TREE: 35, TREEDO: 36 };
+	// A_TREEDO: on a skill tree node (the game window's left click, right click, Shift + left click)
+	var TRA = { ALLOCATE: 0, DESCRIBE: 1, DEALLOCATE: 2 };
 	// A_SMITH: on a blacksmith slot or button
 	var SMA = { PUT: 0, LOOK: 1, TAKEBACK: 2 };
 	var IA = { USE: 0, TAKE: 1, LOOK: 2, SPLIT_SELL: 3, SHORTCUT: 4, DONATE: 5 };
@@ -559,10 +562,11 @@
 
 	/* ================================================================ panels */
 
-	// the panels open, in the order they opened: 'bag', 'hero', 'settings', 'guide', 'shop', 'note', 'wps'.
+	// the panels open, in the order they opened: 'bag', 'hero', 'settings', 'guide', 'shop', 'note', 'wps', 'tree'.
 	// Any number can be open; one closes only with its ✕ (or when the game closes its window)
 	var opened = [];
 	var heroTab = 0, spellPage = 0, assign = null, editMacro = -1, gameSwitch = false;
+	var treePick = null;	// the skill tree node read last: [tree, node]
 	var dockSize = load('dockSize', 96);
 	var wide = false;	// the docked layout is on (layout())
 	var narrow = false;	// a phone-sized window: the fixed layout, panels can't be moved (layout())
@@ -589,6 +593,7 @@
 			if (name === 'shop' && st.shp) q(A.SHOPCLOSE);
 			if (name === 'note' && st.note) q(A.NOTE, 0);
 			if (name === 'wps' && st.wps) q(A.WPSCLOSE);
+			if (name === 'tree' && st.tree) q(A.TREE, 0);
 		}
 		renderAll();
 	}
@@ -1865,7 +1870,17 @@
 			case 'gcat': guide.cat = v; loadGuide(guideTopic().cmd); renderAll(); break;
 			case 'gtopic': guide.pick[guide.cat] = GUIDE_CATS[guide.cat].topics[v].cmd; loadGuide(guideTopic().cmd); renderAll(); break;
 			case 'update': q(A.UPDATE); break;
-			case 'tree': q(A.BUTTON, 47); break;
+			case 'tree': q(A.TREE, st.tpts[0] > 0 || st.tpts[2] === 0 ? 1 : 2); break;
+			case 'ttab': q(A.TREE, v); break;
+			case 'tnode': treePick = [st.tree.which, v]; renderAll(); break;
+			case 'talloc': q(A.TREEDO, v, TRA.ALLOCATE); break;
+			case 'tdealloc':
+				var tn = st.tree && st.tree.nodes[v];
+				if (tn) menu(null, null, 'De-allocate ' + tn[3] + ' for 1000G?', [
+					{ icon: '↺', label: 'De-allocate', danger: true, act: function () { q(A.TREEDO, v, TRA.DEALLOCATE); } },
+					{ icon: '↩︎', label: 'Keep it', act: function () {} }
+				]);
+				break;
 			case 'attr': q(A.ATTRINFO, v); hint('Description added to the chat'); break;
 			case 'htab': heroTab = v; if (v === 1) q(A.META); if (v === 2) q(A.QUESTS); if (v >= 3) q(A.POLES); renderAll(); break;
 			case 'meta': openMeta = openMeta === v ? -1 : v; renderAll(); break;
@@ -2052,7 +2067,8 @@
 			h += '<div class="xp"><i style="width:' + (100 * Math.max(0, Math.min(1, (st.exp - st.rank_from) / (st.rank_to - st.rank_from)))).toFixed(1) + '%"></i></div>';
 		h += '</div></div>';
 		if (st.pents[0] && st.pents[1] > 0) h += '<p class="dim">⭐ Pents: ' + (st.pents[2] >= 0 ? st.pents[2] + ' of ' + st.pents[1] + ' lit' : 'next solve at ' + st.pents[1]) + '</p>';
-		h += '<div class="row dim small"><span>⚔️ Weapon ' + st.weapon + ' · 🛡️ Armor ' + st.armor + ' · ✦ Exp ' + num(st.exp) + '</span><span class="grow"></span>' + btn('Skill tree', 'tree') + '</div>';
+		h += '<div class="row dim small"><span>⚔️ Weapon ' + st.weapon + ' · 🛡️ Armor ' + st.armor + ' · ✦ Exp ' + num(st.exp) + '</span><span class="grow"></span>' +
+			(st.tpts[1] > 0 || st.tpts[3] > 0 ? btn(st.tpts[0] > 0 || st.tpts[2] > 0 ? 'Skill tree •' : 'Skill tree', 'tree', null, { title: 'Points to spend: a dot' }) : '') + '</div>';
 		h += sec('Attributes — click a name for details · Shift-click +/− for ×10');
 		if (st.toggles[1]) h += '<p class="dim small">Blue: base value (what you raised it to) / the most it can be raised to; white: with gear and buffs</p>';
 		st.attr.forEach(function (a, i) {
@@ -2469,6 +2485,75 @@
 		return h;
 	}
 
+	// The game's skill tree window, drawn as a tree: the middle, the three nodes around it and
+	// three past each of those (mobile_ui.c put_tree: nodes [icon, learned, corrupted, name, desc 1,
+	// desc 2]; 0-2 next to the middle, 3-5 past 0, 6-8 past 1, 9-11 past 2). Click a node to read it,
+	// then allocate it (with a point) or de-allocate it (for 1000G). Class and contract trees are tabs.
+	// Where the game window puts each node (engine.c sk_icon), the middle at (140, 140):
+	var TREE_SPOTS = [[96, 165], [140, 89], [184, 165], [96, 216], [52, 190], [52, 140], [96, 64], [140, 38], [184, 64], [228, 140], [228, 190], [184, 216]];
+	var TREE_BOX = [26, 12, 228, 230];	// the part of the window the nodes are in (their centers ± a node)
+	function treeParent(n) { return n < 3 ? -1 : Math.floor((n - 3) / 3); }
+	function treeLearned(t, n) { return !!(t.nodes[n] && t.nodes[n][1]); }
+	function treeOpen(t, n) { var p = treeParent(n); return !treeLearned(t, n) && (p < 0 || treeLearned(t, p)); }
+	function treeRemovable(t, n) { return treeLearned(t, n) && (n >= 3 || ![3, 4, 5].some(function (c) { return treeLearned(t, c + n * 3); })); }
+
+	function treeHTML() {
+		var t = st.tree;
+		if (!t) return '';
+		var sel = treePick && treePick[0] === t.which ? treePick[1] : -1, R = 20;
+		var h = '<div class="row tree-head">';
+		if (st.tpts[1] > 0 && st.tpts[3] > 0)
+			h += btn('Class' + (st.tpts[0] > 0 ? ' <i class="dot"></i>' : ''), 'ttab', 1, { on: t.which === 1 }) +
+				btn('Contract' + (st.tpts[2] > 0 ? ' <i class="dot"></i>' : ''), 'ttab', 2, { on: t.which === 2 });
+		h += '<span class="grow"></span><span><span class="dim">Points </span><b class="' + (t.have > 0 ? 'acc' : '') + '">' + t.have + '</b><span class="dim"> / ' + t.all + '</span></span></div>';
+
+		// the branches and rings (SVG, in the game window's pixels), the pictures over them
+		var svg = '<svg viewBox="' + TREE_BOX.join(' ') + '" aria-hidden="true">';
+		for (var n = 0; n < 12; n++) {
+			var p = treeParent(n), a = p < 0 ? [140, 140] : TREE_SPOTS[p], b = TREE_SPOTS[n];
+			var ln = 'x1="' + a[0] + '" y1="' + a[1] + '" x2="' + b[0] + '" y2="' + b[1] + '"';
+			if (treeLearned(t, n)) svg += '<line ' + ln + ' class="br-glow"/><line ' + ln + ' class="br-lit"/>';
+			else svg += '<line ' + ln + ' class="' + (treeOpen(t, n) ? 'br-open' : 'br-off') + '"/>';
+		}
+		svg += '<circle cx="140" cy="140" r="' + R * 1.1 + '" class="mid"/>';
+		t.nodes.forEach(function (nd, i) {
+			var c = TREE_SPOTS[i], ready = treeOpen(t, i) && t.have > 0;
+			if (nd[1]) svg += '<circle cx="' + c[0] + '" cy="' + c[1] + '" r="' + R * 1.5 + '" fill="url(#tglow' + (nd[2] ? 'c' : '') + ')"/>';
+			svg += '<circle cx="' + c[0] + '" cy="' + c[1] + '" r="' + R + '" class="ring' + (nd[1] ? ' lit' + (nd[2] ? ' corrupt' : '') : ready ? ' ready' : '') + '"/>';
+			if (i === sel) svg += '<circle cx="' + c[0] + '" cy="' + c[1] + '" r="' + (R + 5) + '" class="sel"/>';
+		});
+		svg += '<defs><radialGradient id="tglow"><stop offset="0" stop-color="#c8b46e" stop-opacity=".45"/><stop offset="1" stop-color="#c8b46e" stop-opacity="0"/></radialGradient>' +
+			'<radialGradient id="tglowc"><stop offset="0" stop-color="#b58ae6" stop-opacity=".45"/><stop offset="1" stop-color="#b58ae6" stop-opacity="0"/></radialGradient></defs></svg>';
+		function pos(c, d) {
+			return 'left:' + (100 * (c[0] - d / 2 - TREE_BOX[0]) / TREE_BOX[2]).toFixed(2) + '%;top:' + (100 * (c[1] - d / 2 - TREE_BOX[1]) / TREE_BOX[3]).toFixed(2) +
+				'%;width:' + (100 * d / TREE_BOX[2]).toFixed(2) + '%;height:' + (100 * d / TREE_BOX[3]).toFixed(2) + '%';
+		}
+		h += '<div class="tree-board">' + svg + '<div class="tmid" style="' + pos([140, 140], R * 2.2) + '">' + img(t.center) + '</div>';
+		t.nodes.forEach(function (nd, i) {
+			var lit = nd[1] || treeOpen(t, i);
+			h += '<button class="tnode' + (nd[1] ? ' lit' : lit ? '' : ' off') + '" data-a="tnode" data-v="' + i + '" style="' + pos(TREE_SPOTS[i], R * 2) + '" title="' + esc(nd[3]) + '">' +
+				img(nd[0]) + (nd[2] ? img(7067, 'over') : '') + '</button>';
+		});
+		h += '</div>';
+
+		var nd = sel >= 0 && t.nodes[sel];
+		if (!nd) return h + '<p class="dim small center">' + (t.have > 0 ? 'Click a node to read it. Dashed rings can be allocated now.' : 'Click a node to read it.') + '</p>';
+		var par = t.nodes[treeParent(sel)];
+		var status = nd[1] ? (nd[2] ? '<span class="corrupt">Corrupted · allocated</span>' : '<span class="good">Allocated</span>') :
+			!treeOpen(t, sel) ? '<span class="dim">Allocate ' + esc(par ? par[3] : 'the node before it') + ' first</span>' :
+			t.have > 0 ? '<span class="acc">Ready to allocate</span>' : '<span class="dim">No points to spend</span>';
+		h += '<div class="tcard"><div class="row"><span class="ic">' + img(nd[0]) + '</span><div><b class="' + (nd[2] ? 'corrupt' : '') + '">' + esc(nd[3] || '…') + '</b><small>' + status + '</small></div></div>';
+		var desc = (String(nd[4]) + String(nd[5])).trim();
+		if (desc) h += '<p>' + esc(desc) + '</p>';
+		h += '<div class="row">' + (nd[1] ? btn('De-allocate · 1000G', 'tdealloc', sel, { dis: !treeRemovable(t, sel) || st.gold <= 100000 }) :
+			btn('Allocate', 'talloc', sel, { pri: true, dis: !treeOpen(t, sel) || t.have <= 0 }));
+		// a corruptor in hand changes the node it's used on (Server do_treeupdate)
+		if (t.which === 1 && st.citem) h += btn('Use held item', 'talloc', sel);
+		h += '</div>';
+		if (nd[1] && !treeRemovable(t, sel)) h += '<p class="dim small">De-allocate the nodes past it first</p>';
+		return h + '</div>';
+	}
+
 	function toggleRow(label, a, v, on, title) {
 		return '<button class="tog' + (on ? ' on' : '') + '" data-a="' + a + '"' + (v != null ? ' data-v="' + v + '"' : '') + (title ? ' title="' + esc(title) + '"' : '') + '><span>' + label + '</span><i></i></button>';
 	}
@@ -2548,6 +2633,7 @@
 		case 'settings': return 'Settings';
 		case 'guide': return 'Gear Guide';
 		case 'wps': return 'Waypoints';
+		case 'tree': return st.tree && st.tree.which === 2 ? 'Contract Tree' : 'Skill Tree';
 		case 'note': return { 2: 'Welcome', 3: 'Tutorial', 4: 'Book' }[st.note && st.note.kind] || 'News';
 		case 'shop': var sh = st.shp; return sh ? (sh.name || (sh.kind === 4 ? 'Blacksmith' : sh.kind === 3 ? 'Depot' : sh.kind === 2 ? 'Loot' : 'Shop')) : 'Shop';
 		}
@@ -2583,7 +2669,7 @@
 		// always focused while dragged, Safari: so the drag itself counts too)
 		if ((sliding && sheet === 'settings') || (ae && body.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT'))) return;
 		setHTML(s.querySelector('h2'), esc(sheetTitle(sheet)));
-		var h = { bag: bagHTML, hero: heroHTML, settings: settingsHTML, guide: guideHTML, shop: shopHTML, note: noteHTML, wps: wpsHTML }[sheet]();
+		var h = { bag: bagHTML, hero: heroHTML, settings: settingsHTML, guide: guideHTML, shop: shopHTML, note: noteHTML, wps: wpsHTML, tree: treeHTML }[sheet]();
 		var top = sheet + (sheet === 'note' && st.note ? st.note.kind + '.' + st.note.nr + '.' + st.note.page : '') + (sheet === 'hero' ? heroTab : '') + (sheet === 'guide' ? guideTopic().cmd : '');
 		setHTML(body, h);
 		if (body._top !== top) { body._top = top; body.scrollTop = 0; }
@@ -2871,7 +2957,7 @@
 		layoutSoon();
 	}
 
-	var lookSeen = null, shopWas = false, noteWas = false, wpsWas = false, dockT = 0;
+	var lookSeen = null, shopWas = false, noteWas = false, wpsWas = false, treeWas = false, dockT = 0;
 	function poll() {
 		if (!root || root.classList.contains('hidden') || !M.ccall) return;
 		var j = cstr('ui_state');
@@ -2914,16 +3000,18 @@
 		}
 		lookSeen = seq;
 		// a shop, grave or depot, a notice or the waypoints opened (or the game closed them)
-		var shopOpen = !!st.shp, noteOpen = !!st.note, wpsOpen = !!st.wps, now = [];
+		var shopOpen = !!st.shp, noteOpen = !!st.note, wpsOpen = !!st.wps, treeOpen = !!st.tree, now = [];
 		if (shopOpen && !shopWas) now.push('shop');
 		if (wpsOpen && !wpsWas) now.push('wps');
+		if (treeOpen && !treeWas) now.push('tree');
 		if (noteOpen && !noteWas) now.push('note');
-		shopWas = shopOpen; noteWas = noteOpen; wpsWas = wpsOpen;
+		shopWas = shopOpen; noteWas = noteOpen; wpsWas = wpsOpen; treeWas = treeOpen;
 		gameSwitch = true;
 		// the game closed its window: its panel has nothing left to show
 		if (!shopOpen) closeSheet('shop');
 		if (!noteOpen) closeSheet('note');
 		if (!wpsOpen) closeSheet('wps');
+		if (!treeOpen) closeSheet('tree');
 		now.forEach(function (n) { openSheet(n); endAssign(); vibrate(15); });
 		gameSwitch = false;
 	}

@@ -168,6 +168,57 @@ static void put_wps(void)
 	put("],");
 }
 
+// ... and the skill trees (the class tree, show_tree 1, and the contract tree, 2).
+int mobile_native_tree(void)
+{
+	return show_tree!=0;
+}
+
+int st_learned_skill(int st_val,int v);	// engine.c
+int st_skill_pts_have(int st_val);
+int st_skill_pts_all(int st_val);
+
+// What both trees hold, always (the Character panel's Skill tree button):
+// "tpts":[class points to spend, class points in all, contract to spend, contract in all]
+// and the open tree (engine.c draws it, inter.c mouse_tree clicks it):
+//   which 1 class / 2 contract, have / all its points, center (the middle picture),
+//   nodes [icon, learned, corrupted (class tree: the server's tree_node), name, desc 1, desc 2]
+//   in the game's order: 0-2 the three next to the middle (W, N, E), then three
+//   past each of them (3-5 past 0, 6-8 past 1, 9-11 past 2; Server do_treeupdate)
+// a tree text: the server sends them ten letters at a time and a full one has no
+// 0 at its end; "%%" is a "%" (the game prints them as a format, Server print_tree_desc)
+static void tree_str(const char *s,int max)
+{
+	char buf[64];
+	int n,i;
+
+	for (n=i=0; i<max && s[i] && n<(int)sizeof(buf)-1; i++) {
+		if (s[i]=='%' && i+1<max && s[i+1]=='%') i++;
+		buf[n++]=s[i];
+	}
+	buf[n]=0;
+	put_str(buf);
+}
+
+static void put_tree(void)
+{
+	int n,m,v;
+
+	put("\"tpts\":[%d,%d,%d,%d],\"tree\":",st_skill_pts_have(pl.tree_points),st_skill_pts_all(pl.tree_points),
+	    st_skill_pts_have(pl.os_tree),st_skill_pts_all(pl.os_tree));
+	if (!mobile_native_tree()) { put("null,"); return; }
+	m=show_tree==2 ? 1 : 0;
+	v=m ? pl.os_tree : pl.tree_points;
+	put("{\"which\":%d,\"have\":%d,\"all\":%d,\"center\":%d,\"nodes\":[",m+1,st_skill_pts_have(v),st_skill_pts_all(v),m ? 7066 : 6600);
+	for (n=0; n<12; n++) {
+		put("%s[%d,%d,%d,",n?",":"",sk_tree[m][n].icon,st_learned_skill(v,n+1),!m && pl.tree_node[n] ? 1 : 0);
+		tree_str(sk_tree[m][n].name,sizeof(sk_tree[m][n].name)); put(",");
+		tree_str(sk_tree[m][n].dsc1,sizeof(sk_tree[m][n].dsc1)); put(",");
+		tree_str(sk_tree[m][n].dsc2,sizeof(sk_tree[m][n].dsc2)); put("]");
+	}
+	put("]},");
+}
+
 // the notice that's open: kind 1 message of the day, 2 new player notice (offers
 // the tutorial), 3 tutorial (nr 1-6, a picture per page), 4 book; page / pages
 // (tutorials and books: three pages); lines [font, text]
@@ -1447,11 +1498,12 @@ EMSCRIPTEN_KEEPALIVE const char *ui_state(void)
 	put(",\"target_badge\":%d",pts>=0 ? eng_rank_sprite(pts) : 0);
 	put(",\"attack_nr\":%d",pl.attack_cn);	// who you're fighting (the server's attack target), 0 none
 	put(",\"shop\":%d,\"dialog\":%d,\"look\":%d,",show_shop,
-	    ((show_shop && !mobile_native_shop())||(show_wps && !mobile_native_wps())||show_tree||(!mobile_native_note() && (show_book||show_motd||show_newp||show_tuto))) ? 1 : 0,
+	    ((show_shop && !mobile_native_shop())||(show_wps && !mobile_native_wps())||(show_tree && !mobile_native_tree())||(!mobile_native_note() && (show_book||show_motd||show_newp||show_tuto))) ? 1 : 0,
 	    show_look ? 1 : 0);
 	put_shop();
 	put_note();
 	put_wps();
+	put_tree();
 	put("\"toggles\":[%d,%d,%d,%d,%d],",pdata.show_proz,pdata.show_stats,pdata.hide,pdata.show_names,pdata.show_bars);
 	put("\"mode\":%d,\"lock\":%d,\"log\":%d,",ui_mode,ui_lock,tlog_count);
 	// the character looked at last (look_seq counts looks): portrait, rank, vitals, gear
@@ -2073,6 +2125,8 @@ enum {
 	A_SMITH,	// a=blacksmith slot 0-3 or button 4-6 (put_shop) b=0 put down what you hold / press / 1 look, explain / 2 take back
 	A_SMITHPUT,	// a=backpack slot: hand it to the blacksmith (smith_put)
 	A_POLES,	// a=1 read the poles and shrines again (Refresh), 0 unless read in the last minute (the tab opened), 2 quietly at login (poles_request)
+	A_TREE,		// a=1 open the class skill tree / 2 the contract tree (the other one when that has no points) / 0 close
+	A_TREEDO,	// a=node 0-11 of the open tree b=0 allocate (corrupt, holding a corruptor) / 1 describe in the chat / 2 de-allocate (1000G)
 };
 
 /* ------------------------------------------------------------ respell macros */
@@ -2831,6 +2885,20 @@ static void run(int *c)
 			break;
 		case A_WPSCLOSE:
 			if (show_wps) show_wps=0;
+			break;
+		// the skill tree window (button_command 47 in inter.c, with Shift for the contract tree)
+		case A_TREE:
+			if (c[1]==1 && st_skill_pts_all(pl.tree_points)<=0) c[1]=2;
+			else if (c[1]==2 && st_skill_pts_all(pl.os_tree)<=0) c[1]=1;
+			if (c[1]==1 && st_skill_pts_all(pl.tree_points)<=0) c[1]=0;
+			if (c[1]==2 && st_skill_pts_all(pl.os_tree)<=0) c[1]=0;
+			if (c[1]) show_shop=show_wps=show_book=show_motd=show_newp=show_tuto=0;
+			show_tree=c[1]==1 || c[1]==2 ? c[1] : 0;
+			break;
+		// the clicks of mouse_tree() in inter.c: left click, right click, Shift + left click
+		case A_TREEDO:
+			if (!show_tree || c[1]<0 || c[1]>=12 || c[2]<0 || c[2]>2) break;
+			cmd1(CL_CMD_TREE,c[1]+c[2]*12+(show_tree==2 ? 36 : 0));
 			break;
 		case A_XUSE:
 			if (c[1]<0) break;

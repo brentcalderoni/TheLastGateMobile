@@ -41,6 +41,8 @@ struct SheetHost: View {
 						if let n = st.noteInfo { NoteSheet(n: n) } else { Spacer() }
 					case .wps:
 						if let w = st.waypoints { WaypointSheet(list: w).scrollDisabled(m.radial != nil) } else { Spacer() }
+					case .tree:
+						if let t = st.tree { SkillTreeSheet(st: st, tree: t).scrollDisabled(m.radial != nil) } else { Spacer() }
 					case .settings: SettingsSheet(st: st)
 					case .guide: GuideSheet(st: st)
 					}
@@ -77,6 +79,7 @@ struct SheetHost: View {
 			default: return "News"
 			}
 		case .wps: return "Waypoints"
+		case .tree: return st.tree?.which == 2 ? "Contract Tree" : "Skill Tree"
 		case .settings: return "Settings"
 		case .guide: return "Gear Guide"
 		}
@@ -470,6 +473,202 @@ struct WaypointSheet: View {
 }
 
 // MARK: - notices
+
+// MARK: - skill tree
+
+/// The game's skill tree window, drawn as a tree: the middle, the three nodes
+/// around it and three past each of those. Tap a node to read it, then
+/// allocate it (with a point) or de-allocate it (for 1000G). The class tree
+/// and the contract tree (when the character has one) are tabs.
+struct SkillTreeSheet: View {
+	@EnvironmentObject var m: GameModel
+	let st: GameState
+	let tree: SkillTree
+	@State private var picked: (which: Int, node: Int)?
+
+	/// where the game window puts each node (engine.c sk_icon), the middle at (140, 140)
+	static let spots: [CGPoint] = [
+		CGPoint(x: 96, y: 165), CGPoint(x: 140, y: 89), CGPoint(x: 184, y: 165),
+		CGPoint(x: 96, y: 216), CGPoint(x: 52, y: 190), CGPoint(x: 52, y: 140),
+		CGPoint(x: 96, y: 64), CGPoint(x: 140, y: 38), CGPoint(x: 184, y: 64),
+		CGPoint(x: 228, y: 140), CGPoint(x: 228, y: 190), CGPoint(x: 184, y: 216),
+	]
+	static let middle = CGPoint(x: 140, y: 140)
+	// the part of the game window the nodes are in (their centers ± a node)
+	static let box = CGRect(x: 26, y: 12, width: 228, height: 230)
+	static let corrupt = Color(hex: 0xb58ae6)
+
+	private var selected: Int? { picked?.which == tree.which ? picked?.node : nil }
+
+	var body: some View {
+		ScrollView {
+			VStack(alignment: .leading, spacing: 10) {
+				header
+				GeometryReader { g in board(width: g.size.width).frame(width: g.size.width, height: g.size.height) }
+					.aspectRatio(Self.box.width / Self.box.height, contentMode: .fit)
+					.frame(maxWidth: 380)
+					.frame(maxWidth: .infinity)
+				details
+			}
+		}
+	}
+
+	private var header: some View {
+		let both = st.treePoints[1] > 0 && st.treePoints[3] > 0
+		return HStack(spacing: 6) {
+			if both {
+				tab("Class", 1, unspent: st.treePoints[0])
+				tab("Contract", 2, unspent: st.treePoints[2])
+			}
+			Spacer(minLength: 0)
+			(Text("Points ").foregroundColor(Theme.dim) + Text("\(tree.have)").bold().foregroundColor(tree.have > 0 ? Theme.accent : Theme.text)
+			 + Text(" / \(tree.all)").foregroundColor(Theme.dim))
+				.font(.system(size: 14))
+		}
+	}
+
+	private func tab(_ label: String, _ which: Int, unspent: Int) -> some View {
+		let on = tree.which == which
+		return Button {
+			if !on { m.q(.tree, which); Haptics.select() }
+		} label: {
+			HStack(spacing: 4) {
+				Text(label)
+				if unspent > 0 { Circle().fill(Theme.accent).frame(width: 6, height: 6) }
+			}
+			.font(.system(size: 13, weight: .semibold))
+			.foregroundColor(on ? Theme.accent : Theme.dim)
+			.padding(.horizontal, 12).padding(.vertical, 6)
+			.background(RoundedRectangle(cornerRadius: 8).fill(on ? Color(hex: 0x2c2618) : Theme.button))
+			.overlay(RoundedRectangle(cornerRadius: 8).stroke(on ? Theme.accent : Theme.line))
+		}
+		.buttonStyle(.plain)
+	}
+
+	private func board(width: CGFloat) -> some View {
+		let k = width / Self.box.width
+		func at(_ p: CGPoint) -> CGPoint { CGPoint(x: (p.x - Self.box.minX) * k, y: (p.y - Self.box.minY) * k) }
+		let size = 40 * k	// the game's nodes are about 50 apart
+		return ZStack(alignment: .topLeading) {
+			// the branches: lit where both ends are allocated, dashed where the next one can be
+			Canvas { c, _ in
+				for n in 0..<12 {
+					let from = SkillTree.parent(n)
+					let a = at(from < 0 ? Self.middle : Self.spots[from]), b = at(Self.spots[n])
+					var p = Path(); p.move(to: a); p.addLine(to: b)
+					if tree.learned(n) {
+						c.stroke(p, with: .color(Theme.accent.opacity(0.35)), lineWidth: 7 * k)
+						c.stroke(p, with: .color(Theme.accent), lineWidth: 2.5 * k)
+					} else if tree.open(n) {
+						c.stroke(p, with: .color(Theme.accent.opacity(0.7)), style: StrokeStyle(lineWidth: 1.5 * k, dash: [4 * k, 3 * k]))
+					} else {
+						c.stroke(p, with: .color(Theme.line.opacity(0.45)), lineWidth: 1.5 * k)
+					}
+				}
+			}
+			// the middle: the class's (or the contract's) picture
+			ZStack {
+				Circle().fill(Color(hex: 0x1d1a22))
+				Circle().stroke(Theme.accent, lineWidth: 2)
+				sprite(tree.center).padding(size * 0.12)
+			}
+			.frame(width: size * 1.1, height: size * 1.1)
+			.position(at(Self.middle))
+			ForEach(tree.nodes) { n in
+				node(n, size: size)
+					.position(at(Self.spots[n.id]))
+			}
+		}
+	}
+
+	private func node(_ n: SkillTree.Node, size: CGFloat) -> some View {
+		let open = tree.open(n.id), ready = open && tree.have > 0, sel = selected == n.id
+		let ring = n.learned ? (n.corrupted ? Self.corrupt : Theme.accent) : ready ? Theme.accent.opacity(0.8) : Theme.line.opacity(0.6)
+		return ZStack {
+			if n.learned {
+				Circle().fill((n.corrupted ? Self.corrupt : Theme.accent).opacity(0.28)).blur(radius: size * 0.12)
+			}
+			Circle().fill(Color(hex: n.learned ? 0x2a2418 : 0x15131a))
+			sprite(n.icon)
+				.padding(size * 0.14)
+				.saturation(n.learned || open ? 1 : 0)
+				.opacity(n.learned ? 1 : open ? 0.8 : 0.4)
+			if n.corrupted { sprite(7067).padding(size * 0.14) }
+			Circle().stroke(ring, style: StrokeStyle(lineWidth: n.learned ? 2.5 : 1.5, dash: ready && !n.learned ? [4, 3] : []))
+			if sel { Circle().stroke(Theme.text, lineWidth: 2).padding(-5) }
+		}
+		.frame(width: size, height: size)
+		.contentShape(Circle().inset(by: -6))
+		.onTapGesture {
+			picked = (tree.which, n.id)
+			Haptics.select()
+		}
+		.accessibilityLabel(n.name)
+		.accessibilityAddTraits(.isButton)
+	}
+
+	@ViewBuilder private func sprite(_ nr: Int) -> some View {
+		if let img = Sprites.image(nr) {
+			Image(uiImage: img).interpolation(.none).resizable().scaledToFit()
+		} else { Color.clear }
+	}
+
+	@ViewBuilder private var details: some View {
+		if let i = selected, let n = tree.nodes[safe: i] {
+			let parent = SkillTree.parent(i)
+			let status: (String, Color) =
+				n.learned ? (n.corrupted ? "Corrupted · allocated" : "Allocated", n.corrupted ? Self.corrupt : Theme.good)
+				: !tree.open(i) ? ("Allocate \(tree.nodes[safe: parent]?.name ?? "the node before it") first", Theme.dim)
+				: tree.have > 0 ? ("Ready to allocate", Theme.accent)
+				: ("No points to spend", Theme.dim)
+			VStack(alignment: .leading, spacing: 6) {
+				HStack(spacing: 8) {
+					sprite(n.icon).frame(width: 28, height: 28)
+					VStack(alignment: .leading, spacing: 1) {
+						Text(n.name.isEmpty ? "…" : n.name).font(.custom("Georgia", size: 16).weight(.semibold))
+							.foregroundColor(n.corrupted ? Self.corrupt : Theme.accent)
+						Text(status.0).font(.system(size: 12)).foregroundColor(status.1)
+					}
+				}
+				if !n.desc.isEmpty {
+					Text(n.desc).font(.system(size: 13)).foregroundColor(Theme.text).fixedSize(horizontal: false, vertical: true)
+				}
+				HStack(spacing: 8) {
+					if n.learned {
+						SmallButton(label: "De-allocate · 1000G", enabled: tree.removable(i) && st.gold > 100000) { deallocate(n) }
+					} else {
+						SmallButton(label: "Allocate", primary: true, enabled: tree.open(i) && tree.have > 0) {
+							m.q(.treeDo, i, TreeAction.allocate.rawValue)
+							Haptics.tap(.medium)
+						}
+					}
+					// a corruptor in hand changes the node it's used on (Server do_treeupdate)
+					if tree.which == 1 && st.citem != 0 {
+						SmallButton(label: "Use held item") { m.q(.treeDo, i, TreeAction.allocate.rawValue); Haptics.tap() }
+					}
+				}
+				if n.learned && !tree.removable(i) {
+					Text("De-allocate the nodes past it first").font(.system(size: 11)).foregroundColor(Theme.dim)
+				}
+			}
+			.padding(10)
+			.frame(maxWidth: .infinity, alignment: .leading)
+			.background(RoundedRectangle(cornerRadius: 10).fill(Color(hex: 0x1d1a22)))
+			.overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line.opacity(0.6)))
+		} else {
+			Text(tree.have > 0 ? "Tap a node to read it. Dashed rings can be allocated now." : "Tap a node to read it.")
+				.font(.system(size: 12)).foregroundColor(Theme.dim)
+				.frame(maxWidth: .infinity, alignment: .center)
+		}
+	}
+
+	private func deallocate(_ n: SkillTree.Node) {
+		m.menu = ContextMenu(title: "De-allocate \(n.name) for 1000G?", items: [
+			MenuItem(icon: "↺", label: "De-allocate", danger: true) { m.q(.treeDo, n.id, TreeAction.deallocate.rawValue) },
+			MenuItem(icon: "↩︎", label: "Keep it") {},
+		])
+	}
+}
 
 /// The game's notice window: the message of the day, the new player notice
 /// (with its offer of the tutorial), the tutorials (three pages with a
@@ -1043,7 +1242,12 @@ struct HeroSheet: View {
 					Text("⚔️ Weapon \(st.weapon) · 🛡️ Armor \(st.armor) · ✦ Exp \(st.exp.formatted())")
 						.font(.system(size: 11)).foregroundColor(Theme.dim)
 					Spacer()
-					SmallButton(label: "Skill tree") { m.q(.button, 47) }
+					if st.treePoints[1] > 0 || st.treePoints[3] > 0 {
+						// a dot: points to spend
+						SmallButton(label: st.treePoints[0] > 0 || st.treePoints[2] > 0 ? "Skill tree •" : "Skill tree") {
+							m.q(.tree, st.treePoints[0] > 0 || st.treePoints[2] == 0 ? 1 : 2)
+						}
+					}
 				}
 				SectionTitle(text: "Attributes — tap a name for details, hold +/− for ×10")
 				if (st.toggles[safe: 1] ?? 0) != 0 {

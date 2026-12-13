@@ -79,6 +79,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.SolidColor
@@ -200,6 +203,7 @@ fun SheetHost() {
 							Sheet.SHOP -> gs.shopInfo?.let { if (it.kind == ShopInfo.Kind.SMITH) SmithSheet(gs, it) else ShopSheet(gs, it) }
 							Sheet.NOTE -> gs.noteInfo?.let { NoteSheet(it) }
 							Sheet.WPS -> gs.waypoints?.let { WaypointSheet(it) }
+							Sheet.TREE -> gs.tree?.let { SkillTreeSheet(gs, it) }
 							Sheet.SETTINGS -> SettingsSheet(gs)
 							Sheet.GUIDE -> GuideSheet(gs)
 						}
@@ -234,6 +238,7 @@ private fun sheetTitle(s: Sheet, st: GameState): String = when (s) {
 		else -> "News"
 	}
 	Sheet.WPS -> "Waypoints"
+	Sheet.TREE -> if (st.tree?.which == 2) "Contract Tree" else "Skill Tree"
 	Sheet.SETTINGS -> "Settings"
 	Sheet.GUIDE -> "Gear Guide"
 }
@@ -347,9 +352,9 @@ internal fun FlexGrid(count: Int, columns: Int, hSpacing: Dp, vSpacing: Dp, modi
 
 /** a game sprite as a picture (Sprites.image), scaled to fit without smoothing */
 @Composable
-private fun SpriteImage(nr: Int, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Fit) {
+private fun SpriteImage(nr: Int, modifier: Modifier = Modifier, scale: ContentScale = ContentScale.Fit, colorFilter: ColorFilter? = null) {
 	val img = remember(nr) { Sprites.image(nr) }
-	if (img != null) Image(img, contentDescription = null, modifier = modifier, contentScale = scale, filterQuality = FilterQuality.None)
+	if (img != null) Image(img, contentDescription = null, modifier = modifier, contentScale = scale, filterQuality = FilterQuality.None, colorFilter = colorFilter)
 	else Box(modifier)
 }
 
@@ -756,6 +761,189 @@ private fun travel(w: Waypoint) {
 	}
 	m.q(Op.WPS, w.nr, 0)
 	Haptics.tap()
+}
+
+// ---------------------------------------------------------------- skill tree
+
+// where the game window puts each node (engine.c sk_icon), the middle at (140, 140)
+private val treeSpots = listOf(
+	Offset(96f, 165f), Offset(140f, 89f), Offset(184f, 165f),
+	Offset(96f, 216f), Offset(52f, 190f), Offset(52f, 140f),
+	Offset(96f, 64f), Offset(140f, 38f), Offset(184f, 64f),
+	Offset(228f, 140f), Offset(228f, 190f), Offset(184f, 216f),
+)
+private val treeMiddle = Offset(140f, 140f)
+// the part of the game window the nodes are in (their centers ± a node)
+private const val TREE_X = 26f
+private const val TREE_Y = 12f
+private const val TREE_W = 228f
+private const val TREE_H = 230f
+private val treeCorrupt = hex(0xb58ae6)
+private val greyed = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+
+/** The game's skill tree window, drawn as a tree: the middle, the three nodes
+ *  around it and three past each of those. Tap a node to read it, then
+ *  allocate it (with a point) or de-allocate it (for 1000G). The class tree
+ *  and the contract tree (when the character has one) are tabs. */
+@Composable
+private fun SkillTreeSheet(st: GameState, tree: SkillTree) {
+	val m = GameModel
+	var picked by remember { mutableStateOf<Pair<Int, Int>?>(null) }	// (tree, node)
+	val selected = picked?.takeIf { it.first == tree.which }?.second
+	Column(
+		Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = m.radial == null),
+		verticalArrangement = Arrangement.spacedBy(10.dp),
+	) {
+		TreeHeader(st, tree)
+		BoxWithConstraints(Modifier.widthIn(max = 380.dp).fillMaxWidth().aspectRatio(TREE_W / TREE_H).align(Alignment.CenterHorizontally)) {
+			val k = maxWidth.value / TREE_W	// dp per game pixel
+			val node = 40f * k	// the game's nodes are about 50 apart
+			fun at(p: Offset) = Offset((p.x - TREE_X) * k, (p.y - TREE_Y) * k)
+			Canvas(Modifier.fillMaxSize()) {
+				val px = density
+				fun pt(p: Offset) = at(p) * px
+				val r = node / 2 * px
+				// the branches: lit where both ends are allocated, dashed where the next one can be
+				for (n in 0 until 12) {
+					val from = SkillTree.parent(n)
+					val a = pt(if (from < 0) treeMiddle else treeSpots[from]); val b = pt(treeSpots[n])
+					when {
+						tree.learned(n) -> {
+							drawLine(Theme.accent.copy(alpha = 0.35f), a, b, 7 * k * px)
+							drawLine(Theme.accent, a, b, 2.5f * k * px)
+						}
+						tree.open(n) -> drawLine(Theme.accent.copy(alpha = 0.7f), a, b, 1.5f * k * px,
+							pathEffect = PathEffect.dashPathEffect(floatArrayOf(4 * k * px, 3 * k * px)))
+						else -> drawLine(Theme.line.copy(alpha = 0.45f), a, b, 1.5f * k * px)
+					}
+				}
+				// the middle
+				drawCircle(hex(0x1d1a22), r * 1.1f, pt(treeMiddle))
+				drawCircle(Theme.accent, r * 1.1f, pt(treeMiddle), style = Stroke(2 * px))
+				// the nodes: a glow and a full ring when allocated, a dashed ring when one can be
+				for (n in tree.nodes) {
+					val c = pt(treeSpots[n.id])
+					val ready = tree.open(n.id) && tree.have > 0
+					val tint = if (n.corrupted) treeCorrupt else Theme.accent
+					if (n.learned) drawCircle(Brush.radialGradient(listOf(tint.copy(alpha = 0.45f), Color.Transparent), c, r * 1.5f), r * 1.5f, c)
+					drawCircle(hex(if (n.learned) 0x2a2418 else 0x15131a), r, c)
+					when {
+						n.learned -> drawCircle(tint, r, c, style = Stroke(2.5f * px))
+						ready -> drawCircle(Theme.accent.copy(alpha = 0.8f), r, c,
+							style = Stroke(1.5f * px, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4 * px, 3 * px))))
+						else -> drawCircle(Theme.line.copy(alpha = 0.6f), r, c, style = Stroke(1.5f * px))
+					}
+					if (selected == n.id) drawCircle(Theme.text, r + 5 * px, c, style = Stroke(2 * px))
+				}
+			}
+			val mid = at(treeMiddle); val ms = node * 1.1f
+			SpriteImage(tree.center, Modifier.offset((mid.x - ms / 2).dp, (mid.y - ms / 2).dp).size(ms.dp).padding((ms * 0.12f).dp))
+			for (n in tree.nodes) {
+				key(n.id) {
+					val c = at(treeSpots[n.id])
+					val lit = n.learned || tree.open(n.id)
+					Box(
+						Modifier.offset((c.x - node / 2).dp, (c.y - node / 2).dp).size(node.dp).clip(CircleShape)
+							.semantics { contentDescription = n.name }
+							.plainTap { picked = tree.which to n.id; Haptics.select() }
+							.padding((node * 0.14f).dp),
+					) {
+						SpriteImage(n.icon, Modifier.fillMaxSize().alpha(if (n.learned) 1f else if (lit) 0.8f else 0.4f),
+							colorFilter = if (lit) null else greyed)
+						if (n.corrupted) SpriteImage(7067, Modifier.fillMaxSize())
+					}
+				}
+			}
+		}
+		TreeDetails(st, tree, selected)
+	}
+}
+
+@Composable
+private fun TreeHeader(st: GameState, tree: SkillTree) {
+	val both = st.treePoints[1] > 0 && st.treePoints[3] > 0
+	Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+		if (both) {
+			TreeTab("Class", 1, tree.which == 1, st.treePoints[0])
+			TreeTab("Contract", 2, tree.which == 2, st.treePoints[2])
+		}
+		Spacer(Modifier.weight(1f))
+		Text(buildAnnotatedString {
+			withStyle(SpanStyle(color = Theme.dim)) { append("Points ") }
+			withStyle(SpanStyle(color = if (tree.have > 0) Theme.accent else Theme.text, fontWeight = FontWeight.Bold)) { append("${tree.have}") }
+			withStyle(SpanStyle(color = Theme.dim)) { append(" / ${tree.all}") }
+		}, fontSize = 14.sp)
+	}
+}
+
+@Composable
+private fun TreeTab(label: String, which: Int, on: Boolean, unspent: Int) {
+	val shape = RoundedCornerShape(8.dp)
+	Row(
+		Modifier
+			.background(if (on) hex(0x2c2618) else Theme.button, shape)
+			.border(1.dp, if (on) Theme.accent else Theme.line, shape)
+			.plainTap { if (!on) { GameModel.q(Op.TREE, which); Haptics.select() } }
+			.padding(horizontal = 12.dp, vertical = 6.dp),
+		horizontalArrangement = Arrangement.spacedBy(4.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		PanelText(label, 13f, weight = FontWeight.SemiBold, color = if (on) Theme.accent else Theme.dim)
+		if (unspent > 0) Box(Modifier.size(6.dp).background(Theme.accent, CircleShape))
+	}
+}
+
+@Composable
+private fun TreeDetails(st: GameState, tree: SkillTree, selected: Int?) {
+	val m = GameModel
+	val n = selected?.let { tree.nodes.getOrNull(it) }
+	if (n == null) {
+		PanelText(if (tree.have > 0) "Tap a node to read it. Dashed rings can be allocated now." else "Tap a node to read it.",
+			12f, color = Theme.dim, align = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+		return
+	}
+	val i = n.id
+	val parent = SkillTree.parent(i)
+	val (status, statusColor) = when {
+		n.learned -> if (n.corrupted) "Corrupted · allocated" to treeCorrupt else "Allocated" to Theme.good
+		!tree.open(i) -> "Allocate ${tree.nodes.getOrNull(parent)?.name ?: "the node before it"} first" to Theme.dim
+		tree.have > 0 -> "Ready to allocate" to Theme.accent
+		else -> "No points to spend" to Theme.dim
+	}
+	val shape = RoundedCornerShape(10.dp)
+	Column(
+		Modifier.fillMaxWidth().background(hex(0x1d1a22), shape).border(1.dp, Theme.line.copy(alpha = 0.6f), shape).padding(10.dp),
+		verticalArrangement = Arrangement.spacedBy(6.dp),
+	) {
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+			SpriteImage(n.icon, Modifier.size(28.dp))
+			Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+				PanelText(n.name.ifEmpty { "…" }, 16f, weight = FontWeight.SemiBold, serif = true, color = if (n.corrupted) treeCorrupt else Theme.accent)
+				PanelText(status, 12f, color = statusColor)
+			}
+		}
+		if (n.desc.isNotEmpty()) PanelText(n.desc, 13f)
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+			if (n.learned) {
+				SmallButton("De-allocate · 1000G", enabled = tree.removable(i) && st.gold > 100000) {
+					m.menu = ContextMenu("De-allocate ${n.name} for 1000G?", listOf(
+						MenuItem("↺", "De-allocate", danger = true) { m.q(Op.TREE_DO, i, TreeAction.DEALLOCATE) },
+						MenuItem("↩︎", "Keep it") {},
+					))
+				}
+			} else {
+				SmallButton("Allocate", primary = true, enabled = tree.open(i) && tree.have > 0) {
+					m.q(Op.TREE_DO, i, TreeAction.ALLOCATE)
+					Haptics.tap(Haptics.MEDIUM)
+				}
+			}
+			// a corruptor in hand changes the node it's used on (Server do_treeupdate)
+			if (tree.which == 1 && st.citem != 0) {
+				SmallButton("Use held item") { m.q(Op.TREE_DO, i, TreeAction.ALLOCATE); Haptics.tap() }
+			}
+		}
+		if (n.learned && !tree.removable(i)) PanelText("De-allocate the nodes past it first", 11f, color = Theme.dim)
+	}
 }
 
 // ---------------------------------------------------------------- notices
@@ -1368,7 +1556,13 @@ private fun HeroStats(st: GameState) {
 		}
 		Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
 			PanelText("⚔️ Weapon ${st.weapon} · 🛡️ Armor ${st.armor} · ✦ Exp ${st.exp.formatted()}", 11f, color = Theme.dim, modifier = Modifier.weight(1f))
-			SmallButton("Skill tree") { m.q(Op.BUTTON, 47) }
+			if (st.treePoints[1] > 0 || st.treePoints[3] > 0) {
+				// a dot: points to spend
+				val unspent = st.treePoints[0] > 0 || st.treePoints[2] > 0
+				SmallButton(if (unspent) "Skill tree •" else "Skill tree") {
+					m.q(Op.TREE, if (st.treePoints[0] > 0 || st.treePoints[2] == 0) 1 else 2)
+				}
+			}
 		}
 		SectionTitle("Attributes — tap a name for details, hold +/− for ×10")
 		if ((st.toggles.getOrNull(1) ?: 0) != 0) {

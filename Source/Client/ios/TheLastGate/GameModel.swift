@@ -13,8 +13,11 @@ import UIKit
 enum Op: Int32 {
 	case map = 1, inv, worn, gold, trash, gearswap, stat, update, skill, xbutton, button, mode, untarget, attrinfo, key
 	case shop, depot, depotPage, qshop, shopClose, note, pents, xuse, wps, wpsClose, selectGC, pent, quests, mapLock, meta, lookChar
-	case smith, smithPut, poles
+	case smith, smithPut, poles, tree, treeDo
 }
+
+// A_TREEDO: on a skill tree node (the game window's left click, right click, Shift + left click)
+enum TreeAction: Int { case allocate = 0, describe, deallocate }
 
 // A_NOTE buttons
 enum NoteButton: Int { case close = 0, ok, tutorial, previous, next }
@@ -358,6 +361,41 @@ struct Waypoint: Identifiable {
 	var sprite: Int { known ? 4500 + nr : 4533 + nr }
 }
 
+/// The open skill tree (mobile_ui.c put_tree): the class tree (which 1) or the contract tree (2).
+/// Nodes in the game's order: 0-2 next to the middle (left, top, right), then three past each
+/// of them (3-5 past 0, 6-8 past 1, 9-11 past 2).
+struct SkillTree {
+	struct Node: Identifiable {
+		let id: Int
+		let icon: Int
+		let learned: Bool
+		let corrupted: Bool	// a corruptor changed it (the class tree)
+		let name: String, desc: String
+	}
+	var which = 1, have = 0, all = 0, center = 0
+	var nodes: [Node] = []
+
+	init(_ o: [String: Any]) {
+		which = int(o["which"]); have = int(o["have"]); all = int(o["all"]); center = int(o["center"])
+		nodes = arr(o["nodes"]).enumerated().map { i, v in
+			let a = arr(v)
+			let d = (str(a[safe: 4]) + str(a[safe: 5])).trimmingCharacters(in: .whitespaces)
+			return Node(id: i, icon: int(a[safe: 0]), learned: int(a[safe: 1]) != 0, corrupted: int(a[safe: 2]) != 0,
+				    name: str(a[safe: 3]).trimmingCharacters(in: .whitespaces), desc: d)
+		}
+	}
+
+	/// the node a node hangs from (-1: from the middle)
+	static func parent(_ n: Int) -> Int { n < 3 ? -1 : (n - 3) / 3 }
+	/// the nodes that hang from a node
+	static func children(_ n: Int) -> [Int] { n < 3 ? [3 + n * 3, 4 + n * 3, 5 + n * 3] : [] }
+	func learned(_ n: Int) -> Bool { nodes[safe: n]?.learned ?? false }
+	/// can be allocated now: not yet, the one before it is, and there's a point to spend
+	func open(_ n: Int) -> Bool { !learned(n) && (Self.parent(n) < 0 || learned(Self.parent(n))) }
+	/// can be de-allocated: nothing past it is allocated
+	func removable(_ n: Int) -> Bool { learned(n) && !Self.children(n).contains { learned($0) } }
+}
+
 struct GameState {
 	var hp = [0, 0], end = [0, 0], mana = [0, 0]
 	var name = ""
@@ -404,6 +442,9 @@ struct GameState {
 	var shopInfo: ShopInfo?
 	var noteInfo: NoteInfo?
 	var waypoints: [Waypoint]?	// the waypoint list is open
+	/// the skill trees' points: [class to spend, class in all, contract to spend, contract in all]
+	var treePoints = [0, 0, 0, 0]
+	var tree: SkillTree?	// a skill tree is open
 
 	init?(json: String) {
 		guard let data = json.data(using: .utf8),
@@ -455,6 +496,8 @@ struct GameState {
 			waypoints = w.map { let a = arr($0); return Waypoint(nr: int(a[safe: 0]), known: int(a[safe: 1]) != 0,
 									     name: str(a[safe: 2]), desc: str(a[safe: 3])) }
 		}
+		treePoints = ints(o["tpts"]) + [0, 0, 0, 0]
+		if let t = o["tree"] as? [String: Any] { tree = SkillTree(t) }
 		if let lk = o["lk"] as? [String: Any] {
 			lookInfo = LookInfo(seq: int(lk["seq"]), name: str(lk["name"]), rank: str(lk["rank"]),
 					    badge: int(lk["badge"]), sprite: int(lk["sprite"]),
@@ -699,7 +742,7 @@ struct ContextMenu: Identifiable {
 	var at: CGPoint?	// beside this point (window coordinates), or centered
 }
 
-enum Sheet: String { case bag, hero, chat, map, look, shop, note, wps, settings, guide }
+enum Sheet: String { case bag, hero, chat, map, look, shop, note, wps, tree, settings, guide }
 
 /// A page of the Gear Guide: a server command that lists gear and what it needs
 /// (svr_do.c: do_listweapons, do_listarmors, do_listbelts, do_listrings, do_listtarots).
@@ -911,6 +954,10 @@ final class GameModel: ObservableObject {
 			if oldValue == .wps, sheet != .wps, gameVisible, st?.waypoints != nil {
 				ui_queue(Op.wpsClose.rawValue, 0, 0, 0)
 			}
+			// ... and the skill tree
+			if oldValue == .tree, sheet != .tree, gameVisible, st?.tree != nil {
+				ui_queue(Op.tree.rawValue, 0, 0, 0)
+			}
 		}
 	}
 	@Published var drawerOpen = false
@@ -1003,6 +1050,7 @@ final class GameModel: ObservableObject {
 	private var shopWasOpen = false
 	private var noteWasOpen = false
 	private var wpsWasOpen = false
+	private var treeWasOpen = false
 	private var gameSwitch = false
 	private var hintToken = 0
 	private var lookAsked: (sprite: Int, source: ItemSource?, at: Date)?	// a look at an item was sent
@@ -1047,6 +1095,7 @@ final class GameModel: ObservableObject {
 			shopWasOpen = false
 			noteWasOpen = false
 			wpsWasOpen = false
+			treeWasOpen = false
 			Background.shared.gameEnded()
 		}
 		updateTimer()
@@ -1098,15 +1147,18 @@ final class GameModel: ObservableObject {
 			}
 			lookSeen = seq
 			// a shop, grave or depot or a notice opened (or the game closed it: walked away, ...)
-			let shopOpen = s.shopInfo != nil, noteOpen = s.noteInfo != nil, wpsOpen = s.waypoints != nil
+			let shopOpen = s.shopInfo != nil, noteOpen = s.noteInfo != nil, wpsOpen = s.waypoints != nil, treeOpen = s.tree != nil
 			var opened: Sheet?
 			if shopOpen && !shopWasOpen { opened = .shop }
 			if wpsOpen && !wpsWasOpen { opened = .wps }
+			if treeOpen && !treeWasOpen { opened = .tree }
 			if noteOpen && !noteWasOpen { opened = .note }
 			let closed = (sheet == .shop && !shopOpen) || (sheet == .note && !noteOpen) || (sheet == .wps && !wpsOpen)
+				|| (sheet == .tree && !treeOpen)
 			shopWasOpen = shopOpen
 			noteWasOpen = noteOpen
 			wpsWasOpen = wpsOpen
+			treeWasOpen = treeOpen
 			gameSwitch = true
 			defer { gameSwitch = false }
 			if let opened {
@@ -1117,7 +1169,7 @@ final class GameModel: ObservableObject {
 				updateInsets()
 			} else if closed {
 				// back to the other game window if one is still open
-				sheet = noteOpen ? .note : shopOpen ? .shop : wpsOpen ? .wps : nil
+				sheet = noteOpen ? .note : shopOpen ? .shop : wpsOpen ? .wps : treeOpen ? .tree : nil
 				updateInsets()
 			}
 		}
