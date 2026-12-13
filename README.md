@@ -32,3 +32,7 @@ openMerc by dylanyaga: https://github.com/dylanyaga/openMerc
 
 This repository is based on the Mercenaries of Astonia engine by Daniel Brockhaus.
 Website: http://www.brockhaus.org/merc2.html
+
+Privacy
+==================================================================================
+The apps collect nothing of their own; see the [privacy policy](PRIVACY.md).
