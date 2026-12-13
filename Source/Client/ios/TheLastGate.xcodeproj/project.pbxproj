@@ -382,7 +382,7 @@
 					"-Wno-deprecated-non-prototype",
 					"-Wno-return-type",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.thelastgate.client;
+				PRODUCT_BUNDLE_IDENTIFIER = com.brentcalderoni.tlgclient;
 				PRODUCT_NAME = TheLastGate;
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = "TheLastGate/TheLastGate-Bridging-Header.h";
@@ -559,7 +559,7 @@
 					"-Wno-deprecated-non-prototype",
 					"-Wno-return-type",
 				);
-				PRODUCT_BUNDLE_IDENTIFIER = com.thelastgate.client;
+				PRODUCT_BUNDLE_IDENTIFIER = com.brentcalderoni.tlgclient;
 				PRODUCT_NAME = TheLastGate;
 				SDKROOT = iphoneos;
 				SWIFT_OBJC_BRIDGING_HEADER = "TheLastGate/TheLastGate-Bridging-Header.h";
