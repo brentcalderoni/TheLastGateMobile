@@ -1304,6 +1304,300 @@ static int fight_log(const char *text)
 	return 1;
 }
 
+/* ------------------------------------------------------------ the casino (Casino panel) */
+
+// The casino's games (Server/talk.c: casino_play, casino_hroll, casino_seyes, casino_bjack) are
+// played by talking to the dealer: "play blackjack", "hit", "stand" ... and it answers in chat.
+// The server sends nothing else about them, so the table is read from those lines here and the
+// apps' Casino panel draws it; its buttons say the words (ui_casino). The lines stay in the chat.
+// A game ends with the server's casino_clear(): "You have N tokens."
+
+// what the dealer's "Will you ...?" line offers (the apps' buttons)
+#define CA_HIGH		1
+#define CA_LOW		2
+#define CA_PAYOUT	4
+#define CA_ROLL		8
+#define CA_END		16
+#define CA_HIT		32
+#define CA_STAND	64
+#define CA_DOUBLE	128
+
+#define CS_BUSY		2500	// after a button, the others wait this long for the dealer's answer (ms)
+
+static struct casino {
+	int game;		// on the table (or played last): 1 High Roller, 2 Snake Eyes, 3 Blackjack, 0 none yet
+	int live;		// a game is going
+	int seq;		// counts games started: the apps open the panel when it changes
+	int acts;		// CA_*: what the dealer asks for now
+	int cost;		// what a game costs today (paid or asked for), 0 not known yet
+	int result;		// how the last game ended: 0 not yet, 1 won, 2 lost, 3 money back
+	int won;		// tokens it paid out
+	char said[100];		// the dealer's last word on it ("Good guess!", "Ace! Your turn ends with 0.")
+	int mood;		// that line: 0 neutral, 1 good for you, 2 bad
+	int staked;		// tokens on the table (a double down doubles it)
+	unsigned int busy;	// a button was pressed then (GetTickCount), 0 none waiting
+	int asked;		// that button: 1 the dealer, 2 Kaiba (tokens)
+	// High Roller: the dealer's three dice, their total, your guess on the one before, the pot, the next multiplier (tenths)
+	int dice[3],roll,prev,guess,pot,mult;
+	// Snake Eyes: scores, your turn so far, your last dice, the dealer's last turn (up to three rolls)
+	int you,dealer,turn,mine[2],dl[6],dln;
+	// Blackjack: the hands as shown ("A", "10", "K"; "" face down), your total, the next line is 1 the dealer's cards, 2 yours
+	char pc[9][3],dc[9][3];
+	int pn,dn,ptot,dtot,hand;
+} cs;
+
+static void cs_say(const char *text,int mood)
+{
+	strncpy(cs.said,text,sizeof(cs.said)-1);
+	cs.said[sizeof(cs.said)-1]=0;
+	while (cs.said[0]==' ') memmove(cs.said,cs.said+1,strlen(cs.said));
+	cs.mood=mood;
+}
+
+// a new game: the table cleared
+static void cs_begin(int game)
+{
+	int seq=cs.seq,cost=cs.cost;
+
+	memset(&cs,0,sizeof(cs));
+	cs.seq=seq+1; cs.cost=cost;
+	cs.game=game; cs.live=1;
+}
+
+// sscanf with the whole pattern matched (sscanf stops counting at the last number: "You have 3
+// tokens" would match "You have 3 seconds")
+static int cs_scan(const char *text,const char *fmt,int *a)
+{
+	int k=0;
+	char f[64];
+
+	snprintf(f,sizeof(f),"%s%%n",fmt);
+	return sscanf(text,f,a,&k)==1 && k>0;
+}
+
+// " [A ] [10] [><]": the cards in a hand ("" a card face down)
+static int cs_cards(const char *text,char cards[9][3])
+{
+	const char *p=text,*e;
+	int n=0,i,k;
+
+	while (n<9 && (p=strchr(p,'[')) && (e=strchr(p,']'))) {
+		for (i=1,k=0; p+i<e && k<2; i++) if (p[i]!=' ' && p[i]!='>' && p[i]!='<') cards[n][k++]=p[i];
+		cards[n][k]=0;
+		n++; p=e+1;
+	}
+	return n;
+}
+
+// what a card is worth (an ace 11), 0 face down
+static int cs_card_value(const char *c)
+{
+	if (!c[0]) return 0;
+	if (c[0]=='A') return 11;
+	if (c[0]=='J' || c[0]=='Q' || c[0]=='K') return 10;
+	return atoi(c);
+}
+
+static int cs_log(const char *text,int font)
+{
+	static const char *good[]={ "Good guess!","You cashed out. Congrats!","The pot grew so large","You beat the dealer! You win!",
+		"The dealer busts! You win!","You got a Blackjack!","Snake Eyes! Dealer's score","Ace! Dealer's turn",NULL };
+	static const char *bad[]={ "Bad luck! You lose","The dealer beat you. You lose","You bust. You lose","Snake Eyes! Your score",
+		"Ace! Your turn","You stopped playing","You may only double-down",NULL };
+	static const char *even[]={ "It's a draw.","Looks like you both got a Blackjack.","Seems an error occured.",NULL };
+	const char *p;
+	int a,b,c,d,n;
+	char who[128];
+
+	// the dealer talking (do_sayx: 'Name: "..."'): to you only when it names you
+	if ((p=strstr(text,": \"")) && pl.name[0]) {
+		snprintf(who,sizeof(who),"I'm sorry %s, but it looks like you can't afford that.",pl.name);
+		if (strstr(p,who)) { cs.busy=0; cs_say("Not enough gold for those tokens.",2); return 0; }
+		snprintf(who,sizeof(who),"Sorry %s,",pl.name);
+		if (!strstr(p,who)) return 0;
+		if ((p=strstr(text,"You will need ")) && cs_scan(p,"You will need %d to play today",&a)) {
+			cs.cost=a; cs.busy=0;
+			cs_say("Not enough tokens for a game today.",2);
+		} else if ((p=strstr(text,"busy with a game of "))) {	// one going that the panel missed
+			p+=strlen("busy with a game of ");
+			cs.game=starts(p,"High") ? 1 : starts(p,"Snake") ? 2 : starts(p,"Black") ? 3 : cs.game;
+			cs.live=1; cs.busy=0;
+			cs_say("A game is still going: play on, or stop it.",0);
+		}
+		return 0;
+	}
+
+	if (sscanf(text,"You paid %d tokens. You now have %d",&a,&b)==2) { cs_begin(cs.game); cs.cost=cs.staked=a; return 0; }
+	// Kaiba's tokens (answer_tokens)
+	if (sscanf(text,"You got %d tokens. You now have %d",&a,&b)==2) { cs.busy=0; snprintf(who,sizeof(who),"Bought %d tokens.",a); cs_say(who,1); return 0; }
+	if (!cs.live) return 0;
+
+	cs.busy=0;
+	if (cs_scan(text,"You got %d tokens.",&a)) { cs.won=a; return 0; }
+	if (cs_scan(text,"You have %d tokens.",&a)) {	// the game is over
+		cs.live=0; cs.acts=0;
+		cs.result=!cs.won ? 2 : cs.won<=cs.staked ? 3 : 1;
+		return 0;
+	}
+	if (cs_scan(text,"You doubled-down with an additional %d tokens.",&a)) { cs.staked+=a; return 0; }
+	if (starts(text,"Will you ")) {
+		cs.acts=(strstr(text,"HIGH") ? CA_HIGH : 0) | (strstr(text,"LOW") ? CA_LOW : 0) | (strstr(text,"PAYOUT") ? CA_PAYOUT : 0) |
+			(strstr(text,"ROLL") ? CA_ROLL : 0) | (strstr(text,"END") ? CA_END : 0) | (strstr(text,"HIT") ? CA_HIT : 0) |
+			(strstr(text,"STAND") ? CA_STAND : 0) | (strstr(text,"DOUBLE") ? CA_DOUBLE : 0);
+		return 0;
+	}
+	for (n=0; good[n]; n++) if (starts(text,good[n])) { cs_say(text,1); break; }
+	for (n=0; bad[n]; n++) if (starts(text,bad[n])) { cs_say(text,2); break; }
+	for (n=0; even[n]; n++) if (starts(text,even[n])) { cs_say(text,0); break; }
+	if (starts(text,"Ace! Your") || starts(text,"Snake Eyes! Your")) cs.turn=0;
+
+	// High Roller
+	if (sscanf(text," The dealer rolled: %d + %d + %d = %d",&a,&b,&c,&d)==4) {
+		cs.game=1; cs.dice[0]=a; cs.dice[1]=b; cs.dice[2]=c; cs.roll=d;
+		return 0;
+	}
+	if ((p=strstr(text,"You wagered:"))) {
+		if (sscanf(p,"You wagered: HIGHER than %d",&a)==1) { cs.prev=a; cs.guess=1; }
+		else if (sscanf(p,"You wagered: LOWER than %d",&a)==1) { cs.prev=a; cs.guess=2; }
+		return 0;
+	}
+	if (sscanf(text," Current pot: %d",&a)==1) { cs.pot=a; return 0; }
+	if (sscanf(text," Next win is worth: %d.%dx",&a,&b)==2) { cs.mult=a*10+b; return 0; }
+
+	// Snake Eyes
+	if (sscanf(text," You rolled: %d + %d",&a,&b)==2) { cs.game=2; cs.mine[0]=a; cs.mine[1]=b; cs.dln=0; return 0; }
+	if (sscanf(text," Turn Total: = %d",&a)==1) { cs.turn=a; return 0; }
+	if (sscanf(text,"Dealer rolled: %d + %d",&a,&b)==2) {
+		if (cs.dln<6) { cs.dl[cs.dln++]=a; cs.dl[cs.dln++]=b; }
+		return 0;
+	}
+	if (sscanf(text," Your Score: %d",&a)==1) { cs.you=a; return 0; }
+	if (sscanf(text," Dealer Score: %d",&a)==1) { cs.dealer=a; return 0; }
+
+	// Blackjack: "Dealer's Hand:", its cards, "TOTAL: n", "Your Hand:", yours, "TOTAL: n"
+	if (starts(text,"Dealer's Hand:")) { cs.game=3; cs.hand=1; return 0; }
+	if (starts(text,"Your Hand:")) { cs.hand=2; return 0; }
+	if (cs.hand && strchr(text,'[')) {
+		if (cs.hand==1) cs.dn=cs_cards(text,cs.dc);
+		else cs.pn=cs_cards(text,cs.pc);
+		return 0;
+	}
+	if (cs.hand && (p=strstr(text,"TOTAL:")) && sscanf(p,"TOTAL: %d",&a)==1) {
+		if (cs.hand==1) {	// the server's total for a hand with a card face down is off (an ace counts 1): added up here
+			for (n=b=c=d=0; n<cs.dn; n++) { b+=cs_card_value(cs.dc[n]); if (cs.dc[n][0]=='A') c++; if (!cs.dc[n][0]) d=1; }
+			while (b>21 && c--) b-=10;
+			cs.dtot=d ? b : a;
+		} else cs.ptot=a;
+		cs.hand=0;
+		return 0;
+	}
+	return 0;
+}
+
+// A Casino panel button: says the words to the dealer (to Kaiba, for tokens). 0: the panel
+// put away the dealer's last word
+EMSCRIPTEN_KEEPALIVE void ui_casino(int what)
+{
+	static char buf[64];
+	const char *s=NULL;
+
+	switch (what) {
+	case 1: s="play highroller?"; break;
+	case 2: s="play snakeeyes?"; break;
+	case 3: s="play blackjack?"; break;
+	case 10: s="high!"; break;
+	case 11: s="low!"; break;
+	case 12: s="payout!"; break;
+	case 20: s="roll!"; break;
+	case 21: s="end turn!"; cs.turn=0; break;
+	case 30: s="hit!"; break;
+	case 31: s="stand!"; break;
+	case 32: s="double down!"; break;
+	case 40: s="stop!"; break;
+	case 50: s="buy ten?"; break;
+	case 51: s="buy hundred?"; break;
+	case 52: s="buy thousand?"; break;
+	case 0: cs.said[0]=0; return;	// the panel closed the message
+	}
+	if (!s) return;
+	if (what>=1 && what<=3) { cs.game=what; cs.result=0; }
+	if (what==20 || what==21) cs.dln=0;
+	cs.acts=0;	// until the dealer asks again
+	cs.said[0]=0;
+	cs.busy=GetTickCount();
+	cs.asked=what>=50 ? 2 : 1;
+	memset(buf,0,sizeof(buf));
+	strcpy(buf,s);
+	say(buf);
+}
+
+// The move the odds favour (the apps light its button): CA_* and why, in a few words
+static int cs_tip(char *why,int size)
+{
+	int n,up=0,hard=0,aces=0,soft;
+	char card[12];
+
+	why[0]=0;
+	if (!cs.live || !cs.acts || cs.busy) return 0;
+	if (cs.game==1 && cs.roll) {	// three dice: 10.5 is the middle
+		snprintf(why,size,"After a %d the next roll is likely %s",cs.roll,cs.roll<=10 ? "higher" : "lower");
+		return cs.roll<=10 ? CA_HIGH : CA_LOW;
+	}
+	if (cs.game==2) {	// bank around 20, or when it wins
+		if (cs.you+cs.turn>=100) { snprintf(why,size,"End your turn: %d wins",cs.you+cs.turn); return CA_END; }
+		if (cs.turn>=20) { snprintf(why,size,"Bank the %d you have",cs.turn); return CA_END; }
+		snprintf(why,size,"Keep rolling until about 20");
+		return CA_ROLL;
+	}
+	if (cs.game==3 && cs.pn) {	// basic strategy against the dealer's open card (stands on 17)
+		for (n=0; n<cs.dn && !up; n++) up=cs_card_value(cs.dc[n]);
+		for (n=0; n<cs.pn; n++) { int v=cs_card_value(cs.pc[n]); if (v==11) { aces++; v=1; } hard+=v; }
+		soft=aces && hard+10<=21;
+		if (up==11) strcpy(card,"an ace"); else snprintf(card,sizeof(card),up==8 ? "an %d" : "a %d",up);
+		if ((cs.acts&CA_DOUBLE) && (cs.ptot==11 || (cs.ptot==10 && up<10) || (cs.ptot==9 && up>=3 && up<=6))) {
+			snprintf(why,size,"Double down: %d against %s",cs.ptot,card);
+			return CA_DOUBLE;
+		}
+		if (soft ? cs.ptot>=18 : cs.ptot>=17 || (cs.ptot>=13 && up<=6) || (cs.ptot==12 && up>=4 && up<=6)) {
+			snprintf(why,size,"Stand: %s%d against %s",soft ? "soft " : "",cs.ptot,card);
+			return CA_STAND;
+		}
+		snprintf(why,size,"Hit: %s%d against %s",soft ? "soft " : "",cs.ptot,card);
+		return CA_HIT;
+	}
+	return 0;
+}
+
+// "casino":{"seq":games started,"game","live","acts","cost","result","won","said","mood","busy",
+//  "hr":[d1,d2,d3,roll,prev,guess,pot,mult],"se":[you,dealer,turn,mine1,mine2,[dealer's rolls]],
+//  "bj":[[your cards],[dealer's cards],your total,dealer's total],"tokens","tip":[CA_* the odds favour,why]}
+static void put_casino(void)
+{
+	int n;
+
+	if (cs.busy && (int)(GetTickCount()-cs.busy)>CS_BUSY) {	// no answer: out of earshot
+		cs.busy=0;
+		cs_say(cs.asked==2 ? "No answer. Stand next to Kaiba to buy tokens." : "No answer. Stand next to Yugi, the dealer.",2);
+	}
+	put("\"casino\":{\"seq\":%d,\"game\":%d,\"live\":%d,\"acts\":%d,\"cost\":%d,\"result\":%d,\"won\":%d,\"said\":",
+	    cs.seq,cs.game,cs.live,cs.acts,cs.cost,cs.result,cs.won);
+	put_str(cs.said);
+	put(",\"mood\":%d,\"busy\":%d,\"tokens\":%d,",cs.mood,cs.busy!=0,pl.tokens);
+	put("\"hr\":[%d,%d,%d,%d,%d,%d,%d,%d],",cs.dice[0],cs.dice[1],cs.dice[2],cs.roll,cs.prev,cs.guess,cs.pot,cs.mult);
+	put("\"se\":[%d,%d,%d,%d,%d,[",cs.you,cs.dealer,cs.turn,cs.mine[0],cs.mine[1]);
+	for (n=0; n<cs.dln; n++) put("%s%d",n?",":"",cs.dl[n]);
+	put("]],\"bj\":[[");
+	for (n=0; n<cs.pn; n++) { put("%s",n?",":""); put_str(cs.pc[n]); }
+	put("],[");
+	for (n=0; n<cs.dn; n++) { put("%s",n?",":""); put_str(cs.dc[n]); }
+	put("],%d,%d],",cs.ptot,cs.dtot);
+	{
+		char why[80];
+		n=cs_tip(why,sizeof(why));
+		put("\"tip\":[%d,",n); put_str(why); put("]},");
+	}
+}
+
 int mobile_log_hook(const char *text,int font)
 {
 	int a,b,c;
@@ -1312,6 +1606,7 @@ int mobile_log_hook(const char *text,int font)
 	if (fight_log(text)) return 1;	// the login read of /fightback and /spellignore
 
 	if (starts(text,"You lost your focus")) macro_lost_focus();	// a respell macro casts that buff again
+	cs_log(text,font);
 
 	// experience: shown floating over the player's head instead of in the chat
 	if (sscanf(text,"You get %d experience points",&a)==1 || sscanf(text,"You got %d experience points",&a)==1) {
@@ -1436,6 +1731,7 @@ EMSCRIPTEN_KEEPALIVE const char *ui_state(void)
 	put("\"quests\":[%d,%d],",quest_state,quest_seq);
 	put("\"poles\":[%d,%d],",pole_state,pole_seq);
 	put("\"bsos\":[%d,%d],",pl.bs_points,pl.os_points);	// Black Stronghold and contract points
+	put_casino();
 	// what a spell button would take now (inter.c's assign: last_skill), as a
 	// button's skill number and name; the app keeps its extra buttons itself
 	if (last_skill>=0 && last_skill<60 && skilltab) {

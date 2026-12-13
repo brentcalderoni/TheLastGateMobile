@@ -37,6 +37,8 @@ object Native {
 	/** the quest guide's arrow to a world tile: {"d": tiles, "a": degrees clockwise from up on the screen} */
 	@JvmStatic external fun uiGuide(x: Int, y: Int): String?
 	@JvmStatic external fun uiSay(text: String)
+	/** a Casino panel button (mobile_ui.c ui_casino): says the words to the dealer */
+	@JvmStatic external fun uiCasino(what: Int)
 	@JvmStatic external fun uiMacro(who: Int, unselect: Int, skills: String)
 	@JvmStatic external fun uiBuffgear(on: Int, sets: String)
 	@JvmStatic external fun uiBuffgearLearn()

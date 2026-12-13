@@ -81,6 +81,7 @@
 	function q(op, a, b, c) { if (M._ui_queue) M._ui_queue(op, a | 0, b | 0, c | 0); soon(); }
 	function soon() { setTimeout(poll, 70); }
 	function say(text) { if (text && M.ccall) M.ccall('mobile_type', null, ['string'], [text]); }	// as typed into the chat line
+	function casino(v) { if (M.ccall) M.ccall('ui_casino', null, ['number'], [v]); soon(); }	// mobile_ui.c ui_casino: says the words to the dealer
 	function sayAloud(text) { if (text && M.ccall) M.ccall('ui_say', null, ['string'], [text]); soon(); }	// straight to the server
 
 	/* ---------------- sprites -> images ---------------- */
@@ -562,7 +563,7 @@
 
 	/* ================================================================ panels */
 
-	// the panels open, in the order they opened: 'bag', 'hero', 'settings', 'guide', 'shop', 'note', 'wps', 'tree'.
+	// the panels open, in the order they opened: 'bag', 'hero', 'settings', 'guide', 'shop', 'note', 'wps', 'tree', 'casino'.
 	// Any number can be open; one closes only with its ✕ (or when the game closes its window)
 	var opened = [];
 	var heroTab = 0, spellPage = 0, assign = null, editMacro = -1, gameSwitch = false;
@@ -1550,6 +1551,7 @@
 			case 'sort': sayAloud('/sort'); break;
 			case 'swap': q(A.GEARSWAP); break;
 			case 'guide': openSheet('guide'); break;
+			case 'casino': openSheet('casino'); break;
 			case 'trash': confirmTrash(); break;
 			case 'take':
 				var r = b.getBoundingClientRect();
@@ -1572,7 +1574,7 @@
 		if (!wide || !st) return;
 		var pf = cfg.packFolded, gf = cfg.gearFolded;
 		var h = '<header>' + dockBtn('🎒 Backpack' + (pf ? ' ▸' : ''), 'pack', { on: !pf, title: pf ? 'Show the backpack' : 'Fold the backpack away' }) +
-			'<span class="grow"></span>' + goldLine() +
+			'<span class="grow"></span>' + goldLine() + (casinoShown() ? dockBtn('🎟️ ' + num(st.casino.tokens), 'casino', { on: isOpen('casino'), title: 'Casino tokens: open the Casino' }) : '') +
 			(st.citem ? dockBtn('🗑️', 'trash', { danger: true, title: 'Destroy the item in your hand' }) : '') +
 			dockBtn('↕ Sort', 'sort', { title: 'Sort the backpack' }) + dockBtn('💰 Take', 'take', { title: 'Take gold in hand' }) + '</header>';
 		if (!pf) h += '<div class="dinv">' + st.inv.map(function (it, i) { return tile(it[0], { what: 'inv', i: i, stack: it[1], locked: it[2] }); }).join('') + '</div>';
@@ -1872,6 +1874,14 @@
 			case 'update': q(A.UPDATE); break;
 			case 'tree': q(A.TREE, st.tpts[0] > 0 || st.tpts[2] === 0 ? 1 : 2); break;
 			case 'ttab': q(A.TREE, v); break;
+			case 'casino': openSheet('casino'); break;
+			case 'cs': casino(v); break;
+			case 'csstop':
+				menu(null, null, 'Stop this game? Your ' + num(st.casino.cost) + ' tokens are lost.', [
+					{ icon: '✋', label: 'Stop and lose them', danger: true, act: function () { casino(40); } },
+					{ icon: '↩︎', label: 'Keep playing', act: function () {} }
+				]);
+				break;
 			case 'tnode': treePick = [st.tree.which, v]; renderAll(); break;
 			case 'talloc': q(A.TREEDO, v, TRA.ALLOCATE); break;
 			case 'tdealloc':
@@ -2034,6 +2044,7 @@
 	function bagHTML() {
 		var h = '<div class="row">' + goldLine() + '<span class="grow"></span><span class="dim">Take</span>' +
 			btn('100', 'gold', 2) + btn('1,000', 'gold', 1) + btn('10,000', 'gold', 0) + '</div>';
+		if (casinoShown()) h += '<div class="row"><span class="gold">🎟️ ' + num(st.casino.tokens) + ' <span class="dim small">casino tokens</span></span><span class="grow"></span>' + btn('🎰 Casino', 'casino') + '</div>';
 		h += sec('Equipment', btn('📖 Guide', 'guide', null, { title: 'Gear Guide: what each weapon, armor, belt, ring and tarot card needs and gives' }) +
 			btn('⇄ Swap set', 'swap', null, { title: 'Swap to your other gear set (Insert)' })) + gearGrid();
 		h += sec(st.citem ? 'Backpack — click a slot to put down what you hold' : 'Backpack — click to use · right click to look · Shift-click to take in hand',
@@ -2554,6 +2565,90 @@
 		return h + '</div>';
 	}
 
+
+	// The casino (mobile_ui.c put_casino): the games are played by talking to Yugi, the dealer, and
+	// this panel's buttons say the words; the table is read back from what the dealer says in chat.
+	// acts / tip: CA_* bits, what the dealer asks for now and the move the odds favour.
+	var CA = { HIGH: 1, LOW: 2, PAYOUT: 4, ROLL: 8, END: 16, HIT: 32, STAND: 64, DOUBLE: 128 };
+	var CS_GAMES = [
+		[1, '🎲 High Roller', 'Three dice. Guess if the next roll is higher or lower; each right guess grows the pot. Cash out when you like.'],
+		[2, '🐍 Snake Eyes', 'Roll two dice and add them up; a 1 ends your turn with nothing, two 1s wipe your score. First to 100 wins 5×.'],
+		[3, '🃏 Blackjack', 'Get closer to 21 than the dealer (who stands on 17). A win pays 3×, a blackjack 5×.']
+	];
+	var DIE = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
+	function casinoShown() { return !!(st && st.casino && (st.casino.tokens > 0 || st.casino.seq > 0)); }
+	function csCards(cards) {
+		return '<div class="cscards">' + (cards.length ? cards.map(function (c) {
+			return c ? '<span class="cscard' + (/[AJQK]/.test(c) ? ' face' : '') + '">' + esc(c) + '</span>' : '<span class="cscard down"></span>';
+		}).join('') : '<span class="dim">—</span>') + '</div>';
+	}
+	function csBar(label, v) {
+		return '<div class="csbar"><span>' + label + '</span><div class="track"><i style="width:' + Math.min(100, v) + '%"></i></div><b>' + v + '</b></div>';
+	}
+	function casinoHTML() {
+		var c = st.casino;
+		if (!c) return '';
+		var cost = c.cost || 10, busy = c.busy, acts = c.acts, tip = c.tip[0];
+		function act(label, bit, v, o) {
+			o = o || {};
+			return (acts & bit) ? btn(label, 'cs', v, { pri: tip === bit, dis: busy, title: o.title }) : '';
+		}
+		var h = '<div class="row"><span class="gold">🎟️ ' + num(c.tokens) + ' <span class="dim small">tokens</span></span><span class="grow"></span>' +
+			'<span class="dim small">A game: ' + num(cost) + ' tokens</span></div>';
+		if (c.said) h += '<p class="cssaid ' + (c.mood === 1 ? 'good' : c.mood === 2 ? 'bad' : '') + '">' + esc(c.said) + '</p>';
+
+		if (c.live || c.result) {
+			var g = CS_GAMES[c.game - 1];
+			h += '<div class="cstable">' + (g ? '<h3>' + g[1] + '</h3>' : '');
+			if (c.game === 1) {
+				var hr = c.hr;
+				h += '<div class="dice">' + (hr[3] ? DIE[hr[0]] + DIE[hr[1]] + DIE[hr[2]] + '<b>' + hr[3] + '</b>' : '<span class="dim">…</span>') + '</div>';
+				if (hr[5]) h += '<p class="center dim small">You said ' + (hr[5] === 1 ? 'higher' : 'lower') + ' than ' + hr[4] + '</p>';
+				h += '<div class="row center"><span>Pot <b class="acc">' + num(hr[6]) + '</b></span>' +
+					(hr[7] ? '<span class="dim">· next win ×' + (hr[7] / 10).toFixed(1) + '</span>' : '') + '</div>';
+				if (c.live) h += '<div class="row center wrap csacts">' + act('⬆ Higher', CA.HIGH, 10) + act('⬇ Lower', CA.LOW, 11) +
+					act('💰 Cash out ' + num(hr[6]), CA.PAYOUT, 12) + '</div>';
+			} else if (c.game === 2) {
+				var se = c.se;
+				h += csBar('You', se[0]) + csBar('Dealer', se[1]);
+				h += '<div class="row center"><span class="dice">' + (se[3] ? DIE[se[3]] + DIE[se[4]] : '') + '</span>' +
+					'<span>This turn <b class="acc">' + se[2] + '</b></span></div>';
+				if (se[5].length) {
+					var d = [];
+					for (var i = 0; i + 1 < se[5].length; i += 2) d.push(DIE[se[5][i]] + DIE[se[5][i + 1]]);
+					h += '<p class="center dim small">Dealer rolled ' + d.join(' · ') + '</p>';
+				}
+				if (c.live) h += '<div class="row center wrap csacts">' + act('🎲 Roll', CA.ROLL, 20) + act('✋ End turn' + (se[2] ? ' (+' + se[2] + ')' : ''), CA.END, 21) + '</div>';
+			} else if (c.game === 3) {
+				var bj = c.bj;
+				h += '<div class="cshand"><span class="dim">Dealer</span>' + csCards(bj[1]) + '<b>' + (bj[3] || '') + '</b></div>';
+				h += '<div class="cshand"><span class="dim">You</span>' + csCards(bj[0]) + '<b class="acc">' + (bj[2] || '') + '</b></div>';
+				if (c.live) h += '<div class="row center wrap csacts">' + act('Hit', CA.HIT, 30) + act('Stand', CA.STAND, 31) +
+					act('Double down', CA.DOUBLE, 32, { title: 'Double your bet, take one more card and stand' }) + '</div>';
+			}
+			if (c.live && c.tip[1]) h += '<p class="center dim small">💡 ' + esc(c.tip[1]) + '</p>';
+			if (!c.live) h += '<p class="center csres ' + (c.result === 1 ? 'good' : c.result === 2 ? 'bad' : '') + '">' +
+				(c.result === 1 ? 'You won ' + num(c.won) + ' tokens' : c.result === 3 ? 'Your ' + num(c.won) + ' tokens back' : 'No win this time') + '</p>';
+			else h += '<div class="row center">' + btn('Stop', 'csstop', null, { danger: true, dis: busy, title: 'Leave the game: the tokens on the table are lost' }) + '</div>';
+			if (c.live && busy && !acts) h += '<p class="center dim small">The dealer…</p>';
+			h += '</div>';
+		}
+
+		if (!c.live) {
+			h += sec(c.result ? 'Play again' : 'Games — stand by Yugi, the dealer');
+			CS_GAMES.forEach(function (g) {
+				h += '<div class="csgame"><div class="grow"><b>' + g[1] + '</b><small class="dim">' + g[2] + '</small></div>' +
+					btn('Play', 'cs', g[0], { pri: c.result && c.game === g[0], dis: busy || c.tokens < cost }) + '</div>';
+			});
+			if (c.tokens < cost) h += '<p class="dim small">You need ' + num(cost) + ' tokens a game (30 at a new moon, 40 at a full moon; the prizes grow with it).</p>';
+		}
+		h += sec('Buy tokens from Kaiba — 10G each');
+		h += '<div class="row wrap">' + [[10, 50], [100, 51], [1000, 52]].map(function (b) {
+			return btn(num(b[0]) + ' · ' + num(b[0] * 10) + 'G', 'cs', b[1], { dis: busy || st.gold < b[0] * 1000 });
+		}).join('') + '</div>';
+		return h;
+	}
+
 	function toggleRow(label, a, v, on, title) {
 		return '<button class="tog' + (on ? ' on' : '') + '" data-a="' + a + '"' + (v != null ? ' data-v="' + v + '"' : '') + (title ? ' title="' + esc(title) + '"' : '') + '><span>' + label + '</span><i></i></button>';
 	}
@@ -2634,6 +2729,7 @@
 		case 'guide': return 'Gear Guide';
 		case 'wps': return 'Waypoints';
 		case 'tree': return st.tree && st.tree.which === 2 ? 'Contract Tree' : 'Skill Tree';
+		case 'casino': return 'Casino';
 		case 'note': return { 2: 'Welcome', 3: 'Tutorial', 4: 'Book' }[st.note && st.note.kind] || 'News';
 		case 'shop': var sh = st.shp; return sh ? (sh.name || (sh.kind === 4 ? 'Blacksmith' : sh.kind === 3 ? 'Depot' : sh.kind === 2 ? 'Loot' : 'Shop')) : 'Shop';
 		}
@@ -2669,7 +2765,7 @@
 		// always focused while dragged, Safari: so the drag itself counts too)
 		if ((sliding && sheet === 'settings') || (ae && body.contains(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'SELECT'))) return;
 		setHTML(s.querySelector('h2'), esc(sheetTitle(sheet)));
-		var h = { bag: bagHTML, hero: heroHTML, settings: settingsHTML, guide: guideHTML, shop: shopHTML, note: noteHTML, wps: wpsHTML, tree: treeHTML }[sheet]();
+		var h = { bag: bagHTML, hero: heroHTML, settings: settingsHTML, guide: guideHTML, shop: shopHTML, note: noteHTML, wps: wpsHTML, tree: treeHTML, casino: casinoHTML }[sheet]();
 		var top = sheet + (sheet === 'note' && st.note ? st.note.kind + '.' + st.note.nr + '.' + st.note.page : '') + (sheet === 'hero' ? heroTab : '') + (sheet === 'guide' ? guideTopic().cmd : '');
 		setHTML(body, h);
 		if (body._top !== top) { body._top = top; body.scrollTop = 0; }
@@ -2957,7 +3053,7 @@
 		layoutSoon();
 	}
 
-	var lookSeen = null, shopWas = false, noteWas = false, wpsWas = false, treeWas = false, dockT = 0;
+	var lookSeen = null, shopWas = false, noteWas = false, wpsWas = false, treeWas = false, casinoSeq = -1, dockT = 0;
 	function poll() {
 		if (!root || root.classList.contains('hidden') || !M.ccall) return;
 		var j = cstr('ui_state');
@@ -3004,6 +3100,9 @@
 		if (shopOpen && !shopWas) now.push('shop');
 		if (wpsOpen && !wpsWas) now.push('wps');
 		if (treeOpen && !treeWas) now.push('tree');
+		// a casino game started (from the panel or typed in the chat): its table
+		if (st.casino && casinoSeq >= 0 && st.casino.seq !== casinoSeq && !isOpen('casino')) now.push('casino');
+		if (st.casino) casinoSeq = st.casino.seq;
 		if (noteOpen && !noteWas) now.push('note');
 		shopWas = shopOpen; noteWas = noteOpen; wpsWas = wpsOpen; treeWas = treeOpen;
 		gameSwitch = true;

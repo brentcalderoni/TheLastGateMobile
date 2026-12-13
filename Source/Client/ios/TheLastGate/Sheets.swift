@@ -43,6 +43,8 @@ struct SheetHost: View {
 						if let w = st.waypoints { WaypointSheet(list: w).scrollDisabled(m.radial != nil) } else { Spacer() }
 					case .tree:
 						if let t = st.tree { SkillTreeSheet(st: st, tree: t).scrollDisabled(m.radial != nil) } else { Spacer() }
+					case .casino:
+						if let c = st.casino { CasinoSheet(st: st, c: c).scrollDisabled(m.radial != nil) } else { Spacer() }
 					case .settings: SettingsSheet(st: st)
 					case .guide: GuideSheet(st: st)
 					}
@@ -80,6 +82,7 @@ struct SheetHost: View {
 			}
 		case .wps: return "Waypoints"
 		case .tree: return st.tree?.which == 2 ? "Contract Tree" : "Skill Tree"
+		case .casino: return "Casino"
 		case .settings: return "Settings"
 		case .guide: return "Gear Guide"
 		}
@@ -163,6 +166,9 @@ struct BagSheet: View {
 			foldButton("🎒 Backpack", folded: $packFolded)
 			Spacer(minLength: 4)
 			gold
+			if casinoShown {
+				dockButton("🎟️ \(st.casino?.tokens.formatted() ?? "0")") { m.toggleSheet(.casino) }.accessibilityLabel("Casino tokens: open the Casino")
+			}
 			if st.citem != 0 {	// in the header, so holding something doesn't make the bag taller
 				dockButton("🗑️") { confirmTrash(m) }.accessibilityLabel("Destroy item in hand")
 			}
@@ -257,6 +263,15 @@ struct BagSheet: View {
 						}
 					}
 				}
+				if casinoShown {
+					HStack(spacing: 6) {
+						Text("🎟️ \(st.casino?.tokens.formatted() ?? "0")").font(.system(size: 14, weight: .semibold))
+						Text("casino tokens").font(.system(size: 12)).foregroundColor(Theme.dim)
+						Spacer(minLength: 4)
+						SmallButton(label: "🎰 Casino") { m.toggleSheet(.casino) }
+					}
+					.padding(.top, 4)
+				}
 				HStack {
 					SectionTitle(text: "Equipment")
 					SmallButton(label: "📖 Guide") { m.toggleSheet(.guide) }
@@ -290,6 +305,9 @@ struct BagSheet: View {
 			}
 		}
 	}
+
+	/// casino tokens, or a game played this time: the way to the Casino panel
+	private var casinoShown: Bool { (st.casino?.tokens ?? 0) > 0 || (st.casino?.seq ?? 0) > 0 }
 
 	private var gold: some View {
 		Text("💰 \((st.gold / 100).formatted())G \(st.gold % 100)S").font(.system(size: 14, weight: .semibold)).fixedSize()
@@ -469,6 +487,226 @@ struct WaypointSheet: View {
 		}
 		m.q(.wps, w.nr, 0)
 		Haptics.tap()
+	}
+}
+
+
+// MARK: - casino
+
+/// The casino (Server/talk.c: casino_play ...): its games are played by talking to Yugi, the
+/// dealer, and these buttons say the words (GameModel.casino); the table is read back from what
+/// the dealer says in chat (mobile_ui.c put_casino). The move the odds favour is lit, with why.
+struct CasinoSheet: View {
+	@EnvironmentObject var m: GameModel
+	let st: GameState
+	let c: Casino
+
+	static let games: [(id: Int, name: String, rules: String)] = [
+		(1, "🎲 High Roller", "Three dice. Guess if the next roll is higher or lower; each right guess grows the pot. Cash out when you like."),
+		(2, "🐍 Snake Eyes", "Roll two dice and add them up; a 1 ends your turn with nothing, two 1s wipe your score. First to 100 wins 5×."),
+		(3, "🃏 Blackjack", "Get closer to 21 than the dealer (who stands on 17). A win pays 3×, a blackjack 5×."),
+	]
+	static let die = ["", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅"]
+	static let felt = Color(hex: 0x1a2e21)
+
+	private var cost: Int { c.cost > 0 ? c.cost : 10 }
+
+	var body: some View {
+		ScrollView {
+			VStack(alignment: .leading, spacing: 8) {
+				HStack {
+					Text("🎟️ \(c.tokens.formatted())").font(.system(size: 15, weight: .semibold))
+					Text("tokens").font(.system(size: 12)).foregroundColor(Theme.dim)
+					Spacer()
+					Text("A game: \(cost.formatted()) tokens").font(.system(size: 12)).foregroundColor(Theme.dim)
+				}
+				if !c.said.isEmpty {
+					Text(c.said).font(.system(size: 13))
+						.frame(maxWidth: .infinity, alignment: .leading)
+						.padding(.horizontal, 10).padding(.vertical, 7)
+						.background(RoundedRectangle(cornerRadius: 8).fill(Color(hex: 0x1d1a22)))
+						.overlay(RoundedRectangle(cornerRadius: 8).stroke(c.mood == 1 ? Theme.good : c.mood == 2 ? Theme.bad : Theme.line))
+				}
+				if c.live || c.result != 0 { table }
+				if !c.live { gameList }
+				SectionTitle(text: "Buy tokens from Kaiba — 10G each")
+				HStack(spacing: 6) {
+					ForEach([[10, 50], [100, 51], [1000, 52]], id: \.self) { b in	// [tokens, ui_casino]
+						SmallButton(label: "\(b[0].formatted()) · \((b[0] * 10).formatted())G", enabled: !c.busy && st.gold >= b[0] * 1000) { m.casino(b[1]) }
+					}
+				}
+			}
+		}
+	}
+
+	private func act(_ label: String, _ bit: Int, _ what: Int) -> some View {
+		Group {
+			if c.acts & bit != 0 { SmallButton(label: label, primary: c.tip == bit, enabled: !c.busy) { m.casino(what) } }
+		}
+	}
+
+	private var table: some View {
+		VStack(spacing: 8) {
+			if let g = Self.games.first(where: { $0.id == c.game }) {
+				Text(g.name).font(.custom("Georgia", size: 16)).foregroundColor(Theme.accent)
+			}
+			switch c.game {
+			case 1: highRoller
+			case 2: snakeEyes
+			case 3: blackjack
+			default: EmptyView()
+			}
+			if c.live && !c.tipWhy.isEmpty {
+				Text("💡 " + c.tipWhy).font(.system(size: 12)).foregroundColor(Theme.dim).multilineTextAlignment(.center)
+			}
+			if c.live {
+				if c.busy && c.acts == 0 { Text("The dealer…").font(.system(size: 12)).foregroundColor(Theme.dim) }
+				SmallButton(label: "Stop", enabled: !c.busy) { stop() }
+			} else {
+				Text(c.result == 1 ? "You won \(c.won.formatted()) tokens" : c.result == 3 ? "Your \(c.won.formatted()) tokens back" : "No win this time")
+					.font(.system(size: 16, weight: .bold))
+					.foregroundColor(c.result == 1 ? Theme.good : c.result == 2 ? Theme.bad : Theme.text)
+			}
+		}
+		.frame(maxWidth: .infinity)
+		.padding(12)
+		.background(RoundedRectangle(cornerRadius: 12).fill(Self.felt))
+		.overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line))
+	}
+
+	private var highRoller: some View {
+		VStack(spacing: 6) {
+			HStack(spacing: 6) {
+				if c.roll > 0 {
+					Text(c.dice.map { Self.die[safe: $0] ?? "" }.joined()).font(.system(size: 40))
+					Text("\(c.roll)").font(.system(size: 24, weight: .bold)).foregroundColor(Theme.accent)
+				} else { Text("…").foregroundColor(Theme.dim) }
+			}
+			if c.guess != 0 {
+				Text("You said \(c.guess == 1 ? "higher" : "lower") than \(c.prev)").font(.system(size: 12)).foregroundColor(Theme.dim)
+			}
+			HStack(spacing: 4) {
+				Text("Pot"); Text(c.pot.formatted()).bold().foregroundColor(Theme.accent)
+				if c.mult > 0 { Text("· next win ×\(c.mult / 10).\(c.mult % 10)").foregroundColor(Theme.dim) }
+			}
+			.font(.system(size: 14))
+			if c.live {
+				HStack(spacing: 6) {
+					act("⬆ Higher", Casino.Act.high, 10)
+					act("⬇ Lower", Casino.Act.low, 11)
+					act("💰 Cash out \(c.pot.formatted())", Casino.Act.payout, 12)
+				}
+			}
+		}
+	}
+
+	private func bar(_ label: String, _ v: Int) -> some View {
+		HStack(spacing: 8) {
+			Text(label).font(.system(size: 13)).foregroundColor(Theme.dim).frame(width: 50, alignment: .leading)
+			GeometryReader { g in
+				ZStack(alignment: .leading) {
+					Capsule().fill(Color.black.opacity(0.4))
+					Capsule().fill(Theme.accent).frame(width: g.size.width * CGFloat(min(100, v)) / 100)
+				}
+			}
+			.frame(height: 8)
+			Text("\(v)").font(.system(size: 13, weight: .semibold)).frame(width: 34, alignment: .trailing)
+		}
+	}
+
+	private var snakeEyes: some View {
+		VStack(spacing: 6) {
+			bar("You", c.you)
+			bar("Dealer", c.dealer)
+			HStack(spacing: 10) {
+				if c.mine[0] > 0 { Text(c.mine.map { Self.die[safe: $0] ?? "" }.joined()).font(.system(size: 30)) }
+				HStack(spacing: 4) { Text("This turn"); Text("\(c.turn)").bold().foregroundColor(Theme.accent) }.font(.system(size: 14))
+			}
+			if c.dealerRolls.count >= 2 {
+				let pairs = stride(from: 0, to: c.dealerRolls.count - 1, by: 2).map { (Self.die[safe: c.dealerRolls[$0]] ?? "") + (Self.die[safe: c.dealerRolls[$0 + 1]] ?? "") }
+				Text("Dealer rolled " + pairs.joined(separator: " · ")).font(.system(size: 12)).foregroundColor(Theme.dim)
+			}
+			if c.live {
+				HStack(spacing: 6) {
+					act("🎲 Roll", Casino.Act.roll, 20)
+					act("✋ End turn" + (c.turn > 0 ? " (+\(c.turn))" : ""), Casino.Act.end, 21)
+				}
+			}
+		}
+	}
+
+	private func hand(_ who: String, _ cards: [String], _ total: Int, mine: Bool) -> some View {
+		HStack(spacing: 8) {
+			Text(who).font(.system(size: 13)).foregroundColor(Theme.dim).frame(width: 46, alignment: .leading)
+			if cards.isEmpty { Text("—").foregroundColor(Theme.dim) }
+			HStack(spacing: 4) {
+				ForEach(Array(cards.enumerated()), id: \.offset) { _, card in PlayingCard(rank: card) }
+			}
+			Spacer(minLength: 4)
+			if total > 0 { Text("\(total)").font(.system(size: 18, weight: .bold)).foregroundColor(mine ? Theme.accent : Theme.text) }
+		}
+	}
+
+	private var blackjack: some View {
+		VStack(spacing: 8) {
+			hand("Dealer", c.dealerCards, c.dealerTotal, mine: false)
+			hand("You", c.yourCards, c.yourTotal, mine: true)
+			if c.live {
+				HStack(spacing: 6) {
+					act("Hit", Casino.Act.hit, 30)
+					act("Stand", Casino.Act.stand, 31)
+					act("Double down", Casino.Act.double, 32)
+				}
+			}
+		}
+	}
+
+	private var gameList: some View {
+		VStack(alignment: .leading, spacing: 0) {
+			SectionTitle(text: c.result != 0 ? "Play again" : "Games — stand by Yugi, the dealer")
+			ForEach(Self.games, id: \.id) { g in
+				HStack(spacing: 8) {
+					VStack(alignment: .leading, spacing: 2) {
+						Text(g.name).font(.system(size: 14, weight: .semibold))
+						Text(g.rules).font(.system(size: 12)).foregroundColor(Theme.dim).fixedSize(horizontal: false, vertical: true)
+					}
+					Spacer(minLength: 4)
+					SmallButton(label: "Play", primary: c.result != 0 && c.game == g.id, enabled: !c.busy && c.tokens >= cost) { m.casino(g.id) }
+				}
+				.padding(.vertical, 6)
+				Divider().background(Theme.line.opacity(0.4))
+			}
+			if c.tokens < cost {
+				Text("You need \(cost.formatted()) tokens a game (30 at a new moon, 40 at a full moon; the prizes grow with it).")
+					.font(.system(size: 12)).foregroundColor(Theme.dim).padding(.top, 6)
+			}
+		}
+	}
+
+	private func stop() {
+		m.menu = ContextMenu(title: "Stop this game? Your \(cost.formatted()) tokens are lost.", items: [
+			MenuItem(icon: "✋", label: "Stop and lose them", danger: true) { m.casino(40) },
+			MenuItem(icon: "↩︎", label: "Keep playing") {},
+		])
+	}
+}
+
+/// A card on the casino table: its rank ("" face down: the back)
+private struct PlayingCard: View {
+	let rank: String
+	var body: some View {
+		ZStack {
+			if rank.isEmpty {
+				RoundedRectangle(cornerRadius: 5).fill(Color(hex: 0x5b4d2a))
+					.overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(hex: 0xf2ead6), lineWidth: 2))
+			} else {
+				RoundedRectangle(cornerRadius: 5).fill(Color(hex: 0xf2ead6))
+				Text(rank).font(.custom("Georgia", size: 17).bold())
+					.foregroundColor("AJQK".contains(rank) ? Color(hex: 0x8a2020) : Color(hex: 0x1a1714))
+			}
+		}
+		.frame(width: 30, height: 42)
+		.shadow(color: .black.opacity(0.5), radius: 1.5, y: 1)
 	}
 }
 

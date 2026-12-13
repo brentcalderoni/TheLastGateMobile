@@ -349,6 +349,7 @@ const char *ui_poles(void);
 const char *ui_where(void);
 const char *ui_guide(int x,int y);
 void ui_say(const char *text);
+void ui_casino(int what);
 void ui_macro(int who,int unselect,const char *skills);
 void ui_buffgear(int on,const char *sets);
 void ui_buffgear_learn(void);
@@ -418,6 +419,7 @@ JNI(void,uiQueue)(JNIEnv *env,jclass c,jint op,jint a,jint b,jint d) { (void)env
 #define WITH_STR(js,code) { const char *s=(*env)->GetStringUTFChars(env,js,NULL); if (s) { lock(); code; unlock(); (*env)->ReleaseStringUTFChars(env,js,s); } }
 
 JNI(void,uiSay)(JNIEnv *env,jclass c,jstring text) { (void)c; WITH_STR(text,ui_say(s)); }
+JNI(void,uiCasino)(JNIEnv *env,jclass c,jint what) { (void)env; (void)c; lock(); ui_casino(what); unlock(); }
 JNI(void,uiMacro)(JNIEnv *env,jclass c,jint who,jint unselect,jstring skills) { (void)c; WITH_STR(skills,ui_macro(who,unselect,s)); }
 JNI(void,uiBuffgear)(JNIEnv *env,jclass c,jint on,jstring sets) { (void)c; WITH_STR(sets,ui_buffgear(on,s)); }
 JNI(void,uiBuffgearLearn)(JNIEnv *env,jclass c) { (void)env; (void)c; lock(); ui_buffgear_learn(); unlock(); }

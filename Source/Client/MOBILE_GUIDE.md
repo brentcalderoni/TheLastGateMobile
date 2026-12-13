@@ -134,6 +134,8 @@ Panels slide in from the right. ✕ (or a tap outside, or Android's Back) closes
 ### Bag
 
 * **Gold**, and buttons to take 100 / 1,000 / 10,000 out as coins.
+* **🎟️ Casino tokens** and **🎰 Casino**, once you have tokens (or have played this time). Docked on a tablet
+  held sideways, the 🎟️ count in the bag's header opens it.
 * **Equipment**, laid out like the desktop's, with **📖 Guide** (the Gear Guide) and **⇄ Swap set**.
 * **Backpack**, with **↕ Sort**.
 * **🗑️ Destroy item in hand** (asks first) while you hold something.
@@ -238,6 +240,26 @@ are marked. Pages are remembered; ↻ asks again.
 * Tap a node to read it, then **Allocate** (a point) or **De-allocate · 1000G** (once nothing past it
   is allocated; asks first). Holding a corruptor, **Use held item** corrupts the node (purple).
 * With a contract tree too, **Class** and **Contract** tabs switch between them (a dot: points to spend).
+
+### Casino
+
+The casino's games are played by talking to **Yugi**, the dealer, so stand next to him. The
+**Casino** panel says the words for you ("play blackjack", "hit", "stand"...) and draws the table
+from what he says back. It opens by itself when a game starts, even one you start by typing in chat.
+
+* **High Roller**: the dealer's three dice, the pot and the next win's multiplier. **⬆ Higher**,
+  **⬇ Lower**, **💰 Cash out**.
+* **Snake Eyes**: your score and the dealer's on the way to 100, this turn's total, your dice and the
+  dealer's last rolls. **🎲 Roll**, **✋ End turn**.
+* **Blackjack**: both hands as cards (the dealer's face-down card shows its back) with their totals.
+  **Hit**, **Stand**, **Double down** (when the dealer offers it).
+* Only the moves the dealer offers right now are shown. The one the odds favour is lit, with
+  why underneath (💡).
+* **Stop** leaves a game (asks first: the tokens on the table are lost).
+* When a game ends, the panel shows what you won and offers the games again.
+* **Buy tokens from Kaiba**: 10 / 100 / 1,000 tokens at 10G each (stand next to Kaiba).
+* If nobody answers within a few seconds, the panel says so: you're out of earshot.
+* The casino's lines stay in chat as well.
 
 ### Settings
 

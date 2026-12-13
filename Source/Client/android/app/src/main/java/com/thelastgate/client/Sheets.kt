@@ -204,6 +204,7 @@ fun SheetHost() {
 							Sheet.NOTE -> gs.noteInfo?.let { NoteSheet(it) }
 							Sheet.WPS -> gs.waypoints?.let { WaypointSheet(it) }
 							Sheet.TREE -> gs.tree?.let { SkillTreeSheet(gs, it) }
+							Sheet.CASINO -> gs.casino?.let { CasinoSheet(gs, it) }
 							Sheet.SETTINGS -> SettingsSheet(gs)
 							Sheet.GUIDE -> GuideSheet(gs)
 						}
@@ -239,6 +240,7 @@ private fun sheetTitle(s: Sheet, st: GameState): String = when (s) {
 	}
 	Sheet.WPS -> "Waypoints"
 	Sheet.TREE -> if (st.tree?.which == 2) "Contract Tree" else "Skill Tree"
+	Sheet.CASINO -> "Casino"
 	Sheet.SETTINGS -> "Settings"
 	Sheet.GUIDE -> "Gear Guide"
 }
@@ -402,6 +404,14 @@ private fun BagSheet(st: GameState) {
 				}
 			},
 		)
+		if (casinoShown(st)) {
+			Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+				PanelText("🎟️ ${(st.casino?.tokens ?: 0).formatted()}", 14f, weight = FontWeight.SemiBold)
+				PanelText("casino tokens", 12f, color = Theme.dim)
+				Spacer(Modifier.weight(1f))
+				SmallButton("🎰 Casino") { m.toggleSheet(Sheet.CASINO) }
+			}
+		}
 		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
 			SectionTitle("Equipment", Modifier.weight(1f))
 			SmallButton("📖 Guide") { m.toggleSheet(Sheet.GUIDE) }
@@ -419,6 +429,9 @@ private fun BagSheet(st: GameState) {
 		}
 	}
 }
+
+/** casino tokens, or a game played this time: the way to the Casino panel */
+private fun casinoShown(st: GameState): Boolean = (st.casino?.tokens ?: 0) > 0 || (st.casino?.seq ?: 0) > 0
 
 @Composable
 private fun BagGold(st: GameState) {
@@ -530,6 +543,11 @@ fun BagDock(st: GameState, modifier: Modifier = Modifier) {
 			DockFoldButton("🎒 Backpack", folded) { folded = !folded; Prefs.p.edit().putBoolean("bagDockPackFolded", folded).apply() }
 			Spacer(Modifier.weight(1f))
 			BagGold(st)
+			if (casinoShown(st)) {
+				DockButton("🎟️ ${(st.casino?.tokens ?: 0).formatted()}", Modifier.semantics { contentDescription = "Casino tokens: open the Casino" }) {
+					m.toggleSheet(Sheet.CASINO)
+				}
+			}
 			if (st.citem != 0) {	// in the header, so holding something doesn't make the bag taller
 				DockButton("🗑️", Modifier.semantics { contentDescription = "Destroy item in hand" }) { confirmTrash() }
 			}
@@ -943,6 +961,211 @@ private fun TreeDetails(st: GameState, tree: SkillTree, selected: Int?) {
 			}
 		}
 		if (n.learned && !tree.removable(i)) PanelText("De-allocate the nodes past it first", 11f, color = Theme.dim)
+	}
+}
+
+// ---------------------------------------------------------------- casino
+
+private data class CasinoGame(val id: Int, val name: String, val rules: String)
+
+private val casinoGames = listOf(
+	CasinoGame(1, "🎲 High Roller", "Three dice. Guess if the next roll is higher or lower; each right guess grows the pot. Cash out when you like."),
+	CasinoGame(2, "🐍 Snake Eyes", "Roll two dice and add them up; a 1 ends your turn with nothing, two 1s wipe your score. First to 100 wins 5×."),
+	CasinoGame(3, "🃏 Blackjack", "Get closer to 21 than the dealer (who stands on 17). A win pays 3×, a blackjack 5×."),
+)
+private val casinoDie = listOf("", "⚀", "⚁", "⚂", "⚃", "⚄", "⚅")
+private val casinoFelt = hex(0x1a2e21)
+private fun die(n: Int): String = casinoDie.getOrNull(n) ?: ""
+
+/** The casino (Server/talk.c: casino_play ...): its games are played by talking to Yugi, the
+ *  dealer, and these buttons say the words (GameModel.casino); the table is read back from what
+ *  the dealer says in chat (mobile_ui.c put_casino). The move the odds favour is lit, with why. */
+@Composable
+private fun CasinoSheet(st: GameState, c: Casino) {
+	val m = GameModel
+	val cost = if (c.cost > 0) c.cost else 10
+	Column(
+		Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = m.radial == null),
+		verticalArrangement = Arrangement.spacedBy(8.dp),
+	) {
+		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			PanelText("🎟️ ${c.tokens.formatted()}", 15f, weight = FontWeight.SemiBold)
+			PanelText("tokens", 12f, color = Theme.dim)
+			Spacer(Modifier.weight(1f))
+			PanelText("A game: ${cost.formatted()} tokens", 12f, color = Theme.dim)
+		}
+		if (c.said.isNotEmpty()) {
+			val shape = RoundedCornerShape(8.dp)
+			PanelText(c.said, 13f, Modifier.fillMaxWidth()
+				.background(hex(0x1d1a22), shape)
+				.border(1.dp, if (c.mood == 1) Theme.good else if (c.mood == 2) Theme.bad else Theme.line, shape)
+				.padding(horizontal = 10.dp, vertical = 7.dp))
+		}
+		if (c.live || c.result != 0) CasinoTable(c, cost)
+		if (!c.live) CasinoGames(c, cost)
+		SectionTitle("Buy tokens from Kaiba — 10G each")
+		Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			listOf(10 to 50, 100 to 51, 1000 to 52).forEach { (n, what) ->
+				SmallButton("${n.formatted()} · ${(n * 10).formatted()}G", enabled = !c.busy && st.gold >= n * 1000) { m.casino(what) }
+			}
+		}
+	}
+}
+
+/** a move the dealer asks for now: lit when the odds favour it */
+@Composable
+private fun CasinoAct(c: Casino, label: String, bit: Int, what: Int) {
+	if ((c.acts and bit) != 0) SmallButton(label, primary = c.tip == bit, enabled = !c.busy) { GameModel.casino(what) }
+}
+
+@Composable
+private fun CasinoTable(c: Casino, cost: Int) {
+	val m = GameModel
+	val shape = RoundedCornerShape(12.dp)
+	Column(
+		Modifier.fillMaxWidth().background(casinoFelt, shape).border(1.dp, Theme.line, shape).padding(12.dp),
+		horizontalAlignment = Alignment.CenterHorizontally,
+		verticalArrangement = Arrangement.spacedBy(8.dp),
+	) {
+		casinoGames.firstOrNull { it.id == c.game }?.let { PanelText(it.name, 16f, color = Theme.accent, serif = true) }
+		when (c.game) {
+			1 -> HighRollerTable(c)
+			2 -> SnakeEyesTable(c)
+			3 -> BlackjackTable(c)
+		}
+		if (c.live && c.tipWhy.isNotEmpty()) PanelText("💡 " + c.tipWhy, 12f, color = Theme.dim, align = TextAlign.Center)
+		if (c.live) {
+			if (c.busy && c.acts == 0) PanelText("The dealer…", 12f, color = Theme.dim)
+			SmallButton("Stop", enabled = !c.busy) {
+				m.menu = ContextMenu("Stop this game? Your ${cost.formatted()} tokens are lost.", listOf(
+					MenuItem("✋", "Stop and lose them", danger = true) { m.casino(40) },
+					MenuItem("↩︎", "Keep playing") {},
+				))
+			}
+		} else {
+			PanelText(
+				when (c.result) { 1 -> "You won ${c.won.formatted()} tokens"; 3 -> "Your ${c.won.formatted()} tokens back"; else -> "No win this time" },
+				16f, weight = FontWeight.Bold,
+				color = when (c.result) { 1 -> Theme.good; 2 -> Theme.bad; else -> Theme.text },
+			)
+		}
+	}
+}
+
+@Composable
+private fun HighRollerTable(c: Casino) {
+	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+		if (c.roll > 0) {
+			PanelText(c.dice.joinToString("") { die(it) }, 40f)
+			PanelText("${c.roll}", 24f, color = Theme.accent, weight = FontWeight.Bold)
+		} else PanelText("…", 14f, color = Theme.dim)
+	}
+	if (c.guess != 0) PanelText("You said ${if (c.guess == 1) "higher" else "lower"} than ${c.prev}", 12f, color = Theme.dim)
+	Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+		PanelText("Pot", 14f)
+		PanelText(c.pot.formatted(), 14f, color = Theme.accent, weight = FontWeight.Bold)
+		if (c.mult > 0) PanelText("· next win ×${c.mult / 10}.${c.mult % 10}", 14f, color = Theme.dim)
+	}
+	if (c.live) {
+		Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			CasinoAct(c, "⬆ Higher", Casino.Act.HIGH, 10)
+			CasinoAct(c, "⬇ Lower", Casino.Act.LOW, 11)
+			CasinoAct(c, "💰 Cash out ${c.pot.formatted()}", Casino.Act.PAYOUT, 12)
+		}
+	}
+}
+
+@Composable
+private fun CasinoBar(label: String, v: Int) {
+	Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+		PanelText(label, 13f, Modifier.width(50.dp), color = Theme.dim)
+		Box(Modifier.weight(1f).height(8.dp).background(Color.Black.copy(alpha = 0.4f), CircleShape)) {
+			Box(Modifier.fillMaxHeight().fillMaxWidth(v.coerceIn(0, 100) / 100f).background(Theme.accent, CircleShape))
+		}
+		PanelText("$v", 13f, Modifier.width(34.dp), weight = FontWeight.SemiBold, align = TextAlign.End)
+	}
+}
+
+@Composable
+private fun SnakeEyesTable(c: Casino) {
+	CasinoBar("You", c.you)
+	CasinoBar("Dealer", c.dealer)
+	Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+		if (c.mine[0] > 0) PanelText(c.mine.joinToString("") { die(it) }, 30f)
+		PanelText("This turn", 14f)
+		PanelText("${c.turn}", 14f, color = Theme.accent, weight = FontWeight.Bold)
+	}
+	if (c.dealerRolls.size >= 2) {
+		val pairs = (0 until c.dealerRolls.size - 1 step 2).map { die(c.dealerRolls[it]) + die(c.dealerRolls[it + 1]) }
+		PanelText("Dealer rolled " + pairs.joinToString(" · "), 12f, color = Theme.dim)
+	}
+	if (c.live) {
+		Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			CasinoAct(c, "🎲 Roll", Casino.Act.ROLL, 20)
+			CasinoAct(c, "✋ End turn" + (if (c.turn > 0) " (+${c.turn})" else ""), Casino.Act.END, 21)
+		}
+	}
+}
+
+@Composable
+private fun CasinoHand(who: String, cards: List<String>, total: Int, mine: Boolean) {
+	Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+		PanelText(who, 13f, Modifier.width(46.dp), color = Theme.dim)
+		if (cards.isEmpty()) PanelText("—", 14f, color = Theme.dim)
+		Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { cards.forEach { PlayingCard(it) } }
+		Spacer(Modifier.weight(1f))
+		if (total > 0) PanelText("$total", 18f, color = if (mine) Theme.accent else Theme.text, weight = FontWeight.Bold)
+	}
+}
+
+/** a card on the casino table: its rank ("" face down: the back) */
+@Composable
+private fun PlayingCard(rank: String) {
+	val shape = RoundedCornerShape(5.dp)
+	val cream = hex(0xf2ead6)
+	Box(
+		(if (rank.isEmpty()) Modifier.size(30.dp, 42.dp).background(hex(0x5b4d2a), shape).border(2.dp, cream, shape)
+			else Modifier.size(30.dp, 42.dp).background(cream, shape)),
+		contentAlignment = Alignment.Center,
+	) {
+		if (rank.isNotEmpty()) {
+			PanelText(rank, 17f, color = if (rank in listOf("A", "J", "Q", "K")) hex(0x8a2020) else hex(0x1a1714), weight = FontWeight.Bold, serif = true)
+		}
+	}
+}
+
+@Composable
+private fun BlackjackTable(c: Casino) {
+	CasinoHand("Dealer", c.dealerCards, c.dealerTotal, mine = false)
+	CasinoHand("You", c.yourCards, c.yourTotal, mine = true)
+	if (c.live) {
+		Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			CasinoAct(c, "Hit", Casino.Act.HIT, 30)
+			CasinoAct(c, "Stand", Casino.Act.STAND, 31)
+			CasinoAct(c, "Double down", Casino.Act.DOUBLE, 32)
+		}
+	}
+}
+
+@Composable
+private fun CasinoGames(c: Casino, cost: Int) {
+	val m = GameModel
+	Column {
+		SectionTitle(if (c.result != 0) "Play again" else "Games — stand by Yugi, the dealer")
+		casinoGames.forEach { g ->
+			Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+					PanelText(g.name, 14f, weight = FontWeight.SemiBold)
+					PanelText(g.rules, 12f, color = Theme.dim)
+				}
+				SmallButton("Play", primary = c.result != 0 && c.game == g.id, enabled = !c.busy && c.tokens >= cost) { m.casino(g.id) }
+			}
+			Box(Modifier.fillMaxWidth().height(1.dp).background(Theme.line.copy(alpha = 0.4f)))
+		}
+		if (c.tokens < cost) {
+			PanelText("You need ${cost.formatted()} tokens a game (30 at a new moon, 40 at a full moon; the prizes grow with it).",
+				12f, Modifier.padding(top = 6.dp), color = Theme.dim)
+		}
 	}
 }
 

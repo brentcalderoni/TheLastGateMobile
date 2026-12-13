@@ -396,6 +396,40 @@ struct SkillTree {
 	func removable(_ n: Int) -> Bool { learned(n) && !Self.children(n).contains { learned($0) } }
 }
 
+/// The casino table (mobile_ui.c put_casino). The games are played by talking to Yugi, the
+/// dealer; the table is read back from what the dealer says in chat.
+struct Casino {
+	/// what the dealer asks for (acts) and the move the odds favour (tip): CA_* in mobile_ui.c
+	enum Act { static let high = 1, low = 2, payout = 4, roll = 8, end = 16, hit = 32, stand = 64, double = 128 }
+	var seq = 0	// counts games started
+	var game = 0	// 1 High Roller, 2 Snake Eyes, 3 Blackjack
+	var live = false, acts = 0, cost = 0
+	var result = 0	// how the last game ended: 0 not yet, 1 won, 2 lost, 3 money back
+	var won = 0, said = "", mood = 0, busy = false, tokens = 0
+	/// High Roller: the dealer's dice, their total, your guess on the roll before (1 higher, 2 lower), the pot, the next multiplier (tenths)
+	var dice = [0, 0, 0], roll = 0, prev = 0, guess = 0, pot = 0, mult = 0
+	/// Snake Eyes: scores, your turn so far, your last dice, the dealer's last turn (pairs)
+	var you = 0, dealer = 0, turn = 0, mine = [0, 0], dealerRolls: [Int] = []
+	/// Blackjack: the hands ("A", "10", "K"; "" face down) and totals
+	var yourCards: [String] = [], dealerCards: [String] = [], yourTotal = 0, dealerTotal = 0
+	var tip = 0, tipWhy = ""
+
+	init(_ o: [String: Any]) {
+		seq = int(o["seq"]); game = int(o["game"]); live = int(o["live"]) != 0; acts = int(o["acts"]); cost = int(o["cost"])
+		result = int(o["result"]); won = int(o["won"]); said = str(o["said"]); mood = int(o["mood"])
+		busy = int(o["busy"]) != 0; tokens = int(o["tokens"])
+		let h = ints(o["hr"]) + Array(repeating: 0, count: 8)
+		dice = Array(h[0..<3]); roll = h[3]; prev = h[4]; guess = h[5]; pot = h[6]; mult = h[7]
+		let e = arr(o["se"])
+		you = int(e[safe: 0]); dealer = int(e[safe: 1]); turn = int(e[safe: 2]); mine = [int(e[safe: 3]), int(e[safe: 4])]
+		dealerRolls = ints(e[safe: 5])
+		let b = arr(o["bj"])
+		yourCards = arr(b[safe: 0]).map { str($0) }; dealerCards = arr(b[safe: 1]).map { str($0) }
+		yourTotal = int(b[safe: 2]); dealerTotal = int(b[safe: 3])
+		let t = arr(o["tip"]); tip = int(t[safe: 0]); tipWhy = str(t[safe: 1])
+	}
+}
+
 struct GameState {
 	var hp = [0, 0], end = [0, 0], mana = [0, 0]
 	var name = ""
@@ -445,6 +479,7 @@ struct GameState {
 	/// the skill trees' points: [class to spend, class in all, contract to spend, contract in all]
 	var treePoints = [0, 0, 0, 0]
 	var tree: SkillTree?	// a skill tree is open
+	var casino: Casino?
 
 	init?(json: String) {
 		guard let data = json.data(using: .utf8),
@@ -498,6 +533,7 @@ struct GameState {
 		}
 		treePoints = ints(o["tpts"]) + [0, 0, 0, 0]
 		if let t = o["tree"] as? [String: Any] { tree = SkillTree(t) }
+		if let c = o["casino"] as? [String: Any] { casino = Casino(c) }
 		if let lk = o["lk"] as? [String: Any] {
 			lookInfo = LookInfo(seq: int(lk["seq"]), name: str(lk["name"]), rank: str(lk["rank"]),
 					    badge: int(lk["badge"]), sprite: int(lk["sprite"]),
@@ -742,7 +778,7 @@ struct ContextMenu: Identifiable {
 	var at: CGPoint?	// beside this point (window coordinates), or centered
 }
 
-enum Sheet: String { case bag, hero, chat, map, look, shop, note, wps, tree, settings, guide }
+enum Sheet: String { case bag, hero, chat, map, look, shop, note, wps, tree, casino, settings, guide }
 
 /// A page of the Gear Guide: a server command that lists gear and what it needs
 /// (svr_do.c: do_listweapons, do_listarmors, do_listbelts, do_listrings, do_listtarots).
@@ -1051,6 +1087,7 @@ final class GameModel: ObservableObject {
 	private var noteWasOpen = false
 	private var wpsWasOpen = false
 	private var treeWasOpen = false
+	private var casinoSeq = -1	// games started, as last seen (-1: not yet): a new one opens the Casino panel
 	private var gameSwitch = false
 	private var hintToken = 0
 	private var lookAsked: (sprite: Int, source: ItemSource?, at: Date)?	// a look at an item was sent
@@ -1096,6 +1133,7 @@ final class GameModel: ObservableObject {
 			noteWasOpen = false
 			wpsWasOpen = false
 			treeWasOpen = false
+			casinoSeq = -1
 			Background.shared.gameEnded()
 		}
 		updateTimer()
@@ -1152,6 +1190,11 @@ final class GameModel: ObservableObject {
 			if shopOpen && !shopWasOpen { opened = .shop }
 			if wpsOpen && !wpsWasOpen { opened = .wps }
 			if treeOpen && !treeWasOpen { opened = .tree }
+			// a casino game started (from the panel or typed in the chat): its table
+			if let c = s.casino {
+				if casinoSeq >= 0 && c.seq != casinoSeq && sheet != .casino { opened = .casino }
+				casinoSeq = c.seq
+			}
 			if noteOpen && !noteWasOpen { opened = .note }
 			let closed = (sheet == .shop && !shopOpen) || (sheet == .note && !noteOpen) || (sheet == .wps && !wpsOpen)
 				|| (sheet == .tree && !treeOpen)
@@ -1631,6 +1674,14 @@ final class GameModel: ObservableObject {
 	func cmd(_ c: MobileCmd) {
 		mobile_cmd(c.rawValue)
 		poll()
+	}
+
+	/// A Casino panel button (mobile_ui.c ui_casino): says the words to the dealer
+	func casino(_ what: Int) {
+		ui_casino(Int32(what))
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+			MainActor.assumeIsolated { GameModel.shared.poll() }
+		}
 	}
 
 	/// Say it out loud straight to the server (the Ghost Companion commands), leaving the chat input alone.

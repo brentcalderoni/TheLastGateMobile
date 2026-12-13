@@ -52,6 +52,43 @@ enum class Op(val v: Int) {
 	SMITH(32), SMITH_PUT(33), POLES(34), TREE(35), TREE_DO(36)
 }
 
+/** The casino table (mobile_ui.c put_casino). The games are played by talking to Yugi, the
+ *  dealer; the table is read back from what the dealer says in chat. */
+data class Casino(
+	val seq: Int,	// counts games started
+	val game: Int,	// 1 High Roller, 2 Snake Eyes, 3 Blackjack
+	val live: Boolean, val acts: Int, val cost: Int,
+	val result: Int,	// how the last game ended: 0 not yet, 1 won, 2 lost, 3 money back
+	val won: Int, val said: String, val mood: Int, val busy: Boolean, val tokens: Int,
+	/** High Roller: the dealer's dice, their total, your guess on the roll before (1 higher, 2 lower), the pot, the next multiplier (tenths) */
+	val dice: List<Int>, val roll: Int, val prev: Int, val guess: Int, val pot: Int, val mult: Int,
+	/** Snake Eyes: scores, your turn so far, your last dice, the dealer's last turn (pairs) */
+	val you: Int, val dealer: Int, val turn: Int, val mine: List<Int>, val dealerRolls: List<Int>,
+	/** Blackjack: the hands ("A", "10", "K"; "" face down) and totals */
+	val yourCards: List<String>, val dealerCards: List<String>, val yourTotal: Int, val dealerTotal: Int,
+	val tip: Int, val tipWhy: String,
+) {
+	/** what the dealer asks for (acts) and the move the odds favour (tip): CA_* in mobile_ui.c */
+	object Act { const val HIGH = 1; const val LOW = 2; const val PAYOUT = 4; const val ROLL = 8; const val END = 16; const val HIT = 32; const val STAND = 64; const val DOUBLE = 128 }
+
+	companion object {
+		fun parse(o: JSONObject): Casino {
+			val h = ints(o.opt("hr")) + List(8) { 0 }
+			val e = arr(o.opt("se"))
+			val b = arr(o.opt("bj"))
+			val t = arr(o.opt("tip"))
+			return Casino(
+				int(o.opt("seq")), int(o.opt("game")), int(o.opt("live")) != 0, int(o.opt("acts")), int(o.opt("cost")),
+				int(o.opt("result")), int(o.opt("won")), str(o.opt("said")), int(o.opt("mood")), int(o.opt("busy")) != 0, int(o.opt("tokens")),
+				h.subList(0, 3), h[3], h[4], h[5], h[6], h[7],
+				int(e.getOrNull(0)), int(e.getOrNull(1)), int(e.getOrNull(2)), listOf(int(e.getOrNull(3)), int(e.getOrNull(4))), ints(e.getOrNull(5)),
+				arr(b.getOrNull(0)).map { str(it) }, arr(b.getOrNull(1)).map { str(it) }, int(b.getOrNull(2)), int(b.getOrNull(3)),
+				int(t.getOrNull(0)), str(t.getOrNull(1)),
+			)
+		}
+	}
+}
+
 /** A_TREEDO: on a skill tree node (the game window's left click, right click, Shift + left click) */
 object TreeAction { const val ALLOCATE = 0; const val DESCRIBE = 1; const val DEALLOCATE = 2 }
 
@@ -532,6 +569,7 @@ data class GameState(
 	/** the skill trees' points: [class to spend, class in all, contract to spend, contract in all] */
 	val treePoints: List<Int> = listOf(0, 0, 0, 0),
 	val tree: SkillTree? = null,	// a skill tree is open
+	val casino: Casino? = null,
 ) {
 	/** A spell button set to a bag slot (100+) or a gear slot (200+): what's in that slot now, [sprite, stack]. */
 	fun xbuttonItem(n: Int): List<Int>? = slotItem(xbuttons.getOrNull(n)?.skill ?: -1)
@@ -638,6 +676,7 @@ data class GameState(
 				},
 				treePoints = (ints(o.opt("tpts")) + listOf(0, 0, 0, 0)).take(4),
 				tree = o.optJSONObject("tree")?.let { SkillTree.parse(it) },
+				casino = o.optJSONObject("casino")?.let { Casino.parse(it) },
 				lookInfo = if (lk != null) LookInfo(
 					seq = int(lk.opt("seq")), name = str(lk.opt("name")), rank = str(lk.opt("rank")),
 					badge = int(lk.opt("badge")), sprite = int(lk.opt("sprite")),
@@ -841,7 +880,7 @@ data class ContextMenu(
 	val id: Long = nextId(),
 )
 
-enum class Sheet { BAG, HERO, CHAT, MAP, LOOK, SHOP, NOTE, WPS, TREE, SETTINGS, GUIDE }
+enum class Sheet { BAG, HERO, CHAT, MAP, LOOK, SHOP, NOTE, WPS, TREE, CASINO, SETTINGS, GUIDE }
 
 /** A page of the Gear Guide: a server command that lists gear and what it needs
  *  (svr_do.c: do_listweapons, do_listarmors, do_listbelts, do_listrings, do_listtarots). */
@@ -1260,6 +1299,7 @@ object GameModel {
 	private var noteWasOpen = false
 	private var wpsWasOpen = false
 	private var treeWasOpen = false
+	private var casinoSeq = -1	// games started, as last seen (-1: not yet): a new one opens the Casino panel
 	private var gameSwitch = false
 	private var hintToken = 0
 	private var lookAsked: Triple<Int, ItemSource?, Double>? = null	// a look at an item was sent: (sprite, where, when)
@@ -1304,6 +1344,7 @@ object GameModel {
 			noteWasOpen = false
 			wpsWasOpen = false
 			treeWasOpen = false
+			casinoSeq = -1
 		}
 		updateTimer()
 	}
@@ -1360,6 +1401,11 @@ object GameModel {
 				if (shopOpen && !shopWasOpen) opened = Sheet.SHOP
 				if (wpsOpen && !wpsWasOpen) opened = Sheet.WPS
 				if (treeOpen && !treeWasOpen) opened = Sheet.TREE
+				// a casino game started (from the panel or typed in the chat): its table
+				s.casino?.let { c ->
+					if (casinoSeq >= 0 && c.seq != casinoSeq && sheet != Sheet.CASINO) opened = Sheet.CASINO
+					casinoSeq = c.seq
+				}
 				if (noteOpen && !noteWasOpen) opened = Sheet.NOTE
 				val closed = (sheet == Sheet.SHOP && !shopOpen) || (sheet == Sheet.NOTE && !noteOpen) || (sheet == Sheet.WPS && !wpsOpen) ||
 					(sheet == Sheet.TREE && !treeOpen)
@@ -1856,6 +1902,12 @@ object GameModel {
 	fun cmd(c: MobileCmd) {
 		Native.mobileCmd(c.v)
 		poll()
+	}
+
+	/** A Casino panel button (mobile_ui.c ui_casino): says the words to the dealer */
+	fun casino(what: Int) {
+		Native.uiCasino(what)
+		after(0.08) { poll() }
 	}
 
 	/** Say it out loud straight to the server (the Ghost Companion commands), leaving the chat input alone. */
