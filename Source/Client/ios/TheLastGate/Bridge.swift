@@ -362,27 +362,28 @@ final class KeepAlive {
 	func start() {
 		guard player == nil else { return }
 		let session = AVAudioSession.sharedInstance()
+		observe()
+		AudioLog.note("keepalive start, before")
 		do {
-			try session.setCategory(.playback, options: [.mixWithOthers])
+			// Change the category while the session is inactive, as Apple advises:
+			// changed while active (the game's sound has it active), other apps'
+			// spoken audio (podcasts, audiobooks) could be stopped. Deactivating can
+			// fail while the game's (paused) sound still holds the session; carry on.
+			do { try session.setActive(false) } catch { AudioLog.note("deactivate failed: \(error)") }
+			try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
 			try session.setActive(true)
 			let p = try AVAudioPlayer(data: Self.silence)
 			p.numberOfLoops = -1
 			p.volume = 0.01		// silent samples anyway; not 0, which iOS may treat as not playing
-			guard p.play() else { restore(); return }
+			guard p.play() else { AudioLog.note("player would not play"); restore(); return }
 			player = p
 		} catch {
+			AudioLog.note("keepalive start failed: \(error)")
 			restore()
 			return
 		}
 		app_note_keepalive(1)
-		if !observing {
-			observing = true
-			// a phone call or Siri stops it: start again once that's over
-			NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { n in
-				let ended = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.ended.rawValue
-				MainActor.assumeIsolated { if ended { KeepAlive.shared.resume() } }
-			}
-		}
+		AudioLog.note("keepalive start, after")
 	}
 
 	func stop() {
@@ -391,6 +392,26 @@ final class KeepAlive {
 		player = nil
 		app_note_keepalive(0)
 		restore()
+		AudioLog.note("keepalive stop")
+	}
+
+	private func observe() {
+		guard !observing else { return }
+		observing = true
+		let nc = NotificationCenter.default
+		// a phone call or Siri stops it: start again once that's over
+		nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { n in
+			let type = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+			let ended = type == AVAudioSession.InterruptionType.ended.rawValue
+			AudioLog.note("interruption \(ended ? "ended" : "began") \(n.userInfo ?? [:])")
+			MainActor.assumeIsolated { if ended { KeepAlive.shared.resume() } }
+		}
+		nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { n in
+			AudioLog.note("route change \(n.userInfo?[AVAudioSessionRouteChangeReasonKey] ?? "?")")
+		}
+		nc.addObserver(forName: AVAudioSession.silenceSecondaryAudioHintNotification, object: nil, queue: .main) { n in
+			AudioLog.note("silence secondary hint \(n.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] ?? "?")")
+		}
 	}
 
 	private func resume() {
@@ -399,8 +420,13 @@ final class KeepAlive {
 		p.play()
 	}
 
+	/// back to SDL's ambient (sdl_main.c), set the way SDL sets it so SDL leaves it be.
+	/// Deactivated first, telling other apps they may resume, should one have stopped.
 	private func restore() {
-		try? AVAudioSession.sharedInstance().setCategory(.ambient)
+		let session = AVAudioSession.sharedInstance()
+		try? session.setActive(false, options: .notifyOthersOnDeactivation)
+		try? session.setCategory(.ambient, mode: .default, options: [.mixWithOthers])
+		try? session.setActive(true)
 	}
 
 	/// one second of 8 kHz mono 16-bit silence, as a WAV file
@@ -416,6 +442,17 @@ final class KeepAlive {
 		d.append(Data(count: Int(bytes)))
 		return d
 	}()
+}
+
+/// Diagnostics for background audio, in Xcode's console (and Console.app):
+/// the session's state each time the app changes it, and what other apps do to it.
+enum AudioLog {
+	static func note(_ what: String) {
+		let s = AVAudioSession.sharedInstance()
+		NSLog("[audio] %@ | category %@ options %lu other audio %@ silence hint %@",
+		      what, s.category.rawValue, s.categoryOptions.rawValue,
+		      s.isOtherAudioPlaying ? "yes" : "no", s.secondaryAudioShouldBeSilencedHint ? "yes" : "no")
+	}
 }
 
 // MARK: - character files and screenshots
