@@ -363,27 +363,24 @@ final class KeepAlive {
 		guard player == nil else { return }
 		let session = AVAudioSession.sharedInstance()
 		observe()
-		AudioLog.note("keepalive start, before")
 		do {
 			// Change the category while the session is inactive, as Apple advises:
 			// changed while active, other apps' spoken audio (podcasts, audiobooks)
 			// was stopped. The game's sound has already closed (sound_pause), and
 			// SDL with it let go of the session; this makes sure of it.
-			do { try session.setActive(false) } catch { AudioLog.note("deactivate failed: \(error)") }
+			try? session.setActive(false)
 			try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
 			try session.setActive(true)
 			let p = try AVAudioPlayer(data: Self.silence)
 			p.numberOfLoops = -1
 			p.volume = 0.01		// silent samples anyway; not 0, which iOS may treat as not playing
-			guard p.play() else { AudioLog.note("player would not play"); restore(); return }
+			guard p.play() else { restore(); return }
 			player = p
 		} catch {
-			AudioLog.note("keepalive start failed: \(error)")
 			restore()
 			return
 		}
 		app_note_keepalive(1)
-		AudioLog.note("keepalive start, after")
 	}
 
 	func stop() {
@@ -392,7 +389,6 @@ final class KeepAlive {
 		player = nil
 		app_note_keepalive(0)
 		restore()
-		AudioLog.note("keepalive stop")
 	}
 
 	private func observe() {
@@ -401,16 +397,8 @@ final class KeepAlive {
 		let nc = NotificationCenter.default
 		// a phone call or Siri stops it: start again once that's over
 		nc.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { n in
-			let type = n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
-			let ended = type == AVAudioSession.InterruptionType.ended.rawValue
-			AudioLog.note("interruption \(ended ? "ended" : "began") \(n.userInfo ?? [:])")
+			let ended = (n.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.ended.rawValue
 			MainActor.assumeIsolated { if ended { KeepAlive.shared.resume() } }
-		}
-		nc.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) { n in
-			AudioLog.note("route change \(n.userInfo?[AVAudioSessionRouteChangeReasonKey] ?? "?")")
-		}
-		nc.addObserver(forName: AVAudioSession.silenceSecondaryAudioHintNotification, object: nil, queue: .main) { n in
-			AudioLog.note("silence secondary hint \(n.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] ?? "?")")
 		}
 	}
 
@@ -442,17 +430,6 @@ final class KeepAlive {
 		d.append(Data(count: Int(bytes)))
 		return d
 	}()
-}
-
-/// Diagnostics for background audio, in Xcode's console (and Console.app):
-/// the session's state each time the app changes it, and what other apps do to it.
-enum AudioLog {
-	static func note(_ what: String) {
-		let s = AVAudioSession.sharedInstance()
-		NSLog("[audio] %@ | category %@ options %lu other audio %@ silence hint %@",
-		      what, s.category.rawValue, s.categoryOptions.rawValue,
-		      s.isOtherAudioPlaying ? "yes" : "no", s.secondaryAudioShouldBeSilencedHint ? "yes" : "no")
-	}
 }
 
 // MARK: - character files and screenshots
