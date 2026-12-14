@@ -47,6 +47,7 @@ void mobile_set_inset_left(int left);
 
 /* sdl_sound.c: the volume slider (Settings), 0..100 */
 void sound_set_volume(int pct);
+void sound_pause(int on);
 
 /* launcher.c: the login screen */
 void web_login_click(int id);

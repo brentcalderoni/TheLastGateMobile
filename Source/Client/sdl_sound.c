@@ -170,6 +170,16 @@ EMSCRIPTEN_KEEPALIVE void sound_set_volume(int pct)
 }
 #endif
 
+#ifdef TLG_IOS
+// iOS: the game's sounds stop while the app is away (Bridge.swift: Background). Played in
+// the background, they would pause the player's podcast or audiobook, and sound over their
+// music past the silent switch. Android's SDL pauses them on its own.
+void sound_pause(int on)
+{
+	if (dev) SDL_PauseAudioDevice(dev,on);
+}
+#endif
+
 // DirectSound volume/pan are attenuations in 1/100 dB
 static int db_gain(int centibel)
 {

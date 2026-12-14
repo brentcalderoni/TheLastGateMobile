@@ -300,12 +300,20 @@ final class Background {
 		}
 		// the audio starts already on the way out (iOS is surer to let it start
 		// while the app is still in front), and stops if it didn't go after all
-		// (Control Center, a notification pulled down)
+		// (Control Center, a notification pulled down). The game's own sounds
+		// pause while it's away: played in the background they would pause the
+		// player's podcast or audiobook (sdl_sound.c), as Android's SDL does itself.
 		nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in
-			MainActor.assumeIsolated { if GameModel.shared.gameVisible { KeepAlive.shared.start() } }
+			MainActor.assumeIsolated {
+				sound_pause(1)
+				if GameModel.shared.gameVisible { KeepAlive.shared.start() }
+			}
 		}
 		nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
-			MainActor.assumeIsolated { KeepAlive.shared.stop() }
+			MainActor.assumeIsolated {
+				KeepAlive.shared.stop()
+				sound_pause(0)
+			}
 		}
 	}
 
@@ -342,7 +350,8 @@ final class Background {
 /// Plays one second of silence over and over while the app is in the
 /// background, which keeps iOS from suspending it. The audio session is
 /// switched to playback (needed in the background) mixed with others (your
-/// music keeps playing); back in the foreground it returns to SDL's ambient
+/// music keeps playing; the game's own sounds are paused meanwhile, see
+/// Background); back in the foreground it returns to SDL's ambient
 /// (sdl_main.c: follows the silent switch).
 @MainActor
 final class KeepAlive {
