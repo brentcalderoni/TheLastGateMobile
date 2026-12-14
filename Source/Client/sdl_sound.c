@@ -82,17 +82,10 @@ static void close_sound(void)
 	dev=0;
 }
 
-#pragma argsused
-int init_sound(HWND hwnd)
+// open the output device, at the device's own rate (e.g. 48kHz on phones): mix() resamples
+static int open_device(void)
 {
 	SDL_AudioSpec want,have;
-
-	if (!dosound && !domusic) return -1;
-
-	if (SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-		fprintf(stderr,"audio init failed: %s\n",SDL_GetError());
-		dosound=domusic=0; return -1;
-	}
 
 	memset(&want,0,sizeof(want));
 	want.freq=RATE;
@@ -107,14 +100,27 @@ int init_sound(HWND hwnd)
 #endif
 	want.callback=mix;
 
-	// take the device's own rate (e.g. 48kHz on phones) and resample in mix()
 	dev=SDL_OpenAudioDevice(NULL,0,&want,&have,SDL_AUDIO_ALLOW_FREQUENCY_CHANGE);
 	if (!dev) {
 		fprintf(stderr,"could not open audio device: %s\n",SDL_GetError());
-		dosound=domusic=0; return -1;
+		return -1;
 	}
 	if (have.freq>0) step=(int)(((long long)RATE<<16)/have.freq);
 	SDL_PauseAudioDevice(dev,0);
+	return 0;
+}
+
+#pragma argsused
+int init_sound(HWND hwnd)
+{
+	if (!dosound && !domusic) return -1;
+
+	if (SDL_InitSubSystem(SDL_INIT_AUDIO)) {
+		fprintf(stderr,"audio init failed: %s\n",SDL_GetError());
+		dosound=domusic=0; return -1;
+	}
+
+	if (open_device()) { dosound=domusic=0; return -1; }
 	atexit(close_sound);	// the browser would keep calling mix() after the game ends
 
 	return 0;
@@ -174,9 +180,23 @@ EMSCRIPTEN_KEEPALIVE void sound_set_volume(int pct)
 // iOS: the game's sounds stop while the app is away (Bridge.swift: Background). Played in
 // the background, they would pause the player's podcast or audiobook, and sound over their
 // music past the silent switch. Android's SDL pauses them on its own.
+// The device is closed, not paused: SDL then lets go of the audio session, which Bridge.swift
+// switches to background playback; and a device the session's switch had stopped (SDL doesn't
+// notice) would stay silent until the game restarts. It's opened afresh on the way back.
+static int away=0;
+
 void sound_pause(int on)
 {
-	if (dev) SDL_PauseAudioDevice(dev,on);
+	if (on) {
+		if (!dev) return;
+		SDL_CloseAudioDevice(dev);
+		dev=0;
+		memset(chan,0,sizeof(chan));	// sounds cut off, not resumed later
+		away=1;
+	} else if (away) {
+		away=0;
+		open_device();
+	}
 }
 #endif
 

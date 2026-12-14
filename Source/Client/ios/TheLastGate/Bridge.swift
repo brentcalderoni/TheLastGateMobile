@@ -366,9 +366,9 @@ final class KeepAlive {
 		AudioLog.note("keepalive start, before")
 		do {
 			// Change the category while the session is inactive, as Apple advises:
-			// changed while active (the game's sound has it active), other apps'
-			// spoken audio (podcasts, audiobooks) could be stopped. Deactivating can
-			// fail while the game's (paused) sound still holds the session; carry on.
+			// changed while active, other apps' spoken audio (podcasts, audiobooks)
+			// was stopped. The game's sound has already closed (sound_pause), and
+			// SDL with it let go of the session; this makes sure of it.
 			do { try session.setActive(false) } catch { AudioLog.note("deactivate failed: \(error)") }
 			try session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
 			try session.setActive(true)
