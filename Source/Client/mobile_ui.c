@@ -879,13 +879,31 @@ static time_t pole_asked=0;
 #define POLE_SLOW_START	5000
 static unsigned int pole_gap=POLE_GAP;
 // Auto recording: "You found a new exploration point!" (use_driver.c explorer_point), "... new rebirth
-// exploration point!", "You found a new shrine of Kwai!" (use_seyan_shrine): where you stand is noted and
-// the list read again. ui_poles() then gives that find; the app sees which pole / shrine turned reached
-// since its last read and records it there (GameModel: notePoleRead).
-static int find_id=0,find_shrine=0,find_x=0,find_y=0;	// the latest find
-static int pole_read_find=0;	// the find the read under way covers
-static int find_ready=0;	// the find the last finished read covers (0 none)
-static int pole_again=0;	// a find came while reading: read again when done
+// exploration point!", "You found a new shrine of Kwai!" (use_seyan_shrine): each find is queued with where
+// you stood, and the list read again. A read is told against the last one (the "before", per character):
+// a kind (poles, shrines) with one find waiting and one spot newly reached records that spot where you
+// stood (pole_rec; ui_poles "rec", the apps' notePoleRead). A read a find came in the middle of isn't
+// used, as it may already show the spot: the list is read again. A find its read doesn't show yet (the
+// shrine pages went unanswered, say) waits for up to FIND_TRIES reads; several finds or spots of a kind
+// at once can't be told apart, and record nothing.
+#define FIND_MAX	8
+#define FIND_TRIES	3
+struct pole_find { int id,shrine,x,y,tries; };
+static struct pole_find finds[FIND_MAX];	// waiting to be told, oldest first
+static int find_n=0,find_id=0;
+static int pole_read_find=0;	// the last find the read under way covers
+static int pole_again=0;	// a find came while reading: that read isn't used, the list is read again
+static int pole_shrine_tries=0;	// the shrine page asked again after no reply
+// the last read used: the "before" finds are told from
+static char base_name[40];
+static int base_ok=0,base_shrines=0;	// base_shrines: the shrines were read in it (a Seyan'du's)
+static struct pole_row base_pole[POLE_MAX];
+static int base_pole_n=0;
+static char base_shrine_left[SHRINE_MAX];
+// what the last read recorded (ui_poles "rec")
+struct pole_rec { int id,shrine,idx,x,y; };
+static struct pole_rec pole_rec[FIND_MAX];
+static int pole_rec_n=0;
 static int pole_wait=0;		// a page is waiting its turn (pole_tick sends it)
 static unsigned int pole_due=0;	// when it may go (GetTickCount); the last quiet command: quiet_said
 
@@ -907,6 +925,17 @@ static void pole_ask(int phase,int page) { pole_ask_in(phase,page,0); }
 
 static void pole_done(int state);
 
+// a page went unanswered: a shrine page is asked again (twice), else the read ends
+static void pole_timeout(void)
+{
+	if (pole_phase==1 && pole_shrine_tries<2) {
+		pole_shrine_tries++;
+		pole_ask_in(1,pole_page,POLE_RETRY);
+		return;
+	}
+	pole_done(3);
+}
+
 // from mobile_ui_tick(): sends the page waiting its turn
 static void pole_tick(void)
 {
@@ -915,7 +944,7 @@ static void pole_tick(void)
 
 	if (pole_state!=1) return;
 	if (!pole_wait) {	// waiting for a reply: no answer at all ends the read
-		if (time(NULL)-pole_asked>10) pole_done(3);
+		if (time(NULL)-pole_asked>10) pole_timeout();
 		return;
 	}
 	now=GetTickCount();
@@ -929,55 +958,153 @@ static void pole_tick(void)
 	say(buf);
 }
 
-// the Poles or Shrines tab opened (force 0: not if read in the last minute), Refresh or a find (1),
-// or the app's quiet read at login (2: slowly, the starting point its finds are told from)
-static void poles_request(int force)
+// a read from the start (slow: the quiet one at login)
+static void pole_start(int slow)
 {
-	if (pole_state==1 && time(NULL)-pole_asked<10) return;
-	if (!force && pole_state==2 && time(NULL)-pole_asked<60) return;
 	pole_new_n=0;
 	memset(shrine_left_new,0,sizeof(shrine_left_new));
 	shrine_seyan_new=-1;
 	pole_state=1;
 	pole_read_find=find_id;
-	pole_gap=force==2 ? POLE_GAP_SLOW : POLE_GAP;
-	pole_ask_in(0,1,force==2 ? POLE_SLOW_START : 0);
+	pole_again=0;
+	pole_shrine_tries=0;
+	pole_gap=slow ? POLE_GAP_SLOW : POLE_GAP;
+	pole_ask_in(0,1,slow ? POLE_SLOW_START : 0);
 }
 
-// a find's message: note where you stand, and read the list again (after the read under way, if any)
+// the Poles or Shrines tab opened (force 0: not if read in the last minute), Refresh (1), or the app's
+// quiet read at login (2: slowly, the "before" its finds are told from)
+static void poles_request(int force)
+{
+	if (pole_state==1 && time(NULL)-pole_asked<10) return;
+	if (!force && pole_state==2 && time(NULL)-pole_asked<60) return;
+	if (force==2) base_ok=0;	// a new login: its first read is the "before"
+	pole_start(force==2);
+}
+
+// a find's message: queue it with where you stand, and read the list again (the read under way, if any,
+// is dropped when it ends: it may already show the spot, so it can't be the "before")
 static void pole_found(int shrine)
 {
 	int c=screen_renderdist/2;
+	struct pole_find *f;
 
 	if (!map) return;
-	find_id++;
-	find_shrine=shrine;
-	find_x=map[c+c*screen_renderdist].x;
-	find_y=map[c+c*screen_renderdist].y;
+	if (find_n==FIND_MAX) { memmove(finds,finds+1,sizeof(finds[0])*(FIND_MAX-1)); find_n--; }
+	f=&finds[find_n++];
+	f->id=++find_id;
+	f->shrine=shrine;
+	f->x=map[c+c*screen_renderdist].x;
+	f->y=map[c+c*screen_renderdist].y;
+	f->tries=0;
 	if (pole_state==1) pole_again=1;
-	else poles_request(1);
+	else pole_start(0);
+}
+
+// which of its area's poles row i is (1, 2...), as the apps number them (Spot.nth)
+static int pole_nth(struct pole_row *rows,int i)
+{
+	int n,c=1;
+
+	for (n=0; n<i; n++) if (rows[n].rb==rows[i].rb && !strcmp(rows[n].area,rows[i].area)) c++;
+	return c;
+}
+
+// was the pole that's row i now reached in the "before"
+static int pole_was_reached(int i)
+{
+	int n,nth=pole_nth(pole,i);
+
+	for (n=0; n<base_pole_n; n++)
+		if (base_pole[n].rb==pole[i].rb && !strcmp(base_pole[n].area,pole[i].area) && pole_nth(base_pole,n)==nth)
+			return base_pole[n].reached;
+	return 0;
+}
+
+static void find_drop(int i)
+{
+	memmove(finds+i,finds+i+1,sizeof(finds[0])*(find_n-i-1));
+	find_n--;
+}
+
+// a read used (shrines: its shrine pages answered): the finds it covers told against the "before", and it
+// becomes the new "before"
+static void pole_tell(int shrines)
+{
+	int k,n,fresh,idx,waiting,fi,same,told;
+
+	pole_rec_n=0;
+	same=base_ok && !strcmp(base_name,pl.name);
+	for (k=0; k<2; k++) {
+		waiting=0; fi=-1;
+		for (n=0; n<find_n; n++) if (finds[n].shrine==k && finds[n].id<=pole_read_find) { waiting++; fi=n; }
+		if (!waiting) continue;
+		// shrines: this read's and the "before"'s both read, and a Seyan'du's
+		told=same && (!k || (shrines && shrine_seyan==1 && base_shrines));
+		fresh=0; idx=-1;
+		if (told && !k) { for (n=0; n<pole_n; n++) if (pole[n].reached && !pole_was_reached(n)) { fresh++; idx=n; } }
+		else if (told) { for (n=0; shrine_name[n]; n++) if (!shrine_left[n] && base_shrine_left[n]) { fresh++; idx=n; } }
+		if (!same) {	// no "before" (the first read since login): these can't be told
+			for (n=find_n-1; n>=0; n--) if (finds[n].shrine==k && finds[n].id<=pole_read_find) find_drop(n);
+		} else if (told && fresh==1 && waiting==1) {
+			pole_rec[pole_rec_n].id=finds[fi].id;
+			pole_rec[pole_rec_n].shrine=k;
+			pole_rec[pole_rec_n].idx=idx;
+			pole_rec[pole_rec_n].x=finds[fi].x;
+			pole_rec[pole_rec_n].y=finds[fi].y;
+			pole_rec_n++;
+			find_drop(fi);
+		} else if (!told || !fresh) {	// not shown yet: the next read, up to FIND_TRIES
+			for (n=find_n-1; n>=0; n--) if (finds[n].shrine==k && finds[n].id<=pole_read_find && ++finds[n].tries>=FIND_TRIES) find_drop(n);
+		} else {	// several: which is where can't be told
+			for (n=find_n-1; n>=0; n--) if (finds[n].shrine==k && finds[n].id<=pole_read_find) find_drop(n);
+		}
+	}
+	// the new "before" (a read without its shrines keeps the last shrines)
+	strncpy(base_name,pl.name,sizeof(base_name)-1);
+	base_name[sizeof(base_name)-1]=0;
+	memcpy(base_pole,pole,sizeof(pole[0])*pole_n);
+	base_pole_n=pole_n;
+	if (shrines) {
+		memcpy(base_shrine_left,shrine_left,sizeof(base_shrine_left));
+		base_shrines=(shrine_seyan==1);
+	} else if (!same) base_shrines=0;
+	base_ok=1;
 }
 
 static void pole_done(int state)
 {
-	if (state==2 || (state==3 && pole_phase==1)) {	// the poles were read even if the shrines weren't
-		memcpy(pole,pole_new,sizeof(pole[0])*pole_new_n);
-		pole_n=pole_new_n;
-		if (state==2) {
-			memcpy(shrine_left,shrine_left_new,sizeof(shrine_left));
-			shrine_seyan=shrine_seyan_new;
-		}
-		state=2;
-	}
-	if (state==2 && pole_read_find) find_ready=pole_read_find;
-	pole_tail=(state==2);
-	pole_state=state;
+	int n,phase=pole_phase;
+
 	pole_in=0;
 	pole_phase=0;
 	pole_wait=0;
 	pole_gap=POLE_GAP;
+	if (pole_again) {	// a find came in the middle: not used (see pole_found), read again
+		pole_tail=(state==2);
+		pole_start(0);
+		return;
+	}
+	pole_rec_n=0;
+	if (state==2 || (state==3 && phase==1)) {	// the poles were read even if the shrines weren't
+		int shrines=(state==2);
+		memcpy(pole,pole_new,sizeof(pole[0])*pole_new_n);
+		pole_n=pole_new_n;
+		if (shrines) {
+			memcpy(shrine_left,shrine_left_new,sizeof(shrine_left));
+			shrine_seyan=shrine_seyan_new;
+		}
+		state=2;
+		pole_tell(shrines);
+	} else {	// no list: the finds it covers wait for the next read, up to FIND_TRIES
+		for (n=find_n-1; n>=0; n--) if (finds[n].id<=pole_read_find && ++finds[n].tries>=FIND_TRIES) find_drop(n);
+	}
+	pole_tail=(state==2);
+	pole_state=state;
 	pole_seq++;
-	if (pole_again) { pole_again=0; poles_request(1); }
+	// finds still waiting: read again
+	for (n=0; n<find_n; n++) if (finds[n].id<=pole_read_find) break;
+	if (n<find_n) pole_start(0);
 }
 
 // a row of /allpoles: "%-23.23s  %6d", or a rebirth pole's "%-23.23s"
@@ -1012,10 +1139,10 @@ static int pole_log(const char *text,int font)
 	if (pole_state!=1) return -1;
 	if (!strcmp(text," ") || !text[0]) return 1;	// the replies' spacing (a page's last one comes after the next is asked for)
 	if (pole_wait) return -1;	// nothing asked for yet
-	if (time(NULL)-pole_asked>10) { pole_done(3); return -1; }
+	if (time(NULL)-pole_asked>10) { pole_timeout(); return -1; }
 
 	// the server turned the page down (too many commands): the same page again, a little later
-	if (!pole_in && !strncmp(text,"Oops, you're a bit too fast",27)) {
+	if (!pole_in && quiet_last==2 && !strncmp(text,"Oops, you're a bit too fast",27)) {
 		pole_ask_in(pole_phase,pole_page,POLE_RETRY);
 		return 1;
 	}
@@ -1057,7 +1184,8 @@ static int pole_log(const char *text,int font)
 
 // {"st":state,"seq":n,"poles":[["area",exp,reached 0/1,rebirth 0/1],...],
 //  "seyan":-1 unknown / 0 not a Seyan'du / 1,"shrines":[["name",reached 0/1],...],
-//  "find":null or [id,shrine 0/1,x,y]: the latest find this list was read after (auto recording)}
+//  "rec":[[find id,shrine 0/1,index into poles / shrines,x,y],...]: what this read recorded (auto recording:
+//  where you stood at each find, pole_tell)}
 // The poles are in the server's order (by exp); reached ones show exp 0.
 EMSCRIPTEN_KEEPALIVE const char *ui_poles(void)
 {
@@ -1076,10 +1204,10 @@ EMSCRIPTEN_KEEPALIVE const char *ui_poles(void)
 		put_str(shrine_name[n]);
 		put(",%d]",shrine_seyan==1 && !shrine_left[n]);
 	}
-	put("],\"find\":");
-	if (find_ready) put("[%d,%d,%d,%d]",find_ready,find_shrine,find_x,find_y);
-	else put("null");
-	put("}");
+	put("],\"rec\":[");
+	for (n=0; n<pole_rec_n; n++)
+		put("%s[%d,%d,%d,%d,%d]",n?",":"",pole_rec[n].id,pole_rec[n].shrine,pole_rec[n].idx,pole_rec[n].x,pole_rec[n].y);
+	put("]}");
 	return out;
 }
 

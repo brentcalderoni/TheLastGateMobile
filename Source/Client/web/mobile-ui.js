@@ -2249,7 +2249,9 @@
 			return { area: area, exp: exp, reached: reached, rebirth: rb,
 				target: { rankName: pole ? 'Pole' : 'Shrine', kind: 'spot', who: '', place: area, reward: nth } };
 		};
-		return { seq: o.seq, seyan: o.seyan, state: o.st, find: o.find && o.find.length === 4 ? { id: o.find[0], shrine: !!o.find[1], x: o.find[2], y: o.find[3] } : null,
+		return { seq: o.seq, seyan: o.seyan, state: o.st,
+			rec: (o.rec || []).filter(function (a) { return a.length === 5; })
+				.map(function (a) { return { id: a[0], shrine: !!a[1], idx: a[2], x: a[3], y: a[4] }; }),
 			poles: (o.poles || []).map(function (a) {
 				var rb = !!a[3], k = (rb ? 'R' : '') + a[0];
 				count[k] = (count[k] || 0) + 1;
@@ -2257,34 +2259,28 @@
 			}),
 			shrines: (o.shrines || []).map(function (a) { return spot(false, a[0], 0, !!a[1], false, ''); }) };
 	}
-	// Auto recording (as GameModel.swift / .kt: notePoleRead): every finished read keeps what's reached, per
-	// character ('poleBase.<name>'). The first read after login (the quiet one) only sets that starting
-	// point and never records anything; a later read after a find (a new pole's or shrine's message, mobile_ui.c
-	// pole_found) records the one pole or shrine that turned reached since, where you stood when you found
-	// it, as Here does. None or several (played elsewhere since), or one already recorded: nothing.
-	var poleBaseAsked = null, poleBaseRead = null, poleFindSeen = 0;	// the character the login read was asked for / a read has finished for since
+	// Auto recording (as GameModel.swift / .kt: notePoleRead): mobile_ui.c tells each find (a new pole's or
+	// shrine's message) against the read before it (pole_tell), and gives the ones it could tell apart as
+	// "rec": the pole or shrine and where you stood when you found it, recorded here as Here does, unless
+	// already recorded.
+	var poleBaseAsked = null, poleFindSeen = 0;	// the character the login read was asked for / the last find recorded
 	function notePoleRead(pl) {
 		var name = st && st.name;
 		if (pl.state !== 2 || !name) return;
-		var keyOf = function (p) { return qkeyOf(p.target); };
-		var reached = pl.poles.filter(function (p) { return p.reached; }).map(keyOf)
-			.concat(pl.seyan === 1 ? pl.shrines.filter(function (p) { return p.reached; }).map(keyOf) : []);
-		var base = poleBaseRead === name ? load('poleBase.' + name, null) : null;
-		store('poleBase.' + name, reached);
-		poleBaseRead = name;
-		var f = pl.find;
-		if (!f || f.id === poleFindSeen) return;
-		poleFindSeen = f.id;
-		if (!Array.isArray(base)) return;
-		var fresh = (f.shrine ? pl.shrines : pl.poles).filter(function (p) { return p.reached && base.indexOf(keyOf(p)) < 0; });
-		if (fresh.length !== 1) return;
-		var spot = fresh[0], t = spot.target, key = keyOf(spot);
-		if (markCount(key, 'item')) return;
-		qmarks.push({ id: uuid(), kind: 'item', rank: t.rankName, who: t.who, place: t.place, reward: t.reward,
-			x: f.x, y: f.y, character: name, time: isoNow() });
-		saveMarks();
-		hint('📍 ' + t.rankName + ' recorded: ' + spot.area + ' at ' + f.x + ', ' + f.y);
-		renderAll();
+		var added = false;
+		pl.rec.forEach(function (r) {
+			if (r.id <= poleFindSeen) return;
+			poleFindSeen = r.id;
+			var spot = (r.shrine ? pl.shrines : pl.poles)[r.idx];
+			if (!spot) return;
+			var t = spot.target;
+			if (markCount(qkeyOf(t), 'item')) return;
+			qmarks.push({ id: uuid(), kind: 'item', rank: t.rankName, who: t.who, place: t.place, reward: t.reward,
+				x: r.x, y: r.y, character: name, time: isoNow() });
+			added = true;
+			hint('📍 ' + t.rankName + ' recorded: ' + spot.area + ' at ' + r.x + ', ' + r.y);
+		});
+		if (added) { saveMarks(); renderAll(); }
 	}
 
 	// what the open tab lists, as its buttons number it
@@ -3090,8 +3086,8 @@
 			var pl = cjson('ui_poles');
 			if (pl) { poles = polesFrom(pl); notePoleRead(poles); }
 		}
-		// at login: the poles read once, quietly, as the starting point finds are told from (notePoleRead)
-		if (st.name && poleBaseAsked !== st.name) { poleBaseAsked = st.name; poleBaseRead = null; q(A.POLES, 2); }
+		// at login: the poles read once, quietly, as the "before" finds are told from (mobile_ui.c pole_tell)
+		if (st.name && poleBaseAsked !== st.name) { poleBaseAsked = st.name; q(A.POLES, 2); }
 		// looked at someone: the look card
 		var seq = st.lk.seq;
 		if (lookSeen != null && seq !== lookSeen && seq) {

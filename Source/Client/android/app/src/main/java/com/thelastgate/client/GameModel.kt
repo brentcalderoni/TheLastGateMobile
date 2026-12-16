@@ -380,7 +380,9 @@ data class Spot(
 	val target: MarkTarget get() = MarkTarget(if (pole) "Pole" else "Shrine", "", area, nth)
 }
 
-data class PoleFind(val id: Int, val shrine: Boolean, val x: Int, val y: Int)
+/** what a read recorded (mobile_ui.c pole_tell): a find, the pole or shrine (index into poles / shrines) it
+ *  turned out to be, and where you stood */
+data class PoleRec(val id: Int, val shrine: Boolean, val idx: Int, val x: Int, val y: Int)
 
 /** ui_poles: the server's poles (all of them, those you reached marked) and the Seyan shrines */
 data class PoleList(
@@ -389,8 +391,8 @@ data class PoleList(
 	val seyan: Int = -1,	// -1 not known yet, 0 not a Seyan'du (no shrine list), 1
 	val shrines: List<Spot> = emptyList(),
 	val state: Int = 0,	// 2 read, 3 the server didn't answer
-	/** the latest find (a new pole / shrine's message) this list was read after: GameModel.notePoleRead */
-	val find: PoleFind? = null,
+	/** what this read recorded: GameModel.notePoleRead */
+	val rec: List<PoleRec> = emptyList(),
 ) {
 	companion object {
 		fun parse(json: String): PoleList? {
@@ -407,9 +409,11 @@ data class PoleList(
 				val a = arr(e)
 				Spot(i, false, str(a.getOrNull(0)), 0, int(a.getOrNull(1)) != 0, false, "")
 			}
-			val f = ints(o.opt("find"))
-			return PoleList(int(o.opt("seq")), poles, int(o.opt("seyan")), shrines, int(o.opt("st")),
-				if (f.size == 4) PoleFind(f[0], f[1] != 0, f[2], f[3]) else null)
+			val rec = arr(o.opt("rec")).mapNotNull { e ->
+				val a = ints(e)
+				if (a.size == 5) PoleRec(a[0], a[1] != 0, a[2], a[3], a[4]) else null
+			}
+			return PoleList(int(o.opt("seq")), poles, int(o.opt("seyan")), shrines, int(o.opt("st")), rec)
 		}
 	}
 }
@@ -1405,10 +1409,9 @@ object GameModel {
 				buffGearSync(s)
 				if (s.questSeq != quests.seq) Native.uiQuests()?.let { QuestList.parse(it) }?.let { quests = it }
 				if (s.poleSeq != poles.seq) Native.uiPoles()?.let { PoleList.parse(it) }?.let { poles = it; notePoleRead(it) }
-				// at login: the poles read once, quietly, as the starting point finds are told from (notePoleRead)
+				// at login: the poles read once, quietly, as the "before" finds are told from (mobile_ui.c pole_tell)
 				if (poleBaseAsked != s.name && s.name.isNotEmpty()) {
 					poleBaseAsked = s.name
-					poleBaseRead = null
 					q(Op.POLES, 2)
 				}
 				// looked at someone: show them in the Look panel
@@ -2130,35 +2133,26 @@ object GameModel {
 	// ---------------------------------------------------------------- auto recording of poles and shrines
 
 	private var poleBaseAsked: String? = null	// the character the login read was asked for
-	private var poleBaseRead: String? = null	// the character a read has finished for since: finds count from then on
-	private var poleFindSeen = 0	// the last find handled (mobile_ui.c find ids start over each run, as this does)
+	private var poleFindSeen = 0	// the last find recorded (mobile_ui.c find ids start over each run, as this does)
 
-	/** Every finished read of the poles: what's reached is kept per character ("poleBase.<name>"). The first
-	 *  read after login (the quiet one) only sets that starting point and never records anything. A later read
-	 *  after a find (a new pole's or shrine's message, mobile_ui.c pole_found) records the one pole or
-	 *  shrine that turned reached since the last read where you stood when you found it, as Here does;
-	 *  none or several (played elsewhere since) and nothing is recorded. Neither is a spot already recorded. */
+	/** Every finished read of the poles: mobile_ui.c tells each find (a new pole's or shrine's message)
+	 *  against the read before it (pole_tell), and gives the ones it could tell apart as "rec": the pole or
+	 *  shrine and where you stood when you found it, recorded here as Here does, unless already recorded. */
 	private fun notePoleRead(pl: PoleList) {
 		val name = st?.name ?: return
 		if (pl.state != 2 || name.isEmpty()) return
-		val reached = pl.poles.filter { it.reached }.map { it.target.key } +
-			(if (pl.seyan == 1) pl.shrines.filter { it.reached }.map { it.target.key } else emptyList())
-		val k = "poleBase." + name
-		val base = if (poleBaseRead == name && Prefs.p.contains(k)) Prefs.p.getStringSet(k, emptySet())!!.toSet() else null
-		Prefs.p.edit().putStringSet(k, reached.toSet()).apply()
-		poleBaseRead = name
-		val f = pl.find ?: return
-		if (f.id == poleFindSeen) return
-		poleFindSeen = f.id
-		if (base == null) return
-		val new = (if (f.shrine) pl.shrines else pl.poles).filter { it.reached && it.target.key !in base }
-		if (new.size != 1) return
-		val spot = new[0]; val t = spot.target
-		if (markCount(t, "item") > 0) return
-		val mark = QuestMark(kind = "item", rank = t.rank, who = t.who, place = t.place, reward = t.reward, x = f.x, y = f.y,
-			npc = null, npcX = null, npcY = null, character = name, time = QuestMark.now())
-		changeQuestMarks(questMarks + mark)
-		showHint("📍 ${t.rank} recorded: ${spot.area} at ${f.x}, ${f.y}")
+		for (r in pl.rec) {
+			if (r.id <= poleFindSeen) continue
+			poleFindSeen = r.id
+			val list = if (r.shrine) pl.shrines else pl.poles
+			val spot = list.getOrNull(r.idx) ?: continue
+			val t = spot.target
+			if (markCount(t, "item") > 0) continue
+			val mark = QuestMark(kind = "item", rank = t.rank, who = t.who, place = t.place, reward = t.reward, x = r.x, y = r.y,
+				npc = null, npcX = null, npcY = null, character = name, time = QuestMark.now())
+			changeQuestMarks(questMarks + mark)
+			showHint("📍 ${t.rank} recorded: ${spot.area} at ${r.x}, ${r.y}")
+		}
 	}
 
 	/** the records for a quest: of its item, of its giver */

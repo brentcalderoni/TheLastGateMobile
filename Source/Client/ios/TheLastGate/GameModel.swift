@@ -303,8 +303,9 @@ struct PoleList {
 	var seyan = -1		// -1 not known yet, 0 not a Seyan'du (no shrine list), 1
 	var shrines: [Spot] = []
 	var state = 0		// 2 read, 3 the server didn't answer
-	/// the latest find (a new pole / shrine's message) this list was read after: GameModel.notePoleRead
-	var find: (id: Int, shrine: Bool, x: Int, y: Int)?
+	/// what this read recorded (mobile_ui.c pole_tell): a find, the pole or shrine (index into poles /
+	/// shrines) it turned out to be, and where you stood: GameModel.notePoleRead
+	var rec: [(id: Int, shrine: Bool, idx: Int, x: Int, y: Int)] = []
 
 	init() {}
 	init?(json: String) {
@@ -312,8 +313,10 @@ struct PoleList {
 		seq = int(o["seq"])
 		seyan = int(o["seyan"])
 		state = int(o["st"])
-		let f = arr(o["find"])
-		if f.count == 4 { find = (int(f[0]), int(f[1]) != 0, int(f[2]), int(f[3])) }
+		rec = arr(o["rec"]).compactMap { e in
+			let a = arr(e)
+			return a.count == 5 ? (int(a[0]), int(a[1]) != 0, int(a[2]), int(a[3]), int(a[4])) : nil
+		}
 		var count: [String: Int] = [:]
 		poles = arr(o["poles"]).enumerated().map { i, e in
 			let a = arr(e), area = str(a[safe: 0]), rb = int(a[safe: 3]) != 0
@@ -1196,10 +1199,9 @@ final class GameModel: ObservableObject {
 			buffGearSync()
 			if s.questSeq != quests.seq, let q = ui_quests(), let ql = QuestList(json: String(cString: q)) { quests = ql }
 			if s.poleSeq != poles.seq, let p = ui_poles(), let pl = PoleList(json: String(cString: p)) { poles = pl; notePoleRead(pl) }
-			// at login: the poles read once, quietly, as the starting point finds are told from (notePoleRead)
+			// at login: the poles read once, quietly, as the "before" finds are told from (mobile_ui.c pole_tell)
 			if poleBaseAsked != s.name, !s.name.isEmpty {
 				poleBaseAsked = s.name
-				poleBaseRead = nil
 				q(.poles, 2)
 			}
 			// looked at someone: show them in the Look panel
@@ -1890,31 +1892,24 @@ final class GameModel: ObservableObject {
 	// MARK: auto recording of poles and shrines
 
 	private var poleBaseAsked: String?	// the character the login read was asked for
-	private var poleBaseRead: String?	// the character a read has finished for since: finds count from then on
-	private var poleFindSeen = 0		// the last find handled (mobile_ui.c find ids start over each run, as this does)
+	private var poleFindSeen = 0		// the last find recorded (mobile_ui.c find ids start over each run, as this does)
 
-	/// Every finished read of the poles: what's reached is kept per character ("poleBase.<name>"). The first
-	/// read after login (the quiet one) only sets that starting point and never records anything. A later read
-	/// after a find (a new pole's or shrine's message, mobile_ui.c pole_found) records the one pole or
-	/// shrine that turned reached since the last read where you stood when you found it, as Here does;
-	/// none or several (played elsewhere since) and nothing is recorded. Neither is a spot already recorded.
+	/// Every finished read of the poles: mobile_ui.c tells each find (a new pole's or shrine's message)
+	/// against the read before it (pole_tell), and gives the ones it could tell apart as "rec": the pole or
+	/// shrine and where you stood when you found it, recorded here as Here does, unless already recorded.
 	private func notePoleRead(_ pl: PoleList) {
 		guard pl.state == 2, let name = st?.name, !name.isEmpty else { return }
-		let reached = pl.poles.filter(\.reached).map(\.target.key) + (pl.seyan == 1 ? pl.shrines.filter(\.reached).map(\.target.key) : [])
-		let key = "poleBase." + name
-		let base = poleBaseRead == name ? UserDefaults.standard.stringArray(forKey: key).map(Set.init) : nil
-		UserDefaults.standard.set(reached, forKey: key)
-		poleBaseRead = name
-		guard let f = pl.find, f.id != poleFindSeen else { return }
-		poleFindSeen = f.id
-		guard let base else { return }
-		let new = (f.shrine ? pl.shrines : pl.poles).filter { $0.reached && !base.contains($0.target.key) }
-		guard new.count == 1, let spot = new.first, markCount(spot.target, kind: "item") == 0 else { return }
-		let t = spot.target
-		let mark = QuestMark(kind: "item", rank: t.rank, who: t.who, place: t.place, reward: t.reward, x: f.x, y: f.y,
-				     npc: nil, npcX: nil, npcY: nil, character: name, time: Date())
-		changeQuestMarks { $0.append(mark) }
-		showHint("📍 \(t.rank) recorded: \(spot.area) at \(f.x), \(f.y)")
+		for r in pl.rec where r.id > poleFindSeen {
+			poleFindSeen = r.id
+			let list = r.shrine ? pl.shrines : pl.poles
+			guard r.idx >= 0, r.idx < list.count else { continue }
+			let spot = list[r.idx], t = spot.target
+			guard markCount(t, kind: "item") == 0 else { continue }
+			let mark = QuestMark(kind: "item", rank: t.rank, who: t.who, place: t.place, reward: t.reward, x: r.x, y: r.y,
+					     npc: nil, npcX: nil, npcY: nil, character: name, time: Date())
+			changeQuestMarks { $0.append(mark) }
+			showHint("📍 \(t.rank) recorded: \(spot.area) at \(r.x), \(r.y)")
+		}
 	}
 
 	/// the records for a quest: of its item, of its giver
