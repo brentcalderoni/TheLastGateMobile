@@ -1498,6 +1498,13 @@ struct HeroSheet: View {
 						m.showHint("Description added to the chat log")
 					})
 				}
+				// greater scrolls used, as the server counts them (mobile_ui.c ui_state "gscroll")
+				let g = st.gscroll
+				if g.count >= 4, g[0] > 0 || g[2] > 0 {
+					(Text("Greater scrolls (") + Text("+n").foregroundColor(Theme.accent)
+					 + Text(" beside a name): \(g[0]) of \(g[1]) attribute · \(g[2]) of \(g[3]) skill"))
+						.font(.system(size: 11)).foregroundColor(Theme.dim)
+				}
 				SectionTitle(text: "Skills & spells — tap a name to use it, hold for more")
 				ForEach(st.skills) { s in
 					row(s, color: s.show == 4 ? Color(hex: 0xe07a6a) : s.show == 2 ? Color(hex: 0xffae5c) : Theme.text, raisable: s.show == 1,
@@ -1513,7 +1520,10 @@ struct HeroSheet: View {
 	private func row(_ r: StatRow, color: Color, raisable: Bool = true, tapName: @escaping () -> Void,
 			 holdName: (() -> [RadialItem])? = nil) -> some View {
 		let canRaise = raisable && r.cost >= 0 && r.cost <= st.avail
-		let name = Text(r.name).foregroundColor(color).lineLimit(1).minimumScaleFactor(0.85)
+		// greater scroll points: a gold +n after the name
+		let name = (Text(r.name).foregroundColor(color)
+			    + Text(r.greater > 0 ? " +\(r.greater)" : "").font(.system(size: 12, weight: .semibold)).foregroundColor(Theme.accent))
+			.lineLimit(1).minimumScaleFactor(0.85)
 			.frame(maxWidth: .infinity, alignment: .leading)
 			.contentShape(Rectangle())
 		return HStack(spacing: 6) {

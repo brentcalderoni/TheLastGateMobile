@@ -176,6 +176,8 @@ Three tabs:
   * **Attributes**: tap a name for its description (in chat). Use **+ / −** to raise; hold them for ×10.
   * **Skills & spells**: tap a name to use it, hold it for ✨ use / 📖 describe and put on a spell button.
   * With "Show base values" on, a blue column shows what you raised each one to, before gear and buffs.
+  * A gold **+n** after a name is what greater scrolls added to it; a line under the attributes counts
+    the greater scrolls you've used (attribute: of 10; skill: of one per skill you know).
 * **Combat**: the server's detailed stat page, the desktop's Offense / Defense views on one page.
   Tap a stat for what it means. It covers:
   * **General**: Cooldown Duration, Spell Aptitude, Spell Bonus (Skill Bonus with some cards), Spell

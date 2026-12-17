@@ -135,6 +135,7 @@ data class StatRow(
 	val nr: Int = -1,	// skills: the server's skill number (what a macro casts)
 	val used: Boolean = false,	// skills: one you cast (its description starts "Use"), not a passive
 	val max: Int = 0,	// the most the base can be raised to (0 not known)
+	val greater: Int = 0,	// points greater scrolls added (the server's [1])
 )
 
 /** A line of the server's stat page (the desktop's Cooldown Duration, Spell Aptitude,
@@ -558,6 +559,7 @@ data class GameState(
 	val pickSkill: Int = -1, val pickName: String = "",
 	val attrs: List<StatRow> = emptyList(),
 	val skills: List<StatRow> = emptyList(),
+	val gscroll: List<Int> = emptyList(),	// greater scrolls used: attribute points, of (10), skill points, of (one per skill known)
 	val meta: List<MetaStat> = emptyList(),
 	val buffs: List<Int> = emptyList(),
 	val buffLeft: List<Int> = emptyList(),	// per buff, how much is left: 0..16
@@ -654,13 +656,14 @@ data class GameState(
 				attrs = arr(o.opt("attr")).mapIndexed { i, v ->
 					val a = arr(v)
 					StatRow(i, str(a.getOrNull(0)), int(a.getOrNull(1)), int(a.getOrNull(2)), int(a.getOrNull(3)), int(a.getOrNull(4)), 1,
-						max = int(a.getOrNull(5)))
+						max = int(a.getOrNull(5)), greater = int(a.getOrNull(6)))
 				},
+				gscroll = ints(o.opt("gscroll")),
 				skills = arr(o.opt("skills")).map { v ->
 					val a = arr(v)
 					StatRow(100 + int(a.getOrNull(0)), str(a.getOrNull(1)), int(a.getOrNull(2)), int(a.getOrNull(3)),
 						int(a.getOrNull(4)), int(a.getOrNull(5)), int(a.getOrNull(6)),
-						nr = int(a.getOrNull(7)), used = int(a.getOrNull(8)) != 0, max = int(a.getOrNull(9)))
+						nr = int(a.getOrNull(7)), used = int(a.getOrNull(8)) != 0, max = int(a.getOrNull(9)), greater = int(a.getOrNull(10)))
 				},
 				meta = arr(o.opt("meta")).map { v ->
 					val a = arr(v)

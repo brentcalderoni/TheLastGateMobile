@@ -1956,27 +1956,38 @@ EMSCRIPTEN_KEEPALIVE const char *ui_state(void)
 	put("],\"xb\":[");
 	for (n=0; n<20; n++) { put("%s[",n?",":""); put_str(pdata.xbutton[n].name); put(",%d]",pdata.xbutton[n].skill_nr); }
 
-	// attributes, hitpoints, mana: [name, value, base, cost, raised, max]
-	// (max: the most the base can be raised to, the server's [2]: Server/data.h struct character)
+	// attributes, hitpoints, mana: [name, value, base, cost, raised, max, greater]
+	// (max: the most the base can be raised to, the server's [2]; greater: the points greater
+	// attribute scrolls added, the server's [1]: Server/data.h struct character)
 	put("],\"attr\":[");
 	for (n=0; n<5; n++) {
 		put("%s[",n?",":""); put_str(at_name[n]);
-		put(",%d,%d,%d,%d,%d]",at_score(n)+stat_raised[n],pl.attrib[n][0]+stat_raised[n],
-		    cost(attrib_needed(n,pl.attrib[n][0]+stat_raised[n])),stat_raised[n],pl.attrib[n][2]);
+		put(",%d,%d,%d,%d,%d,%d]",at_score(n)+stat_raised[n],pl.attrib[n][0]+stat_raised[n],
+		    cost(attrib_needed(n,pl.attrib[n][0]+stat_raised[n])),stat_raised[n],pl.attrib[n][2],pl.attrib[n][1]);
 	}
-	put(",[\"Hitpoints\",%d,%d,%d,%d,%d]",pl.hp[5]+stat_raised[5],pl.hp[0]+stat_raised[5],cost(hp_needed(pl.hp[0]+stat_raised[5])),stat_raised[5],pl.hp[2]);
-	put(",[\"Mana\",%d,%d,%d,%d,%d]",pl.mana[5]+stat_raised[7],pl.mana[0]+stat_raised[7],cost(mana_needed(pl.mana[0]+stat_raised[7])),stat_raised[7],pl.mana[2]);
+	put(",[\"Hitpoints\",%d,%d,%d,%d,%d,0]",pl.hp[5]+stat_raised[5],pl.hp[0]+stat_raised[5],cost(hp_needed(pl.hp[0]+stat_raised[5])),stat_raised[5],pl.hp[2]);
+	put(",[\"Mana\",%d,%d,%d,%d,%d,0]",pl.mana[5]+stat_raised[7],pl.mana[0]+stat_raised[7],cost(mana_needed(pl.mana[0]+stat_raised[7])),stat_raised[7],pl.mana[2]);
+
+	// greater scrolls used, as the server counts them (use_scrollA): attribute points of the 10
+	// allowed, skill points, and the skill allowance (one per skill known, of the first 50)
+	{
+		int ga=0,gs=0,known=0;
+		for (n=0; n<5; n++) ga+=pl.attrib[n][1];
+		for (n=0; n<50; n++) { gs+=pl.skill[n][1]; if (pl.skill[n][0]) known++; }
+		put("],\"gscroll\":[%d,10,%d,%d",ga,gs,known);
+	}
 
 	// skills in display order: [index, name, value, base, cost, raised, show, skill number,
-	// used: 1 the description starts "Use" (a spell or skill you cast), 0 passive, max (as the attributes')]
+	// used: 1 the description starts "Use" (a spell or skill you cast), 0 passive, max (as the attributes'),
+	// greater (as the attributes')]
 	put("],\"skills\":[");
 	for (n=m=0; skilltab && n<MAXSKILL; n++) {	// engine() allocates skilltab when the game starts
 		int nr=skilltab[n].nr;
 		if (!skilltab[n].show || !skilltab[n].name[0]) continue;
 		put("%s[%d,",m++?",":"",n); put_str(skilltab[n].name);
-		put(",%d,%d,%d,%d,%d,%d,%d,%d]",sk_score(nr)+stat_raised[n+8],pl.skill[nr][0]+stat_raised[n+8],
+		put(",%d,%d,%d,%d,%d,%d,%d,%d,%d]",sk_score(nr)+stat_raised[n+8],pl.skill[nr][0]+stat_raised[n+8],
 		    cost(skill_needed(nr,pl.skill[nr][0]+stat_raised[n+8])),stat_raised[n+8],skilltab[n].show,
-		    nr,strncmp(skilltab[n].desc,"Use",3)==0,pl.skill[nr][2]);
+		    nr,strncmp(skilltab[n].desc,"Use",3)==0,pl.skill[nr][2],nr<50 ? pl.skill[nr][1] : 0);
 	}
 
 	put("],");

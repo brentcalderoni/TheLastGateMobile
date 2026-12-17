@@ -2059,13 +2059,23 @@
 
 	function statRow(r, color, raisable, nameAttrs) {
 		var canRaise = raisable && r.cost >= 0 && r.cost <= st.avail;
-		return '<div class="stat">' + '<span class="nm" ' + nameAttrs + ' style="color:' + color + '">' + esc(r.name) + '</span>' +
+		return '<div class="stat">' + '<span class="nm" ' + nameAttrs + ' style="color:' + color + '">' + esc(r.name) +
+			(r.greater > 0 ? ' <b class="gs" title="Greater scroll points">+' + r.greater + '</b>' : '') + '</span>' +
 			(st.toggles[1] ? '<span class="base">' + r.base + '</span>' +	// and the most it can be raised to (gold once it's there)
 				'<span class="max' + (r.max > 0 && r.base >= r.max ? ' top' : '') + '">' + (r.max > 0 ? '/' + r.max : '') + '</span>' : '') +
 			'<span class="val' + (r.raised ? ' up' : '') + '">' + r.value + '</span>' +
 			'<span class="cost">' + (raisable && r.cost >= 0 ? num(r.cost) : '') + '</span>' +
 			'<button class="step" data-down="' + r.id + '"' + (r.raised ? '' : ' disabled') + ' title="Lower (Shift: ×10)">−</button>' +
 			'<button class="step" data-up="' + r.id + '"' + (canRaise ? '' : ' disabled') + ' title="Raise (Shift: ×10)">+</button></div>';
+	}
+
+	// greater scrolls used, as the server counts them: attribute points of the 10 allowed,
+	// skill points of one per skill known (mobile_ui.c ui_state "gscroll")
+	function gscrollHTML() {
+		var g = st.gscroll || [];
+		if (!(g[0] > 0 || g[2] > 0)) return '';
+		return '<p class="dim small">Greater scrolls (<b class="gs">+n</b> beside a name): ' + g[0] + ' of ' + g[1] + ' attribute · ' +
+			g[2] + ' of ' + g[3] + ' skill</p>';
 	}
 
 	function heroHTML() {
@@ -2086,12 +2096,13 @@
 		h += sec('Attributes — click a name for details · Shift-click +/− for ×10');
 		if (st.toggles[1]) h += '<p class="dim small">Blue: base value (what you raised it to) / the most it can be raised to; white: with gear and buffs</p>';
 		st.attr.forEach(function (a, i) {
-			h += statRow({ id: i, name: a[0], value: a[1], base: a[2], cost: a[3], raised: a[4], max: a[5] }, 'var(--text)', true, 'data-a="attr" data-v="' + i + '" role="button"');
+			h += statRow({ id: i, name: a[0], value: a[1], base: a[2], cost: a[3], raised: a[4], max: a[5], greater: a[6] }, 'var(--text)', true, 'data-a="attr" data-v="' + i + '" role="button"');
 		});
+		h += gscrollHTML();
 		h += sec('Skills &amp; spells — click to use · right click to read &amp; copy for a spell button');
 		st.skills.forEach(function (s) {
 			var color = s[6] === 4 ? '#e07a6a' : s[6] === 2 ? '#ffae5c' : 'var(--text)';
-			h += statRow({ id: 100 + s[0], name: s[1], value: s[2], base: s[3], cost: s[4], raised: s[5], max: s[9] }, color, s[6] === 1,
+			h += statRow({ id: 100 + s[0], name: s[1], value: s[2], base: s[3], cost: s[4], raised: s[5], max: s[9], greater: s[10] }, color, s[6] === 1,
 				'data-skill="' + s[0] + '" data-name="' + esc(s[1]) + '" role="button"');
 		});
 		if (!st.skills.length) h += '<p class="dim">No skills yet.</p>';

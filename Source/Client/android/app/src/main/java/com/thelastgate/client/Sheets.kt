@@ -1805,6 +1805,15 @@ private fun HeroStats(st: GameState) {
 				})
 			}
 		}
+		// greater scrolls used, as the server counts them (mobile_ui.c ui_state "gscroll")
+		val g = st.gscroll
+		if (g.size >= 4 && (g[0] > 0 || g[2] > 0)) {
+			Text(buildAnnotatedString {
+				append("Greater scrolls (")
+				withStyle(SpanStyle(color = Theme.accent)) { append("+n") }
+				append(" beside a name): ${g[0]} of ${g[1]} attribute · ${g[2]} of ${g[3]} skill")
+			}, color = Theme.dim, fontSize = 11.sp)
+		}
 		SectionTitle("Skills & spells — tap a name to use it, hold for more")
 		for (s in st.skills) {
 			key(s.id) {
@@ -1826,8 +1835,10 @@ private fun HeroRow(st: GameState, r: StatRow, color: Color, raisable: Boolean =
 	Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
 		val nameMod = Modifier.weight(1f)
 		val tapMod = if (holdName != null) Modifier.radialPress("skill${r.id}", tap = tapName, items = holdName) else Modifier.plainTap(tapName)
-		Box(nameMod.then(tapMod), contentAlignment = Alignment.CenterStart) {
-			PanelText(r.name, 14f, color = color, maxLines = 1, minScale = 0.85f)
+		Row(nameMod.then(tapMod), verticalAlignment = Alignment.CenterVertically) {
+			PanelText(r.name, 14f, color = color, maxLines = 1, minScale = 0.85f, modifier = Modifier.weight(1f, fill = false))
+			// greater scroll points: a gold +n after the name
+			if (r.greater > 0) PanelText(" +${r.greater}", 12f, color = Theme.accent, weight = FontWeight.SemiBold, maxLines = 1)
 		}
 		if ((st.toggles.getOrNull(1) ?: 0) != 0) {	// Show base values: what you raised it to, before gear and buffs
 			PanelText("${r.base}", 12f, color = hex(0x8fb4ff), align = TextAlign.End, modifier = Modifier.width(30.dp))
