@@ -17,6 +17,11 @@ columns so it all fits).
   Harakim), **Body**.
 * **Settings**: sound effects, shadows, dark interface. **Display**: the in-game display switches as
   they'll be when you start (names, health bars, health in %, hide walls, base values).
+* **Characters** (at the top) lists every character that has logged in on this device (in the
+  browser: this browser), with its class. Tap one to put it on the form, with its settings (volume,
+  macros), the way Load bundle does; the one on the form is kept
+  first, so switching loses nothing. A character is kept when it logs in and before Load, Load
+  bundle or New account replaces it. ✕ / the bin removes this device's copy only.
 * **Start** logs in. The status box below shows what the server says.
 * **Load from Files / Save to Files**: character files (`.moa`). Pick them from or save them to
   anywhere (iCloud Drive / Google Drive, Downloads, a USB drive...). They work in the Windows, Linux

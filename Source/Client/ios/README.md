@@ -80,6 +80,9 @@ run `xcodegen` here after changing it (or after adding a C source file).
 * **Load from Files / Save to Files**: character files (`.moa`) are picked from and saved to
   wherever the player chooses in the Files app (iCloud Drive, On My iPhone, a USB drive...), not
   kept inside the app. They work with the Windows, Linux and browser clients.
+* **Characters** on the login screen: every character that logs in is also kept inside the app
+  (Application Support/`characters`, one bundle each), so the login screen can switch between
+  them, with their settings, without the Files app (launcher.c, the in-app character library).
 * Screenshots (Settings ▸ Screenshot) open the share sheet: Save Image, Save to Files, ...
 * Settings (`TLG.dat`) and the unique ID are kept in the app's Application Support folder.
 * The screen stays on while playing; game sounds follow the silent switch and mix with music.

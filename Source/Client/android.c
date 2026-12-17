@@ -371,6 +371,8 @@ void web_login_set(int f,const char *text);
 const char *web_login_state(void);
 void web_login_bundle(const char *json);
 const char *web_login_bundle_take(void);
+const char *web_login_chars(void);
+void web_login_char(int op,const char *file);
 
 static void lock(void) { pthread_mutex_lock(&app_lock); }
 static void unlock(void) { pthread_mutex_unlock(&app_lock); }
@@ -401,6 +403,7 @@ JNI(jstring,uiQuests)(JNIEnv *env,jclass c) { (void)c; POLL(ui_quests()); }
 JNI(jstring,uiPoles)(JNIEnv *env,jclass c) { (void)c; POLL(ui_poles()); }
 JNI(jstring,uiGuide)(JNIEnv *env,jclass c,jint x,jint y) { (void)c; POLL(ui_guide(x,y)); }
 JNI(jstring,webLoginState)(JNIEnv *env,jclass c) { (void)c; POLL(web_login_state()); }
+JNI(jstring,webLoginChars)(JNIEnv *env,jclass c) { jstring r; (void)c; lock(); r=out(env,web_login_chars()); unlock(); return r; }	// reads files: not a poll that may skip
 
 JNI(jstring,uiTargetNext)(JNIEnv *env,jclass c) { jstring r; (void)c; lock(); r=out(env,ui_target_next()); unlock(); return r; }
 JNI(jstring,uiPentNext)(JNIEnv *env,jclass c) { jstring r; (void)c; lock(); r=out(env,ui_pent_next()); unlock(); return r; }
@@ -426,6 +429,7 @@ JNI(void,uiBuffgearLearn)(JNIEnv *env,jclass c) { (void)env; (void)c; lock(); ui
 JNI(void,mobileType)(JNIEnv *env,jclass c,jstring text) { (void)c; WITH_STR(text,mobile_type(s)); }
 JNI(void,webLoginSet)(JNIEnv *env,jclass c,jint f,jstring text) { (void)c; WITH_STR(text,web_login_set(f,s)); }
 JNI(void,webLoginBundle)(JNIEnv *env,jclass c,jstring json) { (void)c; WITH_STR(json,web_login_bundle(s)); }
+JNI(void,webLoginChar)(JNIEnv *env,jclass c,jint op,jstring file) { (void)c; WITH_STR(file,web_login_char(op,s)); }
 JNI(jstring,webLoginBundleTake)(JNIEnv *env,jclass c) { jstring r; (void)c; lock(); r=out(env,web_login_bundle_take()); unlock(); return r; }	// ASCII: \uXXXX for the rest
 
 JNI(void,soundSetVolume)(JNIEnv *env,jclass c,jint pct) { (void)env; (void)c; sound_set_volume(pct); }	// an int the mixer reads: no lock

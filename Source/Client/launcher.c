@@ -31,6 +31,7 @@ void so_connect(HWND hwnd);
 void translate_okey2race(int *race_ptr,int *sex_ptr,int *gamemode_ptr,int *season_ptr);
 void setres_1280(void);
 int load_char(HWND hwnd,char *name);
+int load_char_ask(HWND hwnd,char *name,int ask);
 void save_char(HWND hwnd,char *name);
 void platform_apply_screenmode(void);
 void platform_set_cursor(int type);
@@ -614,27 +615,17 @@ static void bundle_name(char *name,int len)
 	for (p=name; *p; p++) if (!isalnum((unsigned char)*p) && *p!='.' && *p!='-' && *p!='_') *p='_';
 }
 
-static void bundle_save(void)
+// Writes the character (okey, pdata) and settings (a JSON object, or NULL for
+// none) as a bundle at path. 1: written
+static int bundle_write(const char *path,const char *settings)
 {
-	char name[64],path[1024],msg[160],*acct;
+	char *acct;
 	const char *set;
 	FILE *fp;
 
-	bundle_name(name,sizeof(name));
-#ifdef TLG_WEB
-	snprintf(path,sizeof(path),"%s",name);	// relative to /game
-#else
-	snprintf(path,sizeof(path),"%s/%s",app_temp_dir(),name);
-#endif
-	read_fields();
-
 	fp=fopen(path,"wb");
-	if (!fp) {
-		snprintf(msg,sizeof(msg),"Could not write \"%s\".",name);
-		MessageBox(NULL,msg,"Error",MB_OK|MB_ICONSTOP);
-		return;
-	}
-	set=bundle_out ? skip_ws(bundle_out) : "";
+	if (!fp) return 0;
+	set=settings ? skip_ws(settings) : "";
 	acct=json_ascii(okey.name,strnlen(okey.name,sizeof(okey.name)));
 	fprintf(fp,"{\"tlgBundle\":1,\n\"account\":\"");
 	for (const char *a=acct ? acct : ""; *a; a++) {
@@ -650,7 +641,26 @@ static void bundle_save(void)
 		b64_put(fp,ch,sizeof(ch));
 	}
 	fprintf(fp,"\",\n\"settings\":%s}\n",*set=='{' ? set : "{}");
-	fclose(fp);
+	return fclose(fp)==0;
+}
+
+static void bundle_save(void)
+{
+	char name[64],path[1024],msg[160];
+
+	bundle_name(name,sizeof(name));
+#ifdef TLG_WEB
+	snprintf(path,sizeof(path),"%s",name);	// relative to /game
+#else
+	snprintf(path,sizeof(path),"%s/%s",app_temp_dir(),name);
+#endif
+	read_fields();
+
+	if (!bundle_write(path,bundle_out)) {
+		snprintf(msg,sizeof(msg),"Could not write \"%s\".",name);
+		MessageBox(NULL,msg,"Error",MB_OK|MB_ICONSTOP);
+		return;
+	}
 
 	snprintf(msg,sizeof(msg),"Saved as \"%s\": the character and its settings (volume and macros).",name);
 	MessageBox(NULL,msg,"Done",MB_OK);
@@ -662,13 +672,72 @@ static void bundle_save(void)
 	unlink(path);
 }
 
-static void bundle_load(void)
+// a bundle file's contents (NUL-terminated, malloc'd), or NULL
+static char *bundle_slurp(const char *path)
 {
-	char path[1024],moa[1024],msg[160],*data,*set;
+	char *data=malloc(BUNDLE_MAX+1);
+	FILE *fp=data ? fopen(path,"rb") : NULL;
+	int len=fp ? fread(data,1,BUNDLE_MAX,fp) : 0;
+
+	if (fp) fclose(fp);
+	if (!fp) { free(data); return NULL; }
+	data[len]=0;
+	return data;
+}
+
+// The bundle at path into the character (okey, pdata, via load_char), and its
+// settings into bundle_in for the interface to take. tmp: a scratch path for
+// the .moa it holds; ask: load_char's "Are you sure?" first; title: of the
+// error boxes. 1: loaded
+static int bundle_read(const char *path,const char *tmp,int ask,const char *title)
+{
+	char *data,*set;
 	const char *p;
 	unsigned char *bin;
 	FILE *fp;
-	int len,n;
+	int len,n,ok;
+
+	data=bundle_slurp(path);
+	p=data ? skip_ws(data) : NULL;
+	if (!p || *p!='{' || !bundle_value(p,"tlgBundle") || !(p=bundle_value(p,"character")) || *p!='"') {
+		MessageBox(NULL,"That file is not a bundle. Bundles are the .tlgb files Save bundle writes; a character file (.moa) goes in with Load.",title,MB_OK|MB_ICONSTOP);
+		free(data);
+		return 0;
+	}
+
+	// the character: the .moa file it holds, then load_char() as for Load
+	n=sizeof(struct key)+sizeof(struct pdata);
+	bin=malloc(n);
+	len=bin ? b64_get(p+1,bin,n) : 0;
+	fp=len>=(int)sizeof(struct key) && len<=n ? fopen(tmp,"wb") : NULL;
+	if (!fp) {
+		MessageBox(NULL,"The character in this bundle is damaged.",title,MB_OK|MB_ICONSTOP);
+		free(bin); free(data);
+		return 0;
+	}
+	fwrite(bin,1,len,fp);
+	fclose(fp);
+	free(bin);
+
+	ok=load_char_ask(NULL,(char*)tmp,ask);
+	if (ok) {
+		// and its settings, for the interface to take
+		p=bundle_value(data,"settings");
+		set=p ? json_object(p) : NULL;
+		free(bundle_in);
+		bundle_in=set ? json_ascii(set,strlen(set)) : NULL;
+		free(set);
+	}
+	unlink(tmp);
+	free(data);
+	return ok;
+}
+
+static void lib_keep(void);
+
+static void bundle_load(void)
+{
+	char path[1024],moa[1024],msg[160];
 
 #ifdef TLG_WEB
 	snprintf(path,sizeof(path),"/tmp/upload.tlgb");
@@ -680,46 +749,229 @@ static void bundle_load(void)
 	if (!app_pick_file(path)) return;
 #endif
 
-	data=malloc(BUNDLE_MAX+1);
-	fp=data ? fopen(path,"rb") : NULL;
-	len=fp ? fread(data,1,BUNDLE_MAX,fp) : 0;
-	if (fp) fclose(fp);
-	unlink(path);
-	if (data) data[len]=0;
-
-	p=data ? skip_ws(data) : NULL;
-	if (!p || *p!='{' || !bundle_value(p,"tlgBundle") || !(p=bundle_value(p,"character")) || *p!='"') {
-		MessageBox(NULL,"That file is not a bundle. Bundles are the .tlgb files Save bundle writes; a character file (.moa) goes in with Load.","Load bundle",MB_OK|MB_ICONSTOP);
-		free(data);
-		return;
-	}
-
-	// the character: the .moa file it holds, then load_char() as for Load
-	n=sizeof(struct key)+sizeof(struct pdata);
-	bin=malloc(n);
-	len=bin ? b64_get(p+1,bin,n) : 0;
-	fp=len>=(int)sizeof(struct key) && len<=n ? fopen(moa,"wb") : NULL;
-	if (!fp) {
-		MessageBox(NULL,"The character in this bundle is damaged.","Load bundle",MB_OK|MB_ICONSTOP);
-		free(bin); free(data);
-		return;
-	}
-	fwrite(bin,1,len,fp);
-	fclose(fp);
-	free(bin);
-
-	if (load_char(NULL,moa)) {
-		// and its settings, for the interface to take
-		p=bundle_value(data,"settings");
-		set=p ? json_object(p) : NULL;
-		free(bundle_in);
-		bundle_in=set ? json_ascii(set,strlen(set)) : NULL;
-		free(set);
+	lib_keep();	// the character it replaces stays in the library
+	if (bundle_read(path,moa,1,"Load bundle")) {
 		snprintf(msg,sizeof(msg),"Loaded %s%s.",okey.name,bundle_in ? " and its settings" : "");
 		launcher_set_text(IDC_STATUS,msg);
 	}
-	unlink(moa);
-	free(data);
+	unlink(path);
+}
+
+/* ---------------------------------------------------------------- the in-app character library
+ * Every character played on this device is kept inside the app (the browser's
+ * saved storage on the web), one bundle each, so the login form can switch
+ * between them without going through files. Load / Save (to files) and the
+ * bundle buttons stay as they were.
+ *
+ * A character goes in (or is brought up to date) when it logs in, and before
+ * anything replaces it on the form: switching to another one, Load, Load
+ * bundle, New account. The settings it keeps are the interface's, which it
+ * hands over with web_login_bundle() before it presses a button, as for Save
+ * bundle. Switching to one loads it as Load bundle does: the interface then
+ * takes its settings (web_login_state() "bundle":1).
+ *
+ *   web_login_chars()         the list: {"chars":[{"file","name","class","hard","legacy","saved","current"}]}
+ *   web_login_char(op,file)   0: switch to it, 1: delete it (the file as listed)
+ *   web_login_state() "lib"   changes whenever the list does
+ * A new account (usnr 0) isn't kept until the server has made it, and it is
+ * kept again once the game has told its name (launcher_char_named()).
+ */
+#define IDC_CHARUSE 97
+#define IDC_CHARDEL 98
+#define LIB_MAX 200
+
+#include <dirent.h>
+
+void web_login_click(int id);
+static void json_str(char *out,int len,const char *key,const char *val,int last);
+
+static int launcher_active;	// the login screen is up (below)
+static char lib_pick[96];	// the library file for the next IDC_CHARUSE / IDC_CHARDEL
+static int lib_seq=1;		// web_login_state() "lib": the list changed
+
+static void lib_dir(char *out,int len)
+{
+#ifdef TLG_WEB
+	snprintf(out,len,"/persist/characters");
+#else
+	snprintf(out,len,"%s/characters",app_data_dir());
+#endif
+	mkdir(out,0700);
+}
+
+static void lib_changed(void)
+{
+	lib_seq++;
+#ifdef TLG_WEB
+	web_storage_changed();
+#endif
+}
+
+// The file name an account is kept under: its number and first key, which
+// the server never changes (a new account is only named once it's in the
+// game, and a name can change), and which tell a Dev server's account from
+// the live server's with the same number.
+static void lib_name(char *out,int len,const struct key *k)
+{
+	snprintf(out,len,"%u-%08x.tlgb",k->usnr,k->pass1);
+}
+
+// a library file name from the interface: one of ours, nothing else
+static int lib_ok(const char *file)
+{
+	int n=strlen(file);
+
+	if (n<6 || n>=(int)sizeof(lib_pick) || strcasecmp(file+n-5,".tlgb")) return 0;
+	for (; *file; file++) if (!isalnum((unsigned char)*file) && *file!='-' && *file!='_' && *file!='.') return 0;
+	return 1;
+}
+
+// the character on the form into the library, with the interface's settings
+static void lib_keep(void)
+{
+	char dir[1024],name[64],path[1200],tmp[1300];
+
+	if (!okey.usnr || !okey.name[0]) return;	// not made yet
+	if (launcher_active) {	// the form's name and description (not read_fields(): in the game that would undo the sound and shadow switches)
+		snprintf(pdata.cname,sizeof(pdata.cname),"%s",fname);
+		snprintf(pdata.desc,sizeof(pdata.desc),"%s",fdesc);
+	}
+	lib_dir(dir,sizeof(dir));
+	lib_name(name,sizeof(name),&okey);
+	snprintf(path,sizeof(path),"%s/%s",dir,name);
+	snprintf(tmp,sizeof(tmp),"%s.tmp",path);
+	if (bundle_write(tmp,bundle_out) && !rename(tmp,path)) lib_changed();	// never half a file in its place
+	else unlink(tmp);
+}
+
+static void lib_use(const char *file)
+{
+	char dir[1024],path[1200],moa[1300],msg[160];
+
+	if (!lib_ok(file)) return;
+	lib_dir(dir,sizeof(dir));
+	snprintf(path,sizeof(path),"%s/%s",dir,file);
+	snprintf(moa,sizeof(moa),"%s/switch.moa",
+#ifdef TLG_WEB
+		 "/tmp"
+#else
+		 app_temp_dir()
+#endif
+		);
+
+	lib_keep();	// nothing is lost by switching: no "Are you sure?"
+	if (bundle_read(path,moa,0,"Switch character")) {
+		fpass[0]=0;	// the other character's password
+		snprintf(msg,sizeof(msg),"Switched to %s.",okey.name);
+		launcher_set_text(IDC_STATUS,msg);
+	}
+	lib_changed();	// "current" moved
+}
+
+static void lib_delete(const char *file)
+{
+	char dir[1024],path[1200];
+
+	if (!lib_ok(file)) return;
+	lib_dir(dir,sizeof(dir));
+	snprintf(path,sizeof(path),"%s/%s",dir,file);
+	unlink(path);
+	lib_changed();
+}
+
+// a class as the server names it (okey.race, as translate_okey2race reads it)
+static const char *lib_class(int r)
+{
+	switch (r%10000) {
+		case    4: case  5: return "Templar";
+		case    6: case  7: return "Mercenary";
+		case    8: case  9: return "Harakim";
+		case   12: case 13: return "Arch-Templar";
+		case   14: case 15: return "Skald";
+		case   16: case 17: return "Warrior";
+		case   18: case 19: return "Sorcerer";
+		case   20: case 21: return "Summoner";
+		case   22: case 23: return "Arch-Harakim";
+		case   10: case 11: return "Seyan'du";
+		case    2: case  3: return "Braver";
+		case 1554:          return "Lycanthrope";
+	}
+	return "";
+}
+
+struct lib_entry { char file[96]; struct key key; long saved; };
+
+static int lib_cmp(const void *a,const void *b)
+{
+	return strcasecmp(((const struct lib_entry*)a)->key.name,((const struct lib_entry*)b)->key.name);
+}
+
+EMSCRIPTEN_KEEPALIVE const char *web_login_chars(void)
+{
+	static char *out=NULL;
+	struct lib_entry *list;
+	char dir[1024],path[1200],cur[64],*data;
+	const char *p;
+	unsigned char bin[sizeof(struct key)];
+	struct dirent *de;
+	struct stat st;
+	DIR *d;
+	int n=0,i,len;
+
+	list=malloc(sizeof(*list)*LIB_MAX);
+	free(out);
+	out=malloc(LIB_MAX*400+64);
+	if (!list || !out) { free(list); return "{\"chars\":[]}"; }
+
+	lib_dir(dir,sizeof(dir));
+	if ((d=opendir(dir))) {
+		while ((de=readdir(d)) && n<LIB_MAX) {
+			if (!lib_ok(de->d_name)) continue;
+			snprintf(path,sizeof(path),"%s/%s",dir,de->d_name);
+			if (!(data=bundle_slurp(path))) continue;
+			p=bundle_value(data,"character");
+			len=p && *p=='"' ? b64_get(p+1,bin,sizeof(bin)) : 0;
+			if (len>=(int)sizeof(bin)) {
+				snprintf(list[n].file,sizeof(list[n].file),"%s",de->d_name);
+				memcpy(&list[n].key,bin,sizeof(struct key));
+				list[n].key.name[sizeof(list[n].key.name)-1]=0;
+				list[n].saved=stat(path,&st) ? 0 : (long)st.st_mtime;
+				n++;
+			}
+			free(data);
+		}
+		closedir(d);
+	}
+	qsort(list,n,sizeof(*list),lib_cmp);
+
+	lib_name(cur,sizeof(cur),&okey);
+	strcpy(out,"{\"chars\":[");
+	for (i=0; i<n; i++) {
+		int r=list[i].key.race;
+		len=strlen(out);
+		snprintf(out+len,400,"%s{\"file\":\"%s\",",i ? "," : "",list[i].file);
+		json_str(out,LIB_MAX*400+64,"name",list[i].key.name,0);	// names are ASCII (web_login_set)
+		len=strlen(out);
+		snprintf(out+len,300,"\"class\":\"%s\",\"hard\":%d,\"legacy\":%d,\"saved\":%ld,\"current\":%d}",
+			 lib_class(r),r/10000%10==1,r/10000/10==0,list[i].saved,
+			 okey.usnr && !strcmp(list[i].file,cur));
+	}
+	strcat(out,"]}");
+	free(list);
+	return out;
+}
+
+// socket.c: the server told the character's name (in the game, at each login)
+void launcher_char_named(void)
+{
+	lib_keep();
+}
+
+EMSCRIPTEN_KEEPALIVE void web_login_char(int op,const char *file)
+{
+	if (!file || !lib_ok(file)) return;
+	snprintf(lib_pick,sizeof(lib_pick),"%s",file);
+	web_login_click(op==1 ? IDC_CHARDEL : IDC_CHARUSE);
 }
 #endif
 
@@ -799,10 +1051,20 @@ static void click(int id)
 			return;
 
 		case IDC_NEW:
+#ifdef TLG_TOUCH
+			// the old account stays in the in-app library: no need to frighten anyone
+			if (okey.usnr) {
+				if (MessageBox(NULL,"Create a new account?\n\nYour current character stays in Characters on this device.",
+					       "New account",MB_YESNO|MB_ICONQUESTION)!=IDYES) return;
+				lib_keep();
+			} else
+#endif
+			{
 			if (MessageBox(NULL,"Do you really want to create a new account?\n\n"
 				       "Your old account will no longer be accessible, unless you remembered to save it. You did save it, didn't you?\n",
 				       "Are you sure?",MB_YESNO|MB_ICONQUESTION)!=IDYES) return;
 			if (MessageBox(NULL,"Have you read and understood the previous message?","Are you really sure?",MB_YESNO|MB_ICONQUESTION)!=IDYES) return;
+			}
 			okey.usnr=0;
 			okey.race=0;
 			okey.pass1=0;
@@ -834,9 +1096,9 @@ static void click(int id)
 
 		case IDC_LOAD:
 #if defined(TLG_WEB)
-			if (web_load(buf,sizeof(buf))) load_char(NULL,buf);
+			if (web_load(buf,sizeof(buf))) { lib_keep(); load_char(NULL,buf); }
 #elif defined(TLG_APP)
-			if (app_load(buf,sizeof(buf))) { load_char(NULL,buf); unlink(buf); }
+			if (app_load(buf,sizeof(buf))) { lib_keep(); load_char(NULL,buf); unlink(buf); }
 #else
 			if (file_dialog(0,buf,sizeof(buf))) load_char(NULL,buf);
 #endif
@@ -855,6 +1117,18 @@ static void click(int id)
 			load_fields();
 			translate_okey2race(&race,&sex,&gamemode,&season);
 			update_buttons();
+			return;
+
+		case IDC_CHARUSE:
+			if (so_status) return;
+			lib_use(lib_pick);
+			load_fields();
+			translate_okey2race(&race,&sex,&gamemode,&season);
+			update_buttons();
+			return;
+
+		case IDC_CHARDEL:
+			lib_delete(lib_pick);
 			return;
 #endif
 
@@ -972,8 +1246,8 @@ EMSCRIPTEN_KEEPALIVE const char *web_login_state(void)
 	SDL_UnlockMutex(status_lock);
 
 	snprintf(out,sizeof(out),"{\"race\":%d,\"sex\":%d,\"gamemode\":%d,\"season\":%d,\"sound\":%d,\"shadow\":%d,"
-		 "\"dark\":%d,\"existing\":%d,\"busy\":%d,\"dev\":%d,\"bundle\":%d,\"display\":[%d,%d,%d,%d,%d],",
-		 race,sex,gamemode,season,opsound,opshadow,opdarkmode,okey.usnr!=0,so_status,server_dev,bundle_in!=NULL,
+		 "\"dark\":%d,\"existing\":%d,\"busy\":%d,\"dev\":%d,\"bundle\":%d,\"lib\":%d,\"display\":[%d,%d,%d,%d,%d],",
+		 race,sex,gamemode,season,opsound,opshadow,opdarkmode,okey.usnr!=0,so_status,server_dev,bundle_in!=NULL,lib_seq,
 		 pdata.show_proz,pdata.show_stats,pdata.hide,pdata.show_names,pdata.show_bars);
 	json_str(out,sizeof(out),"account",okey.name,0);
 	json_str(out,sizeof(out),"classname",class_name(),0);
@@ -1095,6 +1369,7 @@ void options(void)
 	launcher_active=0;
 #ifdef TLG_TOUCH
 	touch_login_show(0);
+	if (!quit) lib_keep();	// logged in: kept (a new account now has its number), up to date
 #endif
 	SDL_StopTextInput();
 	save_options();

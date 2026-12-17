@@ -789,6 +789,9 @@ void sv_setchar_name3(unsigned char *buf)
 	strcpy(okey.name,pl.name);
 	okey.race=*(unsigned int *)(buf+11);
 	save_options();
+#ifdef TLG_TOUCH
+	{ void launcher_char_named(void); launcher_char_named(); }	// the in-app library (launcher.c): a new account has its name now
+#endif
 }
 
 void sv_setchar_mode(unsigned char *buf)

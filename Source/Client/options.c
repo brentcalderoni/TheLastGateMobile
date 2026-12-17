@@ -303,12 +303,21 @@ void save_options(void)
 }
 
 // 1: loaded; 0: the player said no, or the file could not be read
+int load_char_ask(HWND hwnd,char *name,int ask);
+
 int load_char(HWND hwnd,char *name)
+{
+	return load_char_ask(hwnd,name,1);
+}
+
+// load_char(), and ask: "Are you sure?" first (not when the character it replaces
+// is kept anyway: the touch login form's in-app library, launcher.c)
+int load_char_ask(HWND hwnd,char *name,int ask)
 {
 	int handle,n,flag=0;
 	char buf[256];
 
-	if (MessageBox(hwnd,load_msg,"Are you sure?",MB_YESNO|MB_ICONQUESTION|MB_APPLMODAL)!=IDYES)
+	if (ask && MessageBox(hwnd,load_msg,"Are you sure?",MB_YESNO|MB_ICONQUESTION|MB_APPLMODAL)!=IDYES)
 		return 0;
 
 	handle=open(name,O_RDONLY|O_BINARY);

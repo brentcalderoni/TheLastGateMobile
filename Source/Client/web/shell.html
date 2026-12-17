@@ -67,6 +67,24 @@
 	#login .acct button { flex: 0 0 auto; padding: 8px 10px; font-size: 13px; }
 	#login #lg-start { background: #5b4d2a; border-color: var(--accent); flex-basis: 100%; font-size: 17px; }
 	#login button:disabled { opacity: .5; }
+	/* the characters kept in this browser (launcher.c web_login_chars) */
+	#login .chars-head { display: flex; align-items: baseline; font-weight: 600; font-size: 15px; }
+	#login .chars-head small { margin-left: auto; font-weight: 400; font-size: 12px; opacity: .6; }
+	#lg-chars-empty { margin-top: 4px; font-size: 13px; opacity: .6; }
+	#lg-chars .char { display: flex; align-items: center; margin-top: 6px; border: 1px solid #3a3426; border-radius: 8px; background: #0d0c11; }
+	#lg-chars .char.cur { border-color: rgba(200, 180, 110, .6); background: #2b2720; }
+	#lg-chars .char .use { flex: 1 1 auto; display: flex; align-items: center; gap: 10px; min-width: 0; padding: 8px 10px;
+		font: inherit; color: var(--text); background: none; border: 0; text-align: left; cursor: pointer; touch-action: manipulation; }
+	#lg-chars .char.cur .use { cursor: default; }
+	#lg-chars .char .dot { font-size: 16px; opacity: .6; }
+	#lg-chars .char.cur .dot, #lg-chars .char.cur .nm, #lg-chars .char .sel { color: var(--accent); opacity: 1; }
+	#lg-chars .char .who { flex: 1 1 auto; min-width: 0; }
+	#lg-chars .char .nm { font-size: 15px; }
+	#lg-chars .char.cur .nm { font-weight: 600; }
+	#lg-chars .char .dt { font-size: 12px; opacity: .6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	#lg-chars .char .sel { font-size: 12px; }
+	#lg-chars .char .del { flex: 0 0 auto; width: 40px; height: 40px; font-size: 14px; color: var(--text); opacity: .6;
+		background: none; border: 0; cursor: pointer; touch-action: manipulation; }
 </style>
 <link rel="stylesheet" href="mobile-ui.css">
 </head>
@@ -77,6 +95,14 @@
 <div id="login" class="hidden">
 	<div class="box">
 		<h1>The Last Gate<small id="lg-ver"></small></h1>
+
+		<!-- the characters kept in this browser: tap one to put it on the form, with its settings.
+		     Each is kept when it logs in and before anything replaces it, so switching loses nothing. -->
+		<div class="card">
+			<div class="chars-head">Characters<small>in this browser</small></div>
+			<div id="lg-chars-empty">Each character you log in with is kept here, so you can switch without picking files.</div>
+			<div id="lg-chars"></div>
+		</div>
 
 		<div class="card">
 			<div class="row acct">
@@ -211,11 +237,78 @@
 
 	/* ---------------- touch layout: login form (see web_login_* in launcher.c) ---------------- */
 	var loginTimer = null;
+	var loginBusy = -1;
+
+	// the interface's settings go with the character: into Save bundle's file, and into the
+	// library in this browser, which keeps the character on the form when it logs in or
+	// something replaces it (launcher.c bundle_save, lib_keep)
+	function handSettings() {
+		if (Module.ccall && Module.tlgBundleOut) Module.ccall('web_login_bundle', null, ['string'], [Module.tlgBundleOut()]);
+	}
 
 	function loginClick(id) {
-		// Save bundle: the interface's settings go into the file with the character (launcher.c bundle_save)
-		if (id === 96 && Module.ccall && Module.tlgBundleOut) Module.ccall('web_login_bundle', null, ['string'], [Module.tlgBundleOut()]);
+		handSettings();
 		if (Module._web_login_click) Module._web_login_click(id);
+	}
+
+	/* the characters kept in this browser (launcher.c web_login_chars, web_login_char) */
+	var charsSeen = -1;
+
+	function charDetail(c) {
+		var parts = [];
+		if (c['class']) parts.push(c['class']);
+		if (c.hard) parts.push('Hard mode');
+		if (c.legacy) parts.push('Legacy');
+		if (c.saved) {
+			var d = new Date(c.saved * 1000);
+			parts.push('saved ' + d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' ' +
+				d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }));
+		}
+		return parts.join(' · ');
+	}
+
+	function charsShow(busy) {
+		var list;
+		try { list = JSON.parse(Module.ccall('web_login_chars', 'string', [], [])).chars || []; } catch (e) { list = []; }
+		var box = $('lg-chars');
+		box.textContent = '';
+		$('lg-chars-empty').classList.toggle('hidden', list.length > 0);
+		list.forEach(function (c) {
+			var row = document.createElement('div');
+			row.className = 'char' + (c.current ? ' cur' : '');
+			var use = document.createElement('button');
+			use.type = 'button';
+			use.className = 'use';
+			use.disabled = !!busy && !c.current;
+			var dot = document.createElement('span'); dot.className = 'dot'; dot.textContent = c.current ? '●' : '○';
+			var who = document.createElement('span'); who.className = 'who';
+			var nm = document.createElement('div'); nm.className = 'nm'; nm.textContent = c.name;
+			var dt = document.createElement('div'); dt.className = 'dt'; dt.textContent = charDetail(c);
+			who.appendChild(nm); who.appendChild(dt);
+			use.appendChild(dot); use.appendChild(who);
+			if (c.current) { var sel = document.createElement('span'); sel.className = 'sel'; sel.textContent = 'Selected'; use.appendChild(sel); }
+			use.addEventListener('click', function () {
+				if (c.current) return;
+				handSettings();	// the one on the form is kept first, with these settings
+				Module.ccall('web_login_char', null, ['number', 'string'], [0, c.file]);
+				setTimeout(loginState, 60);
+			});
+			var del = document.createElement('button');
+			del.type = 'button';
+			del.className = 'del';
+			del.textContent = '✕';
+			del.title = 'Remove ' + c.name + ' from this browser';
+			del.setAttribute('aria-label', del.title);
+			del.addEventListener('click', function () {
+				if (!confirm('Remove ' + c.name + ' from this browser?\n\n' + (c.current
+					? 'It stays on the form until you switch, and is kept again when it next logs in.'
+					: 'Only this browser\'s copy goes. Files saved with Save or Save bundle are not touched.'))) return;
+				Module.ccall('web_login_char', null, ['number', 'string'], [1, c.file]);
+				setTimeout(loginState, 60);
+			});
+			row.appendChild(use); row.appendChild(del);
+			box.appendChild(row);
+		});
 	}
 
 	function loginState() {
@@ -224,6 +317,7 @@
 		try { s = JSON.parse(Module.ccall('web_login_state', 'string', [], [])); } catch (e) { return; }
 		// Load bundle: its settings, for the interface to keep
 		if (s.bundle) { var b = Module.ccall('web_login_bundle_take', 'string', [], []); if (b && Module.tlgBundleIn) Module.tlgBundleIn(b); }
+		if (s.lib !== charsSeen || s.busy !== loginBusy) { charsSeen = s.lib; loginBusy = s.busy; charsShow(s.busy); }
 		var setText = function (el, v) { if (document.activeElement !== el && el.value !== v) el.value = v; };
 		$('lg-account').textContent = s.account;
 		setText($('lg-name'), s.name);
@@ -257,7 +351,7 @@
 		$('login').classList.toggle('hidden', !on);
 		$('lg-ver').textContent = 'Game Setup';
 		clearInterval(loginTimer);
-		if (on) { questButtons(); loginState(); loginTimer = setInterval(loginState, 250); }
+		if (on) { charsSeen = -1; questButtons(); loginState(); loginTimer = setInterval(loginState, 250); }
 	};
 
 	document.querySelectorAll('#login [data-f]').forEach(function (el) {

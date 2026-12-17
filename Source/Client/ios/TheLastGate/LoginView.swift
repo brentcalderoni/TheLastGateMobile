@@ -13,6 +13,7 @@ struct LoginView: View {
 	@State private var desc = ""
 	@State private var host = ""
 	@State private var confirmClear = false
+	@State private var charToDelete: CharEntry?
 	@FocusState private var focus: Field?
 
 	enum Field: Int { case name = 0, pass, desc, host }
@@ -28,6 +29,7 @@ struct LoginView: View {
 							header
 							HStack(alignment: .top, spacing: 12) {
 								VStack(spacing: 10) {
+									charactersCard
 									accountCard
 									statusCard
 									startButton
@@ -42,6 +44,7 @@ struct LoginView: View {
 					} else {
 						VStack(spacing: 10) {
 							header
+							charactersCard
 							accountCard
 							optionsCard
 							statusCard
@@ -119,6 +122,84 @@ struct LoginView: View {
 					.onChange(of: host) { m.loginSet(Field.host.rawValue, String($0.prefix(80))) }
 			}
 		}
+	}
+
+	/// The characters kept in the app (GameModel.chars): tap one to put it on the form, with its
+	/// settings. Each is kept when it logs in and before anything replaces it, so switching loses nothing.
+	private var charactersCard: some View {
+		let busy = m.login?.busy ?? false
+		return card {
+			HStack {
+				Text("Characters").font(.system(size: 15, weight: .semibold))
+				Spacer()
+				Text("on this device").font(.system(size: 12)).foregroundColor(Theme.dim)
+			}
+			if m.chars.isEmpty {
+				Text("Each character you log in with is kept here, so you can switch without the Files app.")
+					.font(.system(size: 13)).foregroundColor(Theme.dim)
+					.padding(.top, 4)
+			}
+			ForEach(m.chars) { c in
+				charRow(c, busy: busy)
+			}
+		}
+		.confirmationDialog("Remove \(charToDelete?.name ?? "") from this device?", isPresented: Binding(
+			get: { charToDelete != nil }, set: { if !$0 { charToDelete = nil } }), titleVisibility: .visible, presenting: charToDelete) { c in
+			Button("Remove", role: .destructive) { m.deleteChar(c) }
+		} message: { c in
+			Text(c.current ? "It stays on the form until you switch, and is kept again when it next logs in."
+				: "Only this device's copy goes. Files saved with Save to Files or Save bundle are not touched.")
+		}
+	}
+
+	private func charRow(_ c: CharEntry, busy: Bool) -> some View {
+		HStack(spacing: 10) {
+			Button {
+				guard !c.current else { return }
+				focus = nil
+				Haptics.select()
+				m.useChar(c)
+			} label: {
+				HStack(spacing: 10) {
+					Image(systemName: c.current ? "person.crop.circle.fill.badge.checkmark" : "person.crop.circle")
+						.font(.system(size: 22))
+						.foregroundColor(c.current ? Theme.accent : Theme.dim)
+					VStack(alignment: .leading, spacing: 1) {
+						Text(c.name).font(.system(size: 15, weight: c.current ? .semibold : .regular))
+							.foregroundColor(c.current ? Theme.accent : Theme.text)
+						Text(charDetail(c)).font(.system(size: 12)).foregroundColor(Theme.dim)
+					}
+					Spacer(minLength: 4)
+					if c.current {
+						Text("Selected").font(.system(size: 12)).foregroundColor(Theme.accent)
+					}
+				}
+				.contentShape(Rectangle())
+			}
+			.disabled(busy)
+			Button { charToDelete = c } label: {
+				Image(systemName: "trash").font(.system(size: 14)).foregroundColor(Theme.dim)
+					.frame(width: 34, height: 34)
+					.contentShape(Rectangle())
+			}
+			.accessibilityLabel("Remove \(c.name)")
+		}
+		.padding(.horizontal, 10).padding(.vertical, 6)
+		.background(RoundedRectangle(cornerRadius: 8).fill(c.current ? Color(hex: 0x2b2720) : Theme.field))
+		.overlay(RoundedRectangle(cornerRadius: 8).stroke(c.current ? Theme.accent.opacity(0.6) : Color(hex: 0x3a3426)))
+	}
+
+	private func charDetail(_ c: CharEntry) -> String {
+		var parts: [String] = []
+		if !c.classname.isEmpty { parts.append(c.classname) }
+		if c.hard { parts.append("Hard mode") }
+		if c.legacy { parts.append("Legacy") }
+		if c.saved > Date(timeIntervalSince1970: 0) {
+			let f = RelativeDateTimeFormatter()
+			f.unitsStyle = .short
+			parts.append("saved " + f.localizedString(for: c.saved, relativeTo: Date()))
+		}
+		return parts.joined(separator: " · ")
 	}
 
 	private var optionsCard: some View {

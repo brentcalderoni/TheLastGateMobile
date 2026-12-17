@@ -844,6 +844,7 @@ data class LoginState(
 	val sound: Boolean = false, val shadow: Boolean = false, val dark: Boolean = false, val existing: Boolean = false, val busy: Boolean = false,
 	val dev: Boolean = false,	// Server: the Dev one at host, not the live one
 	val bundle: Boolean = false,	// Load bundle brought settings: take them (webLoginBundleTake)
+	val lib: Int = 0,	// changes whenever the in-app character library does (webLoginChars)
 	val account: String = "", val classname: String = "", val name: String = "", val pass: String = "", val desc: String = "", val status: String = "",
 	val host: String = "",
 	val display: List<Int> = listOf(0, 0, 0, 0, 0),	// show_proz, show_stats, hide, show_names, show_bars (as GameState.toggles)
@@ -856,11 +857,34 @@ data class LoginState(
 				sound = int(o.opt("sound")) != 0, shadow = int(o.opt("shadow")) != 0, dark = int(o.opt("dark")) != 0,
 				existing = int(o.opt("existing")) != 0, busy = int(o.opt("busy")) != 0, dev = int(o.opt("dev")) != 0,
 				bundle = int(o.opt("bundle")) != 0,
+				lib = int(o.opt("lib")),
 				account = str(o.opt("account")), classname = str(o.opt("classname")),
 				name = str(o.opt("name")), pass = str(o.opt("pass")), desc = str(o.opt("desc")), status = str(o.opt("status")),
 				host = str(o.opt("host")),
 				display = ints(o.opt("display")),
 			)
+		}
+	}
+}
+
+/** A character kept in the app (launcher.c web_login_chars): every one played here is,
+ *  so the login screen can switch between them without the file picker. */
+data class CharEntry(
+	val file: String = "", val name: String = "", val classname: String = "",
+	val hard: Boolean = false, val legacy: Boolean = false, val current: Boolean = false,
+	val saved: Long = 0,	// seconds since 1970
+) {
+	companion object {
+		fun list(json: String): List<CharEntry> {
+			val o = obj(json) ?: return emptyList()
+			return arr(o.opt("chars")).mapNotNull { a ->
+				val c = a as? JSONObject ?: return@mapNotNull null
+				CharEntry(
+					file = str(c.opt("file")), name = str(c.opt("name")), classname = str(c.opt("class")),
+					hard = int(c.opt("hard")) != 0, legacy = int(c.opt("legacy")) != 0, current = int(c.opt("current")) != 0,
+					saved = (c.opt("saved") as? Number)?.toLong() ?: 0L,
+				)
+			}
 		}
 	}
 }
@@ -1017,6 +1041,8 @@ object GameModel {
 	var loginVisible by mutableStateOf(false)
 	var gameVisible by mutableStateOf(false)
 	var login by mutableStateOf<LoginState?>(null)
+	var chars by mutableStateOf<List<CharEntry>>(emptyList())	// the characters kept in the app (pollLogin)
+	private var charsSeen = -1
 	var st by mutableStateOf<GameState?>(null)
 
 	/** Controls drawn over the map (dp): a touch that starts on one never reaches the map. */
@@ -1888,8 +1914,26 @@ object GameModel {
 			LoginState.parse(j)?.let {
 				lastLogin = j; login = it
 				if (it.bundle) Native.webLoginBundleTake()?.let { b -> applyBundle(b) }
+				if (it.lib != charsSeen) Native.webLoginChars()?.let { c ->
+					charsSeen = it.lib
+					chars = CharEntry.list(c)
+				}
 			}
 		}
+	}
+
+	/** Switch the login screen to a character kept in the app. The one on it now is kept
+	 *  first, with these settings, and the other one's settings come back (as Load bundle). */
+	fun useChar(c: CharEntry) {
+		Native.webLoginBundle(bundleSettings())
+		Native.webLoginChar(0, c.file)
+		after(0.06) { pollLogin() }
+	}
+
+	/** Take a character out of the app (a file saved with Save to Files is another matter) */
+	fun deleteChar(c: CharEntry) {
+		Native.webLoginChar(1, c.file)
+		after(0.06) { pollLogin() }
 	}
 
 	// ---------------------------------------------------------------- acting
@@ -1945,7 +1989,9 @@ object GameModel {
 	}
 
 	fun loginClick(id: Int) {
-		if (id == 96) Native.webLoginBundle(bundleSettings())	// Save bundle: the settings go with the character
+		// the settings go with the character: into Save bundle's file, and into the in-app library,
+		// which keeps the character on the form when it logs in or something replaces it (launcher.c lib_keep)
+		Native.webLoginBundle(bundleSettings())
 		Native.webLoginClick(id)
 		after(0.06) { pollLogin() }
 	}

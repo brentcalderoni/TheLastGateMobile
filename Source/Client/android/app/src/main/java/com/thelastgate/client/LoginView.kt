@@ -132,6 +132,43 @@ fun LoginView() {
 		}
 	}
 
+	// the characters kept in the app (GameModel.chars): tap one to put it on the form, with its
+	// settings. Each is kept when it logs in and before anything replaces it, so switching loses nothing.
+	var charToDelete by remember { mutableStateOf<CharEntry?>(null) }
+	val charactersCard: @Composable () -> Unit = {
+		val busy = s?.busy ?: false
+		LoginCard {
+			Row(verticalAlignment = Alignment.CenterVertically) {
+				Text("Characters", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Theme.text)
+				Spacer(Modifier.weight(1f))
+				Text("on this device", fontSize = 12.sp, color = Theme.dim)
+			}
+			if (m.chars.isEmpty()) {
+				Text("Each character you log in with is kept here, so you can switch without the file picker.",
+					fontSize = 13.sp, color = Theme.dim, modifier = Modifier.padding(top = 4.dp))
+			}
+			for (c in m.chars) CharRow(c, busy,
+				use = { focusManager.clearFocus(); Haptics.tap(); m.useChar(c) },
+				remove = { charToDelete = c })
+		}
+		charToDelete?.let { c ->
+			AlertDialog(
+				onDismissRequest = { charToDelete = null },
+				containerColor = Theme.panel,
+				title = { Text("Remove ${c.name} from this device?", fontSize = 16.sp, color = Theme.text) },
+				text = {
+					Text(if (c.current) "It stays on the form until you switch, and is kept again when it next logs in."
+						else "Only this device's copy goes. Files saved with Save to Files or Save bundle are not touched.",
+						fontSize = 14.sp, color = Theme.dim)
+				},
+				confirmButton = {
+					TextButton({ m.deleteChar(c); charToDelete = null }) { Text("Remove", color = Theme.bad) }
+				},
+				dismissButton = { TextButton({ charToDelete = null }) { Text("Cancel", color = Theme.accent) } },
+			)
+		}
+	}
+
 	val accountCard: @Composable () -> Unit = {
 		LoginCard {
 			Row(verticalAlignment = Alignment.CenterVertically) {
@@ -373,6 +410,7 @@ fun LoginView() {
 				if (twoCol) {
 					Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
 						Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+							charactersCard()
 							accountCard()
 							statusCard()
 							startButton()
@@ -383,6 +421,7 @@ fun LoginView() {
 						Box(Modifier.weight(1f)) { optionsCard() }
 					}
 				} else {
+					charactersCard()
 					accountCard()
 					optionsCard()
 					statusCard()
@@ -408,6 +447,59 @@ private fun LoginCard(content: @Composable ColumnScope.() -> Unit) {
 		verticalArrangement = Arrangement.spacedBy(4.dp),
 		content = content,
 	)
+}
+
+/** A row of the Characters card: tap to switch to it, ✕ to take it out of the app. */
+@Composable
+private fun CharRow(c: CharEntry, busy: Boolean, use: () -> Unit, remove: () -> Unit) {
+	val shape = RoundedCornerShape(8.dp)
+	Row(
+		Modifier
+			.fillMaxWidth()
+			.background(if (c.current) hex(0x2b2720) else Theme.field, shape)
+			.border(1.dp, if (c.current) Theme.accent.copy(alpha = 0.6f) else hex(0x3a3426), shape)
+			.padding(start = 10.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		Row(
+			Modifier
+				.weight(1f)
+				.clickable(enabled = !busy && !c.current, onClick = use)
+				.padding(vertical = 8.dp),
+			verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(10.dp),
+		) {
+			Text(if (c.current) "●" else "○", fontSize = 16.sp, color = if (c.current) Theme.accent else Theme.dim)
+			Column(Modifier.weight(1f)) {
+				Text(c.name, fontSize = 15.sp, fontWeight = if (c.current) FontWeight.SemiBold else FontWeight.Normal,
+					color = if (c.current) Theme.accent else Theme.text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+				Text(charDetail(c), fontSize = 12.sp, color = Theme.dim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+			}
+			if (c.current) Text("Selected", fontSize = 12.sp, color = Theme.accent)
+		}
+		Box(
+			Modifier
+				.size(40.dp)
+				.clickable(onClick = remove),
+			contentAlignment = Alignment.Center,
+		) {
+			Text("✕", fontSize = 14.sp, color = Theme.dim)
+		}
+	}
+}
+
+private fun charDetail(c: CharEntry): String {
+	val parts = mutableListOf<String>()
+	if (c.classname.isNotEmpty()) parts += c.classname
+	if (c.hard) parts += "Hard mode"
+	if (c.legacy) parts += "Legacy"
+	if (c.saved > 0) {
+		val ms = c.saved * 1000
+		parts += "saved " + android.text.format.DateUtils.getRelativeTimeSpanString(
+			ms, System.currentTimeMillis(), android.text.format.DateUtils.MINUTE_IN_MILLIS,
+			android.text.format.DateUtils.FORMAT_ABBREV_RELATIVE)
+	}
+	return parts.joinToString(" · ")
 }
 
 @Composable

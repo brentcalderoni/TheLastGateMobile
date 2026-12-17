@@ -55,6 +55,8 @@ void web_login_set(int f, const char *text);
 const char *web_login_state(void);
 void web_login_bundle(const char *json);
 const char *web_login_bundle_take(void);
+const char *web_login_chars(void);
+void web_login_char(int op, const char *file);
 
 /* ios.c */
 void app_touch(int phase, long long finger, float x, float y);

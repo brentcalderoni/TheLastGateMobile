@@ -747,6 +747,7 @@ struct LoginState {
 	var sound = false, shadow = false, dark = false, existing = false, busy = false
 	var dev = false	// Server: the Dev one at host, not the live one
 	var bundle = false	// Load bundle brought settings: take them (web_login_bundle_take)
+	var lib = 0	// changes whenever the in-app character library does (web_login_chars)
 	var account = "", classname = "", name = "", pass = "", desc = "", status = "", host = ""
 	var display = [0, 0, 0, 0, 0]	// show_proz, show_stats, hide, show_names, show_bars (as GameState.toggles)
 
@@ -757,9 +758,32 @@ struct LoginState {
 		sound = int(o["sound"]) != 0; shadow = int(o["shadow"]) != 0; dark = int(o["dark"]) != 0
 		existing = int(o["existing"]) != 0; busy = int(o["busy"]) != 0; dev = int(o["dev"]) != 0
 		bundle = int(o["bundle"]) != 0
+		lib = int(o["lib"])
 		account = str(o["account"]); classname = str(o["classname"])
 		name = str(o["name"]); pass = str(o["pass"]); desc = str(o["desc"]); status = str(o["status"]); host = str(o["host"])
 		display = ints(o["display"])
+	}
+}
+
+/// A character kept in the app (launcher.c web_login_chars): every one played here is,
+/// so the login screen can switch between them without the Files app.
+struct CharEntry: Identifiable, Equatable {
+	var id: String { file }
+	var file = "", name = "", classname = ""
+	var hard = false, legacy = false, current = false
+	var saved = Date.distantPast
+
+	static func list(json: String) -> [CharEntry] {
+		guard let data = json.data(using: .utf8),
+		      let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+		      let a = o["chars"] as? [[String: Any]] else { return [] }
+		return a.map { c in
+			var e = CharEntry()
+			e.file = str(c["file"]); e.name = str(c["name"]); e.classname = str(c["class"])
+			e.hard = int(c["hard"]) != 0; e.legacy = int(c["legacy"]) != 0; e.current = int(c["current"]) != 0
+			e.saved = Date(timeIntervalSince1970: TimeInterval(int(c["saved"])))
+			return e
+		}
 	}
 }
 
@@ -916,6 +940,8 @@ final class GameModel: ObservableObject {
 	@Published var loginVisible = false
 	@Published var gameVisible = false
 	@Published var login: LoginState?
+	@Published var chars: [CharEntry] = []	// the characters kept in the app (pollLogin)
+	private var charsSeen = -1
 	@Published var st: GameState?
 	/// Controls drawn over the map (window coordinates): a touch that starts on one never reaches the map.
 	var mapBlockers: [String: CGRect] = [:]
@@ -1659,6 +1685,28 @@ final class GameModel: ObservableObject {
 			lastLogin = j
 			login = s
 			if s.bundle, let b = web_login_bundle_take() { applyBundle(String(cString: b)) }
+			if s.lib != charsSeen, let c = web_login_chars() {
+				charsSeen = s.lib
+				chars = CharEntry.list(json: String(cString: c))
+			}
+		}
+	}
+
+	/// Switch the login screen to a character kept in the app. The one on it now is kept
+	/// first, with these settings, and the other one's settings come back (as Load bundle).
+	func useChar(_ c: CharEntry) {
+		bundleSettings().withCString { web_login_bundle($0) }
+		c.file.withCString { web_login_char(0, $0) }
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+			MainActor.assumeIsolated { GameModel.shared.pollLogin() }
+		}
+	}
+
+	/// Take a character out of the app (a file saved with Save to Files is another matter)
+	func deleteChar(_ c: CharEntry) {
+		c.file.withCString { web_login_char(1, $0) }
+		DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+			MainActor.assumeIsolated { GameModel.shared.pollLogin() }
 		}
 	}
 
@@ -1699,7 +1747,9 @@ final class GameModel: ObservableObject {
 	}
 
 	func loginClick(_ id: Int) {
-		if id == 96 { bundleSettings().withCString { web_login_bundle($0) } }	// Save bundle: the settings go with the character
+		// the settings go with the character: into Save bundle's file, and into the in-app library,
+		// which keeps the character on the form when it logs in or something replaces it (launcher.c lib_keep)
+		bundleSettings().withCString { web_login_bundle($0) }
 		web_login_click(Int32(id))
 		DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
 			MainActor.assumeIsolated { GameModel.shared.pollLogin() }
