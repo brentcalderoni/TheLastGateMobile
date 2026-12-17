@@ -11,6 +11,7 @@
 'use strict';
 
 const { app, BrowserWindow, Menu, dialog, shell } = require('electron');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -19,26 +20,57 @@ const bridge = require(fs.existsSync(path.join(__dirname, 'server.js')) ? './ser
 
 // A fixed port keeps the page's origin (http://127.0.0.1:PORT) the same from one
 // run to the next, and with it the settings the page keeps in browser storage.
+//
+// Several copies of the app can run at once, each with its own server. Copy N gets a
+// slot: its own folder in the app's storage (two copies can't share one Chromium
+// profile) and its own port, PORT + N - 1. Slot 1 is the app as it always was; slot N
+// keeps its own settings and window size, so the second copy opened remembers what the
+// second copy had last time.
 const PORT = 47731;
+const SLOTS = 16;
 const HOST = '127.0.0.1';
 
+let slot = 0;
 let origin = null;	// http://127.0.0.1:PORT once the server listens
+
+/* ------------------------------------------------------------ the slot */
+
+// Electron's single-instance lock is per storage folder: the first folder whose lock
+// this copy gets is its slot. Done before Electron is ready, when Chromium opens the folder.
+function takeSlot() {
+	const base = app.getPath('userData');
+	for (let n = 1; n <= SLOTS; n++) {
+		if (n > 1) app.setPath('userData', path.join(base, `Instance ${n}`));
+		if (app.requestSingleInstanceLock()) return n;
+	}
+	return 0;
+}
 
 /* ------------------------------------------------------------ the server */
 
 async function startServer() {
 	// allow-dev: the login screen's Dev server choice (only this computer can reach this server)
 	const opts = { host: HOST, root: path.join(__dirname, 'dist'), 'max-clients': 16, 'allow-dev': true };
+	const port = PORT + slot - 1;
 	let server;
 	try {
-		server = await bridge.start(Object.assign({ port: PORT }, opts));
+		server = await bridge.start(Object.assign({ port }, opts));
 	} catch (e) {
 		if (e.code !== 'EADDRINUSE') throw e;
 		// something else has the port: any free one (settings then start afresh this run)
-		bridge.log(`port ${PORT} in use, taking another`);
+		bridge.log(`port ${port} in use, taking another`);
 		server = await bridge.start(Object.assign({ port: 0 }, opts));
 	}
 	origin = `http://${HOST}:${server.address().port}`;
+}
+
+// Another copy of the app, as its own process (macOS only opens a second copy when asked)
+function newInstance() {
+	try {
+		spawn(process.execPath, process.argv.slice(1), { detached: true, stdio: 'ignore' }).unref();
+	} catch (e) {
+		dialog.showErrorBox('The Last Gate', 'Could not open another copy: ' + e.message);
+	}
 }
 
 /* ------------------------------------------------------------ window size, kept between runs */
@@ -134,6 +166,7 @@ function setMenu() {
 		{ role: 'appMenu' },
 		{ role: 'fileMenu', submenu: [
 			{ label: 'New Window', accelerator: 'Cmd+Shift+N', click: () => createWindow() },
+			{ label: 'New Copy of the App', accelerator: 'Cmd+Alt+N', click: () => newInstance() },
 			{ role: 'close' },
 		] },
 		{ role: 'editMenu' },
@@ -144,13 +177,14 @@ function setMenu() {
 
 /* ------------------------------------------------------------ start */
 
-// One copy of the app runs the server; opening it again opens another window
-// (another character), sharing its settings.
-if (!app.requestSingleInstanceLock()) {
-	app.quit();
+// Any number of copies can run, up to SLOTS (see PORT above).
+slot = takeSlot();
+if (!slot) {
+	app.whenReady().then(() => {
+		dialog.showErrorBox('The Last Gate', `${SLOTS} copies of The Last Gate are already running.`);
+		app.quit();
+	});
 } else {
-	app.on('second-instance', () => { if (origin) createWindow(); });
-
 	app.whenReady().then(async () => {
 		try {
 			await startServer();

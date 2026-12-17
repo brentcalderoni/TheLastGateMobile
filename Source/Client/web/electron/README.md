@@ -20,9 +20,14 @@ hosting. The app holds only the compiled client (`.wasm`, the page's scripts and
 * Windows / Linux: no menu bar, so Alt and the F keys stay the game's. macOS keeps a small menu (copy and paste
   need it); F12 opens the developer tools in `npm start` only.
 * Leaving mid-game asks first. Links open in the browser. Save opens a save dialog.
-* Opening the app again opens another window (another character), sharing the same settings.
-* Settings are kept in the app's own storage, separate from any browser's. They rely on port 47731 on 127.0.0.1;
-  if something else holds it, the app takes another port and starts with fresh settings that run.
+* Several copies of the app can run at once (another character in each), up to 16. Opening the app again on
+  Windows / Linux starts another copy; on macOS, File → New Copy of the App (Cmd+Alt+N), since the Dock and
+  Finder only bring the running copy forward. File → New Window (Cmd+Shift+N) is another window in the same copy,
+  sharing its settings.
+* Settings are kept in the app's own storage, separate from any browser's. The first copy running keeps them as
+  before, on port 47731 on 127.0.0.1; the second copy has its own settings and window size (in `Instance 2` in the
+  app's storage folder) on port 47732, and so on. Copy N remembers what copy N had last time. If something else
+  holds a copy's port, it takes another and starts with fresh settings that run.
 
 ## Build
 
