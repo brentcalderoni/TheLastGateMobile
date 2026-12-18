@@ -3225,6 +3225,9 @@ int eng_item(int n)
 	}
 }
 
+#define SPR_FLOOR_TRAP		16859	// a teleport floor trap: black dots on grass
+#define SPR_FLOOR_TRAP_AS	656	// an unlit pentagram (the most common one)
+
 void engine_tick(void)
 {
 	int n,tmp;
@@ -3246,6 +3249,10 @@ void engine_tick(void)
 		// item
 		if (map[n].it_sprite) {
 			tmp=eng_item(n);
+			// The labs' teleport floor traps (Server item "Portal: floor trap", driver 62 step_teleport)
+			// are a few black dots on grass, easy to miss: drawn as a pentagram instead. Only the
+			// picture: map[].it_sprite (what the pent tap reads) stays the trap's.
+			if (tmp==SPR_FLOOR_TRAP) tmp=SPR_FLOOR_TRAP_AS;
 			map[n].obj1=tmp;
 		}
 
