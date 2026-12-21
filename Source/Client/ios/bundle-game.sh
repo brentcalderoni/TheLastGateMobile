@@ -43,3 +43,5 @@ mkdir -p "$DEST"
 rsync -a --delete --exclude .stamp --exclude .data "$CACHE/" "$DEST/"
 # the quest guide's built-in locations (GameModel.swift: builtinQuestMarks)
 cp "$CLIENT/quest-marks.json" "$DEST/"
+# the explored map the game ships with (engine.c xmap_default; merge_map.py makes it)
+if [ -f "$CLIENT/default.map" ]; then cp "$CLIENT/default.map" "$DEST/"; else rm -f "$DEST/default.map"; fi

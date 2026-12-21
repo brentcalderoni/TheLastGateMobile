@@ -21,6 +21,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -2797,7 +2798,8 @@ private fun LookGear(lk: LookInfo) {
 
 // ---------------------------------------------------------------- map
 
-/** The explored map around the player (ui_minimap), refreshed while open. */
+/** The explored map around the player (ui_minimap_view), refreshed while open. Drag it to look
+ *  around; it goes back to you when you move (or with Center). */
 @Composable
 private fun MapSheet() {
 	val m = GameModel
@@ -2811,15 +2813,26 @@ private fun MapSheet() {
 					.clip(shape)
 					.background(Color.Black)
 					.border(1.dp, Theme.line, shape)
-					// pinch: in (bigger) shows less ground, out shows more
+					// pinch: in (bigger) shows less ground, out shows more; one finger drags it
 					.pointerInput(Unit) {
 						awaitEachGesture {
 							awaitFirstDown(requireUnconsumed = false)
 							var scale = 1f
 							var pinched = false
+							val from = m.mapPan
+							var moved = Offset.Zero
 							while (true) {
 								val ev = awaitPointerEvent()
 								if (ev.changes.count { it.pressed } >= 2) { pinched = true; scale *= ev.calculateZoom() }
+								else if (!pinched && ev.changes.count { it.pressed } == 1) {
+									moved += ev.calculatePan()
+									val t = size.width.toFloat() / m.mapSize
+									if (t > 0 && moved.getDistance() > 4.dp.toPx()) {
+										val col = from.first - (moved.x / t).roundToInt()
+										val row = from.second - (moved.y / t).roundToInt()
+										if (col != m.mapPan.first || row != m.mapPan.second) m.panMap(col, row)
+									}
+								}
 								if (ev.changes.none { it.pressed }) break
 							}
 							if (pinched) {
@@ -2835,9 +2848,10 @@ private fun MapSheet() {
 					Image(img, contentDescription = null, modifier = Modifier.size(side), contentScale = ContentScale.FillBounds,
 						filterQuality = FilterQuality.None)
 				}
-				TrackMarkers(m.mapSize, side)
+				TrackMarkers(m.mapSize, side, m.mapPan)
 				// you are here
-				Canvas(Modifier.size(14.dp)) {
+				val s = side.value / m.mapSize
+				Canvas(Modifier.offset((-m.mapPan.first * s).dp, (-m.mapPan.second * s).dp).size(14.dp)) {
 					drawCircle(Color.White, radius = 7.dp.toPx() - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
 					drawCircle(Theme.bad, radius = 3.dp.toPx())
 				}
@@ -2847,6 +2861,7 @@ private fun MapSheet() {
 			SmallButton("➖", enabled = m.mapSize < 448) { m.zoomMap(1) }
 			PanelText("${m.mapSize} × ${m.mapSize}", 12f, color = Theme.dim, align = TextAlign.Center, modifier = Modifier.widthIn(min = 80.dp))
 			SmallButton("➕", enabled = m.mapSize > 64) { m.zoomMap(-1) }
+			if (m.mapPan != (0 to 0)) SmallButton("Center") { m.panMap(0, 0) }
 		}
 	}
 }

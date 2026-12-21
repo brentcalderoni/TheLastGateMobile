@@ -1267,6 +1267,9 @@ object GameModel {
 	var spellPage by mutableStateOf(0)
 	var mapImage by mutableStateOf<Bitmap?>(null)
 	var mapSize by mutableStateOf(160)	// tiles across the Map panel
+	/** how far the Map panel's middle is from you (dragged: ui_map_pan), tiles across and down; back to 0 when you move */
+	var mapPan by mutableStateOf(0 to 0)
+		private set
 	var dockMapImage by mutableStateOf<Bitmap?>(null)
 	var dockMapSize by mutableStateOf(96)	// tiles across a tablet's docked minimap
 	var itemCard by mutableStateOf<ItemCard?>(null)
@@ -1487,7 +1490,15 @@ object GameModel {
 	}
 
 	fun refreshMap() {
-		Native.uiMinimap(mapSize)?.let { bitmapOf(it) }?.let { mapImage = it }
+		Native.uiMinimapView(mapSize)?.let { bitmapOf(it) }?.let { mapImage = it }
+		val pan = Native.uiMapPan(2, 0, 0) to Native.uiMapPan(3, 0, 0)
+		if (pan != mapPan) mapPan = pan
+	}
+
+	/** drag the Map panel: its middle col tiles across and row down from you (0, 0: back to you) */
+	fun panMap(col: Int, row: Int) {
+		if (col == 0 && row == 0) Native.uiMapPan(0, 0, 0) else Native.uiMapPan(1, col, row)
+		refreshMap()
 	}
 
 	fun zoomMap(step: Int) {
@@ -2292,6 +2303,20 @@ object GameModel {
 			val dir = File(a.cacheDir, "out/${UUID.randomUUID()}").apply { mkdirs() }
 			val f = File(dir, "quest-locations-$stamp.json").apply { writeText(o.toString(1)) }
 			Files.share(f, "application/json")
+		} catch (e: Exception) { }
+	}
+
+	/** The login screen's Export map: the explored minimap as a TLG.map file (engine.c xmap_export), through
+	 *  the share sheet, for merge_map.py to fold into the default.map the game ships with. */
+	fun exportMap() {
+		val a = MainActivity.instance ?: return
+		val d = Native.xmapExport()
+		if (d == null || d.isEmpty()) { questImportNote = "There's no explored map yet."; return }
+		val stamp = SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date())
+		try {
+			val dir = File(a.cacheDir, "out/${UUID.randomUUID()}").apply { mkdirs() }
+			val f = File(dir, "explored-map-$stamp.map").apply { writeBytes(d) }
+			Files.share(f, "application/octet-stream")
 		} catch (e: Exception) { }
 	}
 

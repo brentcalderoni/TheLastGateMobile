@@ -1871,6 +1871,8 @@ static volatile int xmap_dirty=0;	// the autosave thread sets it again if its wr
 
 #define XMAP_AUTOSAVE	30000	// ms: while playing, keep TLG.map no more than this far behind
 
+static void xmap_default(void);
+
 void xmap_load(void)
 {
 	unsigned int head[3];	// magic, RGBM (the colours are in the screen's pixel format), compressed size
@@ -1884,7 +1886,7 @@ void xmap_load(void)
 
 	xmap_loaded=1;
 	handle=open("TLG.map",O_RDONLY|O_BINARY);
-	if (handle==-1) return;
+	if (handle==-1) { xmap_default(); return; }
 	if (read(handle,head,sizeof(head))!=sizeof(head) || head[0]!=XMAP_MAGIC || head[1]!=(unsigned int)RGBM
 		|| head[2]==0 || head[2]>compressBound(XMAP_BYTES)) { close(handle); return; }
 	buf=malloc(head[2]);
@@ -1892,6 +1894,36 @@ void xmap_load(void)
 		if (uncompress((Bytef*)xmap,&len,buf,head[2])!=Z_OK || len!=XMAP_BYTES)
 			memset(xmap,0,XMAP_BYTES);	// damaged: start over rather than show garbage
 	}
+	free(buf);
+	close(handle);
+	xmap_default();
+}
+
+/* The map the game ships with (default.map in the game data, the same format as
+ * TLG.map: an export from the login screen's Export map, folded in with
+ * merge_map.py) fills in what this device hasn't explored yet. It goes into
+ * xmap when TLG.map is read, so a newer default fills in more after an update,
+ * and what you explored yourself always wins. */
+static void xmap_default(void)
+{
+	unsigned int head[3];
+	unsigned char *buf;
+	unsigned short *def;
+	uLongf len=XMAP_BYTES;
+	int handle,i;
+
+	handle=open("default.map",O_RDONLY|O_BINARY);
+	if (handle==-1) return;
+	if (read(handle,head,sizeof(head))!=sizeof(head) || head[0]!=XMAP_MAGIC || head[1]!=(unsigned int)RGBM
+		|| head[2]==0 || head[2]>compressBound(XMAP_BYTES)) { close(handle); return; }
+	buf=malloc(head[2]);
+	def=malloc(XMAP_BYTES);
+	if (buf && def && read(handle,buf,head[2])==(int)head[2]
+	    && uncompress((Bytef*)def,&len,buf,head[2])==Z_OK && len==XMAP_BYTES) {
+		for (i=0; i<MAPX_MAX*MAPY_MAX; i++)
+			if (!xmap[i] && def[i] && def[i]!=0xffff) xmap[i]=def[i];
+	}
+	free(def);
 	free(buf);
 	close(handle);
 }
@@ -1978,6 +2010,49 @@ void xmap_save(void)
 	if (!xmap_dirty) return;
 	if (xmap_write(xmap)) xmap_dirty=0;
 }
+
+/* The login screen's Export map: the explored map (with what default.map filled
+ * in) as a TLG.map file, for merge_map.py to fold into the default.map the game
+ * ships with. xmap_export() makes it and returns its size (0: nothing explored,
+ * or a build that doesn't keep the map); xmap_export_buf() is where it is, until
+ * the next export. */
+static unsigned char *xmap_out;
+
+#ifndef EMSCRIPTEN_KEEPALIVE
+#define EMSCRIPTEN_KEEPALIVE	// a desktop build without the touch interface
+#endif
+
+EMSCRIPTEN_KEEPALIVE int xmap_export(void)
+{
+	unsigned short *copy;
+	uLongf len=compressBound(XMAP_BYTES);
+	unsigned int head[3];
+	int i,any=0;
+
+	free(xmap_out); xmap_out=NULL;
+#if TLG_NO_MAP_EXTRAS
+	return 0;
+#endif
+	if (RGBM<0) return 0;		// the screen isn't set up yet: its colours aren't known
+	if (!xmap_loaded) xmap_load();	// at the login screen before playing: what TLG.map has
+	if (!(copy=malloc(XMAP_BYTES))) return 0;
+	for (i=0; i<MAPX_MAX*MAPY_MAX; i++) {
+		copy[i]=xmap[i]==0xffff ? 0 : xmap[i];	// not where you stand (drawn white)
+		if (copy[i]) any=1;
+	}
+	if (any && (xmap_out=malloc(sizeof(head)+len))
+	    && compress2(xmap_out+sizeof(head),&len,(const Bytef*)copy,XMAP_BYTES,9)==Z_OK) {
+		head[0]=XMAP_MAGIC; head[1]=(unsigned int)RGBM; head[2]=(unsigned int)len;
+		memcpy(xmap_out,head,sizeof(head));
+		free(copy);
+		return (int)(sizeof(head)+len);
+	}
+	free(copy);
+	free(xmap_out); xmap_out=NULL;
+	return 0;
+}
+
+EMSCRIPTEN_KEEPALIVE unsigned char *xmap_export_buf(void) { return xmap_out; }
 
 // from eng_display(): every XMAP_AUTOSAVE ms, if anything new was explored, so
 // a crash or a phone that dies loses half a minute of map at most

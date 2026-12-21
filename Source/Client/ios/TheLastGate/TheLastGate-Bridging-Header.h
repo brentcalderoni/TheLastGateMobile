@@ -34,6 +34,14 @@ void ui_view_diamond(float *xy);
 
 /* mobile_ui.c: the explored map around the player as RGBA, after two ints (width, height) */
 unsigned char *ui_minimap(int size);
+/* the same with its middle moved by ui_map_pan (the Map panel, which can be dragged);
+   ui_map_pan op 0: back to you, 1: a tiles across and b down from you, 2/3: how far across / down now */
+unsigned char *ui_minimap_view(int size);
+int ui_map_pan(int op, int a, int b);
+
+/* engine.c: the login screen's Export map, the explored map as a TLG.map file: its size (0: none), then where it is */
+int xmap_export(void);
+unsigned char *xmap_export_buf(void);
 
 /* dd.c: a sprite as RGBA, after two ints (width, height) */
 unsigned char *ui_sprite(int nr);

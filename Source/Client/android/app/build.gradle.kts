@@ -89,6 +89,7 @@ val bundleGame by tasks.registering(Exec::class) {
 	inputs.file(script)
 	inputs.file(rootProject.file("../make_pnglib.py"))
 	inputs.file(rootProject.file("../quest-marks.json"))
+	inputs.files(rootProject.file("../default.map"))	// the explored map (files: it may be missing)
 	inputs.property("gameData", gameData)
 	inputs.dir(rootProject.file("../../../Resources/" + if (gameData == "vanilla") "Packaged Files" else "Server Files"))
 	outputs.dir(gameAssets)

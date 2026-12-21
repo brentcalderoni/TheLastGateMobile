@@ -315,6 +315,10 @@ struct LoginView: View {
 						}
 				}
 			}
+			// the explored minimap, for the default.map the game ships with (GameModel.exportMap)
+			HStack(spacing: 8) {
+				wide("Export map") { m.questImportNote = nil; m.exportMap() }
+			}
 			if let note = m.questImportNote {
 				Text(note).font(.system(size: 12)).foregroundColor(Theme.dim)
 			}

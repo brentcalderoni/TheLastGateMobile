@@ -2808,9 +2808,11 @@ struct LookSheet: View {
 
 // MARK: - map
 
-/// The explored map around the player (ui_minimap), refreshed while open.
+/// The explored map around the player (ui_minimap_view), refreshed while open. Drag it to look
+/// around; it goes back to you when you move (or with Center).
 struct MapSheet: View {
 	@EnvironmentObject var m: GameModel
+	@State private var dragFrom: [Int]?	// mapPan when the drag began
 
 	var body: some View {
 		VStack(spacing: 8) {
@@ -2822,23 +2824,38 @@ struct MapSheet: View {
 						Image(uiImage: img).interpolation(.none).resizable()
 							.frame(width: side, height: side)
 					}
-					TrackMarkers(size: m.mapSize, side: side)
+					let s = side / CGFloat(m.mapSize)
+					TrackMarkers(size: m.mapSize, side: side, pan: m.mapPan)
 					// you are here
-					Circle().stroke(Color.white, lineWidth: 2).frame(width: 14, height: 14)
-					Circle().fill(Theme.bad).frame(width: 6, height: 6)
+					ZStack {
+						Circle().stroke(Color.white, lineWidth: 2).frame(width: 14, height: 14)
+						Circle().fill(Theme.bad).frame(width: 6, height: 6)
+					}
+					.offset(x: -CGFloat(m.mapPan[0]) * s, y: -CGFloat(m.mapPan[1]) * s)
 				}
 				.frame(width: side, height: side)
 				.clipShape(RoundedRectangle(cornerRadius: 8))
 				.overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
-				.frame(maxWidth: .infinity, maxHeight: .infinity)
-				.gesture(MagnificationGesture().onEnded { s in
+				.contentShape(Rectangle())
+				.gesture(DragGesture(minimumDistance: 4).onChanged { v in
+					let from = dragFrom ?? m.mapPan
+					if dragFrom == nil { dragFrom = from }
+					let s = side / CGFloat(m.mapSize)
+					let col = from[0] - Int((v.translation.width / s).rounded()), row = from[1] - Int((v.translation.height / s).rounded())
+					if col != m.mapPan[0] || row != m.mapPan[1] { m.panMap(col, row) }
+				}.onEnded { _ in dragFrom = nil })
+				.simultaneousGesture(MagnificationGesture().onEnded { s in
 					if s > 1.15 { m.zoomMap(-1) } else if s < 0.87 { m.zoomMap(1) }
 				})
+				.frame(maxWidth: .infinity, maxHeight: .infinity)
 			}
 			HStack(spacing: 8) {
 				SmallButton(label: "➖", enabled: m.mapSize < 448) { m.zoomMap(1) }
 				Text("\(m.mapSize) × \(m.mapSize)").font(.system(size: 12)).foregroundColor(Theme.dim).frame(minWidth: 80)
 				SmallButton(label: "➕", enabled: m.mapSize > 64) { m.zoomMap(-1) }
+				if m.mapPan != [0, 0] {
+					SmallButton(label: "Center") { m.panMap(0, 0) }
+				}
 			}
 		}
 	}

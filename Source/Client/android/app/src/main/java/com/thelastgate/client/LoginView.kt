@@ -365,6 +365,10 @@ fun LoginView() {
 			LoginWide(if (n > 0) "Export quest data ($n)" else "Export quest data", Modifier.weight(1f), enabled = n > 0) { m.exportQuestMarks() }
 			if (n > 0) LoginWide("Clear", Modifier.widthIn(max = 90.dp).weight(0.35f)) { confirmClear = true }
 		}
+		// the explored minimap, for the default.map the game ships with (GameModel.exportMap)
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+			LoginWide("Export map", Modifier.weight(1f)) { m.questImportNote = null; m.exportMap() }
+		}
 		m.questImportNote?.let { Text(it, fontSize = 12.sp, color = Theme.dim) }
 		if (confirmClear) {
 			AlertDialog(

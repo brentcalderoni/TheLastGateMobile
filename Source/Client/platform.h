@@ -166,6 +166,8 @@ void platform_open_url(const char *url);
 /* engine.c: the explored minimap, kept in TLG.map */
 void xmap_load(void);
 void xmap_save(void);
+int xmap_export(void);			// the login screen's Export map: its size, 0 for none
+unsigned char *xmap_export_buf(void);	// and the file itself, until the next export
 int   tlg_open(const char *name, int flags, ...);
 FILE *tlg_fopen(const char *name, const char *mode);
 void  tlg_fix_path(const char *in, char *out, int outlen);

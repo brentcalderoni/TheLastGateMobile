@@ -500,13 +500,13 @@ internal fun trackColor(kind: String): Color = when (kind) {
  *  item and giver, the one the arrow points at ringed; those beyond the edge are pinned to it.
  *  ui_minimap's picture has you in the middle, world x down and world y across. */
 @Composable
-internal fun TrackMarkers(size: Int, side: Dp) {
+internal fun TrackMarkers(size: Int, side: Dp, pan: Pair<Int, Int> = 0 to 0) {	// pan: a dragged map's middle from you (ui_minimap_view)
 	val t = GameModel.track ?: return
 	val me = t.me ?: return
 	Box(Modifier.size(side)) {
 		val s = side.value / size; val half = side.value / 2; val lim = half - 8
 		for (p in t.points.sortedBy { it.current }) {	// the current one last: on top
-			var dx = (p.y - me.second) * s; var dy = (p.x - me.first) * s
+			var dx = (p.y - me.second - pan.first) * s; var dy = (p.x - me.first - pan.second) * s
 			val out = abs(dx) > lim || abs(dy) > lim
 			if (out) { val k = lim / max(abs(dx), abs(dy)); dx *= k; dy *= k }
 			val d = if (p.current) 13f else 10f

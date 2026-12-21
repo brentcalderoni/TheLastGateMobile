@@ -1070,6 +1070,8 @@ final class GameModel: ObservableObject {
 	@Published var spellPage = 0
 	@Published var mapImage: UIImage?
 	@Published var mapSize = 160	// tiles across the Map panel
+	/// how far the Map panel's middle is from you (dragged: ui_map_pan), in tiles across and down; back to 0 when you move
+	@Published private(set) var mapPan = [0, 0]
 	@Published var dockMapImage: UIImage?
 	@Published var dockMapSize = 96	// tiles across the iPad's docked minimap
 	@Published var itemCard: ItemCard?
@@ -1281,8 +1283,16 @@ final class GameModel: ObservableObject {
 	}
 
 	func refreshMap() {
-		guard let p = ui_minimap(Int32(mapSize)) else { return }
+		guard let p = ui_minimap_view(Int32(mapSize)) else { return }
 		mapImage = rgbaImage(p)
+		let pan = [Int(ui_map_pan(2, 0, 0)), Int(ui_map_pan(3, 0, 0))]
+		if pan != mapPan { mapPan = pan }
+	}
+
+	/// drag the Map panel: its middle col tiles across and row down from you (0, 0: back to you)
+	func panMap(_ col: Int, _ row: Int) {
+		if col == 0 && row == 0 { _ = ui_map_pan(0, 0, 0) } else { _ = ui_map_pan(1, Int32(col), Int32(row)) }
+		refreshMap()
 	}
 
 	func zoomMap(_ step: Int) {
@@ -2048,6 +2058,18 @@ final class GameModel: ObservableObject {
 		guard !questMarks.isEmpty, let d = try? GameModel.questCoder.0.encode(e) else { return }
 		let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"
 		let url = FileManager.default.temporaryDirectory.appendingPathComponent("quest-locations-\(f.string(from: Date())).json")
+		guard (try? d.write(to: url, options: .atomic)) != nil else { return }
+		Files.shared.share(url)
+	}
+
+	/// The login screen's Export map: the explored minimap as a TLG.map file (engine.c xmap_export), through
+	/// the share sheet, for merge_map.py to fold into the default.map the game ships with.
+	func exportMap() {
+		let n = Int(xmap_export())
+		guard n > 0, let p = xmap_export_buf() else { questImportNote = "There's no explored map yet."; return }
+		let d = Data(bytes: p, count: n)
+		let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd-HHmm"
+		let url = FileManager.default.temporaryDirectory.appendingPathComponent("explored-map-\(f.string(from: Date())).map")
 		guard (try? d.write(to: url, options: .atomic)) != nil else { return }
 		Files.shared.share(url)
 	}

@@ -397,11 +397,13 @@ struct TrackChip: View {
 
 /// The tracked quest's records on a map (the Map panel, the docked minimap): its steps (numbered),
 /// item and giver, the one the arrow points at ringed; those beyond the edge are pinned to it.
-/// ui_minimap's picture has you in the middle, world x down and world y across.
+/// ui_minimap's picture has you in the middle, world x down and world y across; a dragged map
+/// (ui_minimap_view) has its middle pan tiles across and down from you.
 struct TrackMarkers: View {
 	@EnvironmentObject var m: GameModel
 	let size: Int		// tiles across the map
 	let side: CGFloat	// points across the map
+	var pan = [0, 0]
 
 	static func color(_ kind: String) -> Color {
 		kind == "giver" ? Color(hex: 0x8fd47a) : kind == "step" ? Color(hex: 0xffae5c) : Color(hex: 0x8fb4ff)
@@ -422,7 +424,7 @@ struct TrackMarkers: View {
 
 	private func marker(_ p: TrackPoint, _ me: [Int]) -> some View {
 		let s = side / CGFloat(size), half = side / 2, lim = half - 8
-		var dx = CGFloat(p.y - me[1]) * s, dy = CGFloat(p.x - me[0]) * s
+		var dx = CGFloat(p.y - me[1] - pan[0]) * s, dy = CGFloat(p.x - me[0] - pan[1]) * s
 		let out = abs(dx) > lim || abs(dy) > lim
 		if out { let k = lim / max(abs(dx), abs(dy)); dx *= k; dy *= k }
 		let d: CGFloat = p.current ? 13 : 10

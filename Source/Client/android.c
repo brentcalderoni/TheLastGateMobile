@@ -354,6 +354,10 @@ void ui_macro(int who,int unselect,const char *skills);
 void ui_buffgear(int on,const char *sets);
 void ui_buffgear_learn(void);
 unsigned char *ui_minimap(int size);
+unsigned char *ui_minimap_view(int size);
+int  ui_map_pan(int op,int a,int b);
+int  xmap_export(void);
+unsigned char *xmap_export_buf(void);
 int  ui_cursor_ok(float x,float y);
 void ui_cursor_home(float *x,float *y);
 void ui_cursor(int on,float x,float y,int mods);
@@ -426,6 +430,18 @@ JNI(void,uiCasino)(JNIEnv *env,jclass c,jint what) { (void)env; (void)c; lock();
 JNI(void,uiMacro)(JNIEnv *env,jclass c,jint who,jint unselect,jstring skills) { (void)c; WITH_STR(skills,ui_macro(who,unselect,s)); }
 JNI(void,uiBuffgear)(JNIEnv *env,jclass c,jint on,jstring sets) { (void)c; WITH_STR(sets,ui_buffgear(on,s)); }
 JNI(void,uiBuffgearLearn)(JNIEnv *env,jclass c) { (void)env; (void)c; lock(); ui_buffgear_learn(); unlock(); }
+// the login screen's Export map (engine.c xmap_export): the explored map as a TLG.map file, null for none
+JNI(jbyteArray,xmapExport)(JNIEnv *env,jclass c)
+{
+	jbyteArray r=NULL;
+	int n;
+
+	(void)c;
+	lock();
+	if ((n=xmap_export())>0 && (r=(*env)->NewByteArray(env,n))) (*env)->SetByteArrayRegion(env,r,0,n,(const jbyte*)xmap_export_buf());
+	unlock();
+	return r;
+}
 JNI(void,mobileType)(JNIEnv *env,jclass c,jstring text) { (void)c; WITH_STR(text,mobile_type(s)); }
 JNI(void,webLoginSet)(JNIEnv *env,jclass c,jint f,jstring text) { (void)c; WITH_STR(text,web_login_set(f,s)); }
 JNI(void,webLoginBundle)(JNIEnv *env,jclass c,jstring json) { (void)c; WITH_STR(json,web_login_bundle(s)); }
@@ -465,6 +481,8 @@ static jintArray image(JNIEnv *env,unsigned char *p)
 }
 
 JNI(jintArray,uiMinimap)(JNIEnv *env,jclass c,jint size) { jintArray r; (void)c; if (!trylock()) return NULL; r=image(env,ui_minimap(size)); unlock(); return r; }
+JNI(jintArray,uiMinimapView)(JNIEnv *env,jclass c,jint size) { jintArray r; (void)c; if (!trylock()) return NULL; r=image(env,ui_minimap_view(size)); unlock(); return r; }
+JNI(jint,uiMapPan)(JNIEnv *env,jclass c,jint op,jint a,jint b) { int r; (void)env; (void)c; lock(); r=ui_map_pan(op,a,b); unlock(); return r; }
 // a tablet held sideways: the touchpad's cursor on the map (window dp), and the map's corners
 JNI(jboolean,uiCursorOk)(JNIEnv *env,jclass c,jfloat x,jfloat y) { int r; (void)env; (void)c; lock(); r=ui_cursor_ok(x,y); unlock(); return r ? JNI_TRUE : JNI_FALSE; }
 JNI(void,uiCursor)(JNIEnv *env,jclass c,jint on,jfloat x,jfloat y,jint mods) { (void)env; (void)c; lock(); ui_cursor(on,x,y,mods); unlock(); }

@@ -2054,7 +2054,52 @@ extern unsigned short xmap[];
 // the game's minimap (dd_show_map: rows are map x, columns map y); unexplored
 // tiles are transparent, the player is white in the middle. The buffer starts
 // with two ints (width, height) and is reused by the next call.
-EMSCRIPTEN_KEEPALIVE unsigned char *ui_minimap(int size)
+/* Dragging the map (the apps' Map panel, the browser's minimap: ui_minimap_view)
+   looks around: pan_col / pan_row are how far its middle is from you, in tiles
+   across (map y) and down (map x). It goes back to you when you move. */
+static int pan_col,pan_row,pan_x,pan_y;
+
+static void pan_check(void)
+{
+	int c=(screen_renderdist/2)+(screen_renderdist/2)*screen_renderdist;
+
+	if (!map) { pan_col=pan_row=0; return; }
+	if ((pan_col || pan_row) && (map[c].x!=pan_x || map[c].y!=pan_y)) pan_col=pan_row=0;
+}
+
+// op 0: back to you; 1: the middle a tiles across and b down from you; 2: how far across; 3: how far down
+EMSCRIPTEN_KEEPALIVE int ui_map_pan(int op,int a,int b)
+{
+	int c=(screen_renderdist/2)+(screen_renderdist/2)*screen_renderdist;
+
+	pan_check();
+	switch (op) {
+	case 0:	pan_col=pan_row=0; return 0;
+	case 1:
+		if (!map) return 0;
+		pan_x=map[c].x; pan_y=map[c].y;
+		// the middle stays on the map
+		pan_col=a<-pan_y ? -pan_y : a>MAPY_MAX-1-pan_y ? MAPY_MAX-1-pan_y : a;
+		pan_row=b<-pan_x ? -pan_x : b>MAPX_MAX-1-pan_x ? MAPX_MAX-1-pan_x : b;
+		return 1;
+	case 2:	return pan_col;
+	case 3:	return pan_row;
+	}
+	return 0;
+}
+
+static unsigned char *minimap_at(int size,int dcol,int drow);
+
+EMSCRIPTEN_KEEPALIVE unsigned char *ui_minimap(int size) { return minimap_at(size,0,0); }
+
+// the map that can be dragged: ui_minimap, its middle moved by ui_map_pan
+EMSCRIPTEN_KEEPALIVE unsigned char *ui_minimap_view(int size)
+{
+	pan_check();
+	return minimap_at(size,pan_col,pan_row);
+}
+
+static unsigned char *minimap_at(int size,int dcol,int drow)
 {
 	static unsigned char *buf=NULL;
 	static int cap=0;
@@ -2074,8 +2119,8 @@ EMSCRIPTEN_KEEPALIVE unsigned char *ui_minimap(int size)
 	((int*)buf)[1]=size;
 
 	c=(screen_renderdist/2)+(screen_renderdist/2)*screen_renderdist;	// the player
-	x0=map[c].x-size/2;
-	y0=map[c].y-size/2;
+	x0=map[c].x+drow-size/2;
+	y0=map[c].y+dcol-size/2;
 	for (i=0; i<size; i++) {
 		p=buf+8+i*size*4;
 		for (j=0; j<size; j++,p+=4) {

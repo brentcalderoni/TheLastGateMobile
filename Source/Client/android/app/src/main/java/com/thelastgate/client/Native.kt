@@ -45,6 +45,12 @@ object Native {
 
 	/** the explored map around the player / a sprite: [width, height, ARGB pixels...] */
 	@JvmStatic external fun uiMinimap(size: Int): IntArray?
+	/** the same with its middle moved by uiMapPan (the Map panel, which can be dragged) */
+	@JvmStatic external fun uiMinimapView(size: Int): IntArray?
+	/** op 0: back to you, 1: the middle a tiles across and b down from you, 2 / 3: how far across / down now (mobile_ui.c ui_map_pan) */
+	@JvmStatic external fun uiMapPan(op: Int, a: Int, b: Int): Int
+	/** the login screen's Export map: the explored map as a TLG.map file (engine.c xmap_export), null for none */
+	@JvmStatic external fun xmapExport(): ByteArray?
 	@JvmStatic external fun uiSprite(nr: Int): IntArray?
 
 	/* mobile_ui.c: a tablet held sideways, the touchpad's cursor on the map (window dp);

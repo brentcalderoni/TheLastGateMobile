@@ -725,7 +725,7 @@
 			'<button class="m-btn pri">Send</button></form></div>' +
 			'<button class="closewin hidden">✕ Close window</button>' +
 			'<div class="minimap hidden"><canvas></canvas><div class="mm-marks"></div><i class="me"></i>' +
-			'<div class="mm-z"><button data-z="1" title="Zoom out">➖</button><button data-z="-1" title="Zoom in">➕</button></div></div>' +
+			'<div class="mm-z"><button data-z="0" class="hidden" title="Back to where you are">◎</button><button data-z="1" title="Zoom out">➖</button><button data-z="-1" title="Zoom in">➕</button></div></div>' +
 			'<div class="acts">' +
 			'<button data-k="1"></button><button data-k="2"></button><button data-k="3"></button></div>' +
 			'<div class="spellbar"><div class="sb"></div><div class="pg"></div></div>' +
@@ -1515,24 +1515,60 @@
 		menu(x, y, title, items, function () { if (!done) q(A.MAPLOCK, 0, 0, -1); });
 	};
 
-	/* ---------------- docked minimap (bottom left) ---------------- */
+	/* ---------------- docked minimap (bottom left) ----------------
+	 * Dragging it looks around (mobile_ui.c ui_minimap_view / ui_map_pan): mmPan is how far its
+	 * middle is from you, in tiles across and down. It goes back to you when you move, or with ◎. */
+	var mmPan = [0, 0];
 	function drawMinimap(canvas, size) {
 		if (!M._ui_minimap) return;
-		var p = M._ui_minimap(size);
+		var p = M._ui_minimap_view ? M._ui_minimap_view(size) : M._ui_minimap(size);
 		if (!p) return;
 		var w = M.HEAP32[p >> 2], h = M.HEAP32[(p >> 2) + 1];
 		if (w <= 0 || h <= 0) return;
 		if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
 		canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(M.HEAPU8.buffer, p + 8, w * h * 4).slice(), w, h), 0, 0);
+		var pan = M._ui_map_pan ? [M._ui_map_pan(2, 0, 0), M._ui_map_pan(3, 0, 0)] : [0, 0];
+		if (pan[0] !== mmPan[0] || pan[1] !== mmPan[1] || size !== mmPan.size) {
+			mmPan = pan;
+			mmPan.size = size;
+			var me = $('.minimap .me');
+			me.style.left = (50 - pan[0] * 100 / size) + '%';
+			me.style.top = (50 - pan[1] * 100 / size) + '%';
+			$('.minimap [data-z="0"]').classList.toggle('hidden', !pan[0] && !pan[1]);
+			renderTrack();
+		}
+	}
+	function panMinimap(col, row) {
+		if (!M._ui_map_pan) return;
+		if (!col && !row) M._ui_map_pan(0, 0, 0); else M._ui_map_pan(1, col, row);
+		drawMinimap($('.minimap canvas'), dockSize);
 	}
 	var DOCK_SIZES = [48, 64, 96, 128, 160, 224, 320, 448];
 	function step(list, v, d) { var i = list.indexOf(v); if (i < 0) i = 2; return list[Math.max(0, Math.min(list.length - 1, i + d))]; }
 	function buildMinimap() {
-		var mm = $('.minimap');
+		var mm = $('.minimap'), drag = null;
 		mm.addEventListener('click', function (e) {
 			var z = e.target.closest('[data-z]');
-			if (z) { dockSize = step(DOCK_SIZES, dockSize, +z.dataset.z); store('dockSize', dockSize); drawMinimap($('.minimap canvas'), dockSize); renderTrack(); }
+			if (z && +z.dataset.z === 0) panMinimap(0, 0);
+			else if (z) { dockSize = step(DOCK_SIZES, dockSize, +z.dataset.z); store('dockSize', dockSize); drawMinimap($('.minimap canvas'), dockSize); renderTrack(); }
 		});
+		// drag (a finger or the mouse) to look around
+		mm.addEventListener('pointerdown', function (e) {
+			if (e.button || e.target.closest('button, .fr-move, .fr-size')) return;	// not its buttons, nor its move / resize grips
+			drag = { id: e.pointerId, x: e.clientX, y: e.clientY, from: mmPan.slice(), moved: false };
+			mm.setPointerCapture(e.pointerId);
+		});
+		mm.addEventListener('pointermove', function (e) {
+			if (!drag || e.pointerId !== drag.id) return;
+			var dx = e.clientX - drag.x, dy = e.clientY - drag.y, t = mm.clientWidth / dockSize;
+			if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+			drag.moved = true;
+			var col = drag.from[0] - Math.round(dx / t), row = drag.from[1] - Math.round(dy / t);
+			if (col !== mmPan[0] || row !== mmPan[1]) panMinimap(col, row);
+		});
+		var end = function (e) { if (drag && e.pointerId === drag.id) drag = null; };
+		mm.addEventListener('pointerup', end);
+		mm.addEventListener('pointercancel', end);
 	}
 
 
@@ -3461,7 +3497,7 @@
 			if (t.me) {
 				var half = 50, lim = 46;
 				t.points.slice().sort(function (a, b) { return a.current - b.current; }).forEach(function (p) {
-					var dx = (p.y - t.me[1]) * 100 / dockSize, dy = (p.x - t.me[0]) * 100 / dockSize;	// ui_minimap: world x down, y across
+					var dx = (p.y - t.me[1] - mmPan[0]) * 100 / dockSize, dy = (p.x - t.me[0] - mmPan[1]) * 100 / dockSize;	// ui_minimap: world x down, y across
 					var out = Math.abs(dx) > lim || Math.abs(dy) > lim;
 					if (out) { var k = lim / Math.max(Math.abs(dx), Math.abs(dy)); dx *= k; dy *= k; }
 					mk += '<i class="' + (p.current ? 'cur' : '') + (out ? ' out' : '') + '" style="left:' + (half + dx).toFixed(2) + '%;top:' + (half + dy).toFixed(2) + '%;--tc:' +

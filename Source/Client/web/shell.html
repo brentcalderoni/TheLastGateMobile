@@ -180,6 +180,10 @@
 			<button type="button" id="lg-qclear" title="Delete the quest locations recorded here">Clear</button>
 			<input type="file" id="lg-qfile" accept=".json,application/json" class="hidden">
 		</div>
+		<!-- the explored minimap (engine.c xmap_export), for the default.map the game ships with -->
+		<div class="btns">
+			<button type="button" id="lg-mexport" title="The map you've explored, as one file, to add to the map the game comes with">Export map</button>
+		</div>
 		<div id="lg-qnote" class="hidden"></div>
 	</div>
 </div>
@@ -382,6 +386,20 @@
 	}
 	$('lg-qdefault').addEventListener('change', function () { if (Module.tlgQuest) Module.tlgQuest.setDefault(this.checked); questNote(''); });
 	$('lg-qexport').addEventListener('click', function () { if (Module.tlgQuest) Module.tlgQuest.exportFile(); });
+	// the explored minimap as a TLG.map file (engine.c xmap_export), downloaded as explored-map-<date>.map
+	$('lg-mexport').addEventListener('click', function () {
+		questNote('');
+		var n = Module._xmap_export ? Module._xmap_export() : 0;
+		if (!n) { questNote('There\'s no explored map yet.'); return; }
+		var p = Module._xmap_export_buf(), bytes = Module.HEAPU8.slice(p, p + n);
+		var d = new Date(), z = function (v) { return (v < 10 ? '0' : '') + v; };
+		var a = document.createElement('a');
+		a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/octet-stream' }));
+		a.download = 'explored-map-' + d.getFullYear() + '-' + z(d.getMonth() + 1) + '-' + z(d.getDate()) + '-' + z(d.getHours()) + z(d.getMinutes()) + '.map';
+		document.body.appendChild(a);
+		a.click();
+		setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+	});
 	$('lg-qimport').addEventListener('click', function () { questNote(''); $('lg-qfile').value = ''; $('lg-qfile').click(); });
 	$('lg-qfile').addEventListener('change', function () {
 		var f = this.files && this.files[0];
