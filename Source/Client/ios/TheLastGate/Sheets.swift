@@ -1792,6 +1792,8 @@ struct QuestsView: View {
 						.overlay(Capsule().stroke((got ? Theme.good : Theme.dim).opacity(0.5)))
 				}
 			}
+			Text("SEASONAL marks the quests \"Clear all available Quests\" counts.").font(.system(size: 11))
+				.foregroundColor(Theme.dim)
 		}
 	}
 
@@ -1818,6 +1820,7 @@ struct QuestsView: View {
 				Text(unknown ? "Undiscovered" : q.who).font(.system(size: 14, weight: .semibold))
 					.foregroundColor(unknown || q.done ? Theme.dim : Theme.text).lineLimit(1)
 				if q.repeatable { tag("REPEATABLE", Color(hex: 0xffae5c)) }
+				if q.seasonal { tag("SEASONAL", Color(hex: 0x7fd4ff)) }
 				if q.done { tag("DONE", Theme.dim) }
 				Spacer(minLength: 4)
 				if q.exp > 0 && !q.done {
@@ -1830,6 +1833,9 @@ struct QuestsView: View {
 					.lineLimit(1).minimumScaleFactor(0.85)
 				Spacer(minLength: 4)
 				if !unknown { reward(q) }
+			}
+			if !unknown && !q.bring.isEmpty {
+				Text("🎒 Bring: " + q.bring).font(.system(size: 12)).foregroundColor(Theme.dim).lineLimit(2)
 			}
 			if m.questRecord { recordButtons(q) }
 			trackButton(q)

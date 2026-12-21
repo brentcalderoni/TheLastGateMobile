@@ -664,6 +664,88 @@ static void quest_ask_extra(void) { quest_ask_extra_in(0); }
 // not done, so the Quests tab keeps them in view, with Record and Track.
 static const char *quest_again[][2]={ {"Robin","South End"}, {"Monica","South End"} };
 
+// The quests the seasonal challenge "Clear all available Quests" counts (Server/helper.c check_challenge:
+// the bits of data[72] and data[94], #101 to #164 in svr_do.c do_questlist's quest2[] and quest3[]; #159
+// and #164 are commented out there, which leaves 62, and it asks for 62). The listing doesn't say which
+// they are, so they're told by who and where, as its columns cut them (no other row shares both).
+// With each, what its giver asks you to bring, from their lines in driver.c (npc_quest_talk); "" where
+// the server's code doesn't say (#144's lines are in its character data, #155's aren't with the rest).
+// These must match the server (upstream ZarroTsu/TheLastGate 9bce9e47).
+static const char *quest_challenge[][3]={
+	{"April","Marble Lane","Yellow Tulip from the park behind her house"},	// #101
+	{"Alphonse","Rose Street","The butcher's weapon from the bell house"},	// #102
+	{"Cherri","Merchant's W","Spider's Fang from the Webbed Bush"},	// #103
+	{"Rocky","Merchant's W","Flask of the golems' mud from Mine level 2"},	// #104
+	{"Bradley","Astonia Peni","Evidence of the Warden's crimes"},	// #105
+	{"Roxie","Temple Stree","Ruby Axe from the Grolm Lab (Pentagram Quest)"},	// #106
+	{"Elric","Merchant's W","Pink Orchid from the mad hermit (Strange Forest)"},	// #107
+	{"Marline","Marble Lane","Rattan Bo from the lizards in the Southern Swamp"},	// #108
+	{"Rufus","Temple Stree","Royal Targe from the Gargoyle Nest"},	// #109
+	{"Gomez","Temple Stree","Golden Ring with a Huge Diamond (Mine 3)"},	// #110
+	{"Donna","Merchant's W","Gargoyle Statuette from the lowest mine floor"},	// #111
+	{"Robin","South End","Green herbs from the Underground"},	// #112
+	{"Monica","South End","Completed Greenling Eye Collection"},	// #113
+	{"Oscar","Temple Stree","Templar Heater from the Forgotten Canyon"},	// #114
+	{"Castor","Marble Lane","The Traveller's Guide (Archives)"},	// #115
+	{"Grover","Marble Lane","Sapphire Golden Helmet from the Jagged Pass"},	// #116
+	{"Regal","Winding Vall","The blade from the golems"},	// #117
+	{"Shera","Bulwark Aven","Fire Egg from the Gargoyle Nest"},	// #118
+	{"Tacticia","West Gate","Shiva's staff (Black Stronghold)"},	// #119
+	{"Danica","Warlock Way","Completed Sogling Eye Collection"},	// #120
+	{"Blanche","Turtle Road","Ice Egg from the Ice Gargoyle Nest"},	// #121
+	{"Aster","Aston Farms","Lion's Paws from the Ice Gargoyle Nest"},	// #122
+	{"Ludolf","Aston Farms","The cult leader's dagger (Cathedral)"},	// #123
+	{"Flanders","Aston Farms","Family heirloom from the striders"},	// #124
+	{"Topham","Temple Stree","Sturdy shield from the Thug's Camp"},	// #125
+	{"Navarre","Settlement","The source of Venominous's poison"},	// #126
+	{"Tsulu","Settlement","Regal's sword"},	// #127
+	{"Shafira","Settlement","Shadefang's claws (Emerald Cave)"},	// #128
+	{"Dracus","Settlement","The Lizard Emperor's helmet"},	// #129
+	{"Rassa","Settlement","Onyx Egg from the Onyx Gargoyle Nest"},	// #130
+	{"Makira","Settlement","The sword at the Volcano's summit"},	// #131
+	{"Vora","Settlement","The Necronomicon from the Demilich (under the Abandoned Archives)"},	// #132
+	{"Oswald","Aston Farms","Water from the old well cistern"},	// #133
+	{"Maude","Aston Farms","Emerald chalice from the Buried Brush"},	// #134
+	{"Brenna","Victory Road","Khopesh from the marauders (Empty Outset)"},	// #135
+	{"Wicker","Warlock Way","Proof of the noises from Merlin's shop"},	// #136
+	{"Jasper","Ravaged Prai","His antique amulet from the smugglers"},	// #137
+	{"Soyala","Last Avenue","Shining shield from the Cold Cavern"},	// #138
+	{"Runa","Last Avenue","A ninja book"},	// #139
+	{"Zephan","Last Avenue","The ninja lord's dagger"},	// #140
+	{"Rikus","Victory Road","The necromancer's dagger (Ziggurat, Basalt Desert)"},	// #141
+	{"Charlott","Warlock Way","The witch's memoire (Widower)"},	// #142
+	{"Marco","Warlock Way","Blue Beard's sword"},	// #143
+	{"Ratling","Underground",""},	// #144
+	{"WesternW","West Barrack","Proof of Malte's rescue (Black Stronghold)"},	// #145
+	{"EasternW","East Barrack","Sapphire Chalice from the snow gargoyle (Sadem Ridge)"},	// #146
+	{"Superint","South Aston","Ruby Chalice from the thugs"},	// #147
+	{"Diplomat","East Gate","The Sign of Skua from the Lizard Temple"},	// #148
+	{"Vincent","Turtle Road","Silver dagger from the dimling queen (Dimling's Den)"},	// #149
+	{"Jabilo","Warlock Way","The thaumaturge's staff (Violet Bog hut)"},	// #150
+	{"Caine","Warlock Way","The vileling queen's scythe (Violet Thicket)"},	// #151
+	{"Trafalga","Warlock Way","Cap'n Kuro's claws (pirates on the southern shore)"},	// #152
+	{"Solaire","Warlock Way","Proof of the sun-worshipping lizards (Untainted Isle)"},	// #153
+	{"Marshall","Warlock Way","The Barnacle King's shield (Aqueduct)"},	// #154
+	{"Damor","Damor's Magi",""},	// #155
+	{"Brye","Warlock Way","The legendary shield from the Temple in the Sky"},	// #156
+	{"Hamako","Titan Street","The Seagrel King's axe (deep in the Pentagram Quest)"},	// #157
+	{"Ichi","Titan Street","Gungnir from the Edge of the World king"},	// #158
+	{"Calliope","Turtle Road","The emerald sword from the Emerald Catacomb"},	// #160
+	{"Kid","Warlock Way","The dead pirate lord's flag (Coastal Cave)"},	// #161
+	{"Luna","Warlock Way","Proof of the moon-worshipping lizards (Untainted Isle)"},	// #162
+	{"Marle","Turtle Road","The legendary shield from the Desolate Peak"},	// #163
+};
+
+// the quest_challenge row for this quest, -1 none
+static int quest_challenge_nr(const struct quest_row *q)
+{
+	int a;
+
+	for (a=0; a<(int)(sizeof(quest_challenge)/sizeof(quest_challenge[0])); a++)
+		if (!strcmp(q->who,quest_challenge[a][0]) && !strcmp(q->where,quest_challenge[a][1])) return a;
+	return -1;
+}
+
 static void quest_keep_again(void)
 {
 	int a,n;
@@ -1211,12 +1293,14 @@ EMSCRIPTEN_KEEPALIVE const char *ui_poles(void)
 	return out;
 }
 
-// the list: {"st":state,"seq":n,"me":your rank,"list":[[rank nr,"rank","badge sprite","who","where","reward",exp,font],...],
+// the list: {"st":state,"seq":n,"me":your rank,"list":[[rank nr,"rank","badge sprite","who","where","reward",exp,font,done,
+//   seasonal,"bring"],...] (seasonal 1: a seasonal character's quest that "Clear all available Quests" counts;
+//   bring: what its giver asks for, "" not known; both quest_challenge),
 //   "contract":null or {"mission":"...","tier":0-3,"prog":n,"goal":n,"mods":["...",...]},
 //   "chal":null (not seasonal, or unknown) or [["name",done 0/1],...]}
 EMSCRIPTEN_KEEPALIVE const char *ui_quests(void)
 {
-	int n,r;
+	int n,r,c;
 
 	begin();
 	put("{\"st\":%d,\"seq\":%d,\"me\":%d,\"list\":[",quest_state,quest_seq,points2rank(pl.points_tot));
@@ -1229,7 +1313,10 @@ EMSCRIPTEN_KEEPALIVE const char *ui_quests(void)
 		put_str(quest[n].who); put(",");
 		put_str(quest[n].where); put(",");
 		put_str(quest[n].reward);
-		put(",%d,%d,%d]",quest[n].exp,quest[n].font,quest[n].done);
+		c=quest_challenge_nr(&quest[n]);
+		put(",%d,%d,%d,%d,",quest[n].exp,quest[n].font,quest[n].done,qx.seasonal==1 && c>=0);
+		put_str(c>=0 ? quest_challenge[c][2] : "");
+		put("]");
 	}
 	put("],\"contract\":");
 	if (qx.contract) {

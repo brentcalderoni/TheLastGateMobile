@@ -148,6 +148,8 @@ struct Quest: Identifiable {
 	let exp: Int
 	let repeatable: Bool	// a repeatable one for your rank (the server's orange line)
 	let done: Bool		// done, or not open to your class (the server lists both alike): hidden unless Show done
+	let seasonal: Bool	// one the seasonal challenge "Clear all available Quests" counts (seasonal characters only)
+	let bring: String	// what its giver asks you to bring, "" not known (mobile_ui.c quest_challenge)
 
 	enum Kind { case skill, gold, special, item, expOnly, unknown }
 
@@ -180,6 +182,8 @@ struct Quest: Identifiable {
 		rawReward = str(a[safe: 5]); exp = int(a[safe: 6])
 		repeatable = int(a[safe: 7]) == 6 || rawReward.hasPrefix("@")
 		done = int(a[safe: 8]) != 0
+		seasonal = int(a[safe: 9]) != 0
+		bring = str(a[safe: 10])
 	}
 
 	static let names = [

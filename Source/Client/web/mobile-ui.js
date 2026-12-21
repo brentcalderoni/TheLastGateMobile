@@ -2267,7 +2267,7 @@
 				}).join('') + '</div><div class="row qrw">' + CHAL_REWARDS.map(function (r) {
 					var got = done >= r[0];
 					return '<span class="tag ' + (got ? 'good' : 'dim') + '">' + (got ? '✓' : '🎁') + ' ' + r[0] + ': ' + esc(r[1]) + '</span>';
-				}).join('') + '</div>';
+				}).join('') + '</div><p class="dim small">SEASONAL marks the quests "Clear all available Quests" counts.</p>';
 		}
 		if (ql.list.some(questShown)) h += '<div class="qrank qsec"><b class="acc">Quests</b><hr></div>';
 		return h;
@@ -2278,6 +2278,8 @@
 			who: w === 'Lab XVII' && p.indexOf('Commandment') === 0 ? 'Lab XVIII' : QNAMES[w] || w };
 		qd.repeatable = a[7] === 6 || raw[0] === '@';
 		qd.done = !!a[8];	// done, or not open to your class (the server lists both alike): hidden unless Show done
+		qd.seasonal = !!a[9];	// one the seasonal challenge "Clear all available Quests" counts (seasonal characters only)
+		qd.bring = a[10] || '';	// what its giver asks you to bring, '' not known (mobile_ui.c quest_challenge)
 		qd.kind = qd.who === '???' ? 'unknown' : raw[0] === '*' ? 'skill' : raw[0] === '@' ? 'gold' : raw[0] === '+' ? 'special' : raw[0] === '-' ? 'exp' : raw === 'Gold' ? 'gold' : 'item';
 		var r = '*@+'.indexOf(raw[0]) >= 0 ? raw.slice(1) : raw;
 		qd.reward = QREWARDS[r] || r;
@@ -2402,11 +2404,12 @@
 			var rw = { skill: ['📖', '#8fb4ff'], gold: ['🪙', '#e8c860'], special: ['⭐', '#d08cff'], exp: ['✦', 'var(--dim)'] }[x.kind] || ['🎁', 'var(--good)'];
 			h += '<div class="quest' + (x.done ? ' done' : above ? ' above' : '') + (x.repeatable ? ' rep' : '') + '"><div class="row"><b class="' + (unknown || x.done ? 'dim' : '') + '">' +
 				esc(unknown ? 'Undiscovered' : x.who) + '</b>' + (x.repeatable ? '<span class="tag orange">REPEATABLE</span>' : '') +
+				(x.seasonal ? '<span class="tag seasonal">SEASONAL</span>' : '') +
 				(x.done ? '<span class="tag dim">DONE</span>' : '') + '<span class="grow"></span>' +
 				(x.exp > 0 && !x.done ? '<span class="acc small">' + num(x.exp) + ' exp</span>' : '') + '</div><div class="row small"><span class="dim">📍 ' +
 				esc(unknown ? 'Somewhere in ' + x.place : x.place) + '</span><span class="grow"></span>' +
 				(unknown ? '' : '<span class="reward" style="--rc:' + rw[1] + '">' + rw[0] + ' ' + esc(x.kind === 'exp' ? 'Exp only' : x.kind === 'skill' ? 'Learn ' + x.reward : x.reward) + '</span>') +
-				'</div>' + questToolsHTML(x, qi) + '</div>';
+				'</div>' + (!unknown && x.bring ? '<div class="dim small">🎒 Bring: ' + esc(x.bring) + '</div>' : '') + questToolsHTML(x, qi) + '</div>';
 		});
 		if (ql.list.some(questShown)) h += '<p class="dim small">Exp is what the quest gives at most. Quests above your rank are dimmed.' +
 			(qdone ? ' Done quests are greyed; the server lists those not open to your class as done too.' : '') + '</p>';

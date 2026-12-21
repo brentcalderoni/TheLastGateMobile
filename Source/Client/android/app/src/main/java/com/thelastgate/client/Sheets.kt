@@ -2082,6 +2082,7 @@ private fun QuestChallenges(list: List<Challenge>) {
 					.padding(horizontal = 6.dp, vertical = 2.dp))
 		}
 	}
+	PanelText("SEASONAL marks the quests \"Clear all available Quests\" counts.", 11f, color = Theme.dim)
 }
 
 @Composable
@@ -2119,6 +2120,7 @@ private fun QuestRow(q: Quest, above: Boolean) {
 				PanelText(if (unknown) "Undiscovered" else q.who, 14f, weight = FontWeight.SemiBold,
 					color = if (unknown || q.done) Theme.dim else Theme.text, maxLines = 1, modifier = Modifier.weight(1f, fill = false))
 				if (q.repeatable) QuestTag("REPEATABLE", hex(0xffae5c))
+				if (q.seasonal) QuestTag("SEASONAL", hex(0x7fd4ff))
 				if (q.done) QuestTag("DONE", Theme.dim)
 			}
 			if (q.exp > 0 && !q.done) {
@@ -2131,6 +2133,7 @@ private fun QuestRow(q: Quest, above: Boolean) {
 				modifier = Modifier.weight(1f))
 			if (!unknown) QuestReward(q, Modifier.widthIn(max = (GameModel.sheetWidth * 0.6f).dp))
 		}
+		if (!unknown && q.bring.isNotEmpty()) PanelText("🎒 Bring: ${q.bring}", 12f, color = Theme.dim, maxLines = 2)
 		if (GameModel.questRecord) QuestRecordButtons(q)
 		QuestTrackButton(q)
 	}

@@ -247,6 +247,8 @@ data class Quest(
 	val exp: Int,
 	val repeatable: Boolean,	// a repeatable one for your rank (the server's orange line)
 	val done: Boolean,	// done, or not open to your class (the server lists both alike): hidden unless Show done
+	val seasonal: Boolean,	// one the seasonal challenge "Clear all available Quests" counts (seasonal characters only)
+	val bring: String,	// what its giver asks you to bring, "" not known (mobile_ui.c quest_challenge)
 ) {
 	enum class Kind { SKILL, GOLD, SPECIAL, ITEM, EXP_ONLY, UNKNOWN }
 
@@ -282,6 +284,8 @@ data class Quest(
 				rawReward = raw, exp = int(a.getOrNull(6)),
 				repeatable = int(a.getOrNull(7)) == 6 || raw.startsWith("@"),
 				done = int(a.getOrNull(8)) != 0,
+				seasonal = int(a.getOrNull(9)) != 0,
+				bring = str(a.getOrNull(10)),
 			)
 		}
 
