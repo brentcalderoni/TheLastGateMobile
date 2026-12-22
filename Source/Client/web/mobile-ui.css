@@ -648,3 +648,19 @@
 #mui .gtable td.good { color: var(--good); }
 #mui .gtable td.bad { color: var(--bad); }
 #mui .gtable tr.sep td { padding: 0; height: 1px; background: rgba(110, 100, 63, .5); }
+
+/* taking gold out of the purse: gold and silver fields, then Take (the bag panel, the docked bag's popup) */
+.gtake { display: inline-flex; align-items: center; gap: .5rem; white-space: nowrap; }
+.gtake b { font-weight: 600; color: var(--dim); }
+.gtake .gtin {
+	width: 7.8rem; padding: .5rem .6rem; text-align: right; font: 1.4rem system-ui, sans-serif; font-variant-numeric: tabular-nums;
+	color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: .7rem; outline: none;
+	-webkit-user-select: text; user-select: text;
+}
+.gtake .gtin:focus { border-color: var(--accent); }
+.gtake .gtbtn {
+	padding: .6rem 1.1rem; border-radius: .8rem; font: 600 1.3rem system-ui, sans-serif; color: var(--text); cursor: pointer;
+	background: #5b4d2a; border: 1px solid var(--accent);
+}
+.gtake .gtbtn:disabled { opacity: .4; cursor: default; }
+.m-menu.gtmenu { min-width: 0; padding: .8rem 1rem 1rem; }

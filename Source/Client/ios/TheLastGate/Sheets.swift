@@ -117,6 +117,46 @@ struct SmallButton: View {
 
 // MARK: - bag
 
+/// Take gold out of the purse into your hand: how much gold and silver (any of each: 134S is 1G 34S), then Take
+/// (mobile_ui.c A_GOLD 3: the server hands over any amount up to what you have).
+struct GoldTake: View {
+	@EnvironmentObject var m: GameModel
+	let purse: Int		// in silver
+	let holding: Bool	// the server hands nothing over while you hold something
+	var taken: () -> Void = {}
+	@State private var g = 0
+	@State private var s = 0
+
+	private var amount: Int { g * 100 + s }
+
+	var body: some View {
+		HStack(spacing: 6) {
+			Text("Take").font(.system(size: 13)).foregroundColor(Theme.dim)
+			field("0", value: $g, digits: 7, width: 78, label: "Gold to take")
+			Text("G").font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.dim)
+			field("0", value: $s, digits: 9, width: 78, label: "Silver to take")
+			Text("S").font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.dim)
+			SmallButton(label: "Take", primary: true, enabled: amount > 0 && amount <= purse && !holding) {
+				m.q(.gold, 3, amount)
+				taken()
+			}
+		}
+		.fixedSize()
+	}
+
+	private func field(_ hint: String, value: Binding<Int>, digits: Int, width: CGFloat, label: String) -> some View {
+		TextField(hint, text: Binding(get: { value.wrappedValue > 0 ? "\(value.wrappedValue)" : "" },
+					     set: { value.wrappedValue = Int($0.filter(\.isNumber).prefix(digits)) ?? 0 }))
+			.keyboardType(.numberPad).multilineTextAlignment(.trailing)
+			.font(.system(size: 14).monospacedDigit()).foregroundColor(Theme.text)
+			.frame(width: width)
+			.padding(.horizontal, 6).padding(.vertical, 5)
+			.background(RoundedRectangle(cornerRadius: 7).fill(Theme.field))
+			.overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.line))
+			.accessibilityLabel(label)
+	}
+}
+
 struct BagSheet: View {
 	@EnvironmentObject var m: GameModel
 	let st: GameState
@@ -126,6 +166,7 @@ struct BagSheet: View {
 	var dockGear = false
 	@AppStorage("bagDockPackFolded") private var packFolded = false
 	@AppStorage("bagDockGearFolded") private var gearFolded = false
+	@State private var takeOpen = false	// the docked bag's Take: the gold and silver to take
 
 	// equipment: [slot, label, column, row] (worn[] index as in the game)
 	static let slots: [(slot: Int, label: String, col: Int, row: Int)] = [
@@ -173,13 +214,12 @@ struct BagSheet: View {
 				dockButton("🗑️") { confirmTrash(m) }.accessibilityLabel("Destroy item in hand")
 			}
 			dockButton("↕ Sort") { m.sayAloud("/sort") }
-			Menu {
-				Button("Take 100") { m.q(.gold, 2) }
-				Button("Take 1,000") { m.q(.gold, 1) }
-				Button("Take 10,000") { m.q(.gold, 0) }
-			} label: {
-				dockLabel("💰 Take", on: false)
-			}
+			Button { takeOpen = true } label: { dockLabel("💰 Take", on: takeOpen) }
+				.popover(isPresented: $takeOpen) {
+					GoldTake(purse: st.gold, holding: st.citem != 0) { takeOpen = false }
+						.environmentObject(m)
+						.padding(12)	// docked only on an iPad held sideways, where this is a popover
+				}
 		}
 		if !packFolded {
 			// a few rows at a time, the rest a scroll away (no scrolling while a hold menu is open)
@@ -247,20 +287,16 @@ struct BagSheet: View {
 	private var sheetBody: some View {
 		ScrollView {
 			VStack(alignment: .leading, spacing: 4) {
-				// one line if it fits, else the take-gold buttons go underneath
+				// one line if it fits, else the gold and silver to take go underneath
 				ViewThatFits(in: .horizontal) {
 					HStack(spacing: 6) {
 						gold
 						Spacer(minLength: 4)
-						Text("Take").font(.system(size: 13)).foregroundColor(Theme.dim)
-						goldButtons
+						GoldTake(purse: st.gold, holding: st.citem != 0)
 					}
 					VStack(alignment: .leading, spacing: 6) {
 						gold
-						HStack(spacing: 6) {
-							Text("Take").font(.system(size: 13)).foregroundColor(Theme.dim)
-							goldButtons
-						}
+						GoldTake(purse: st.gold, holding: st.citem != 0)
 					}
 				}
 				if casinoShown {
@@ -311,15 +347,6 @@ struct BagSheet: View {
 
 	private var gold: some View {
 		Text("💰 \((st.gold / 100).formatted())G \(st.gold % 100)S").font(.system(size: 14, weight: .semibold)).fixedSize()
-	}
-
-	private var goldButtons: some View {
-		HStack(spacing: 6) {
-			SmallButton(label: "100") { m.q(.gold, 2) }
-			SmallButton(label: "1,000") { m.q(.gold, 1) }
-			SmallButton(label: "10,000") { m.q(.gold, 0) }
-		}
-		.fixedSize()
 	}
 
 	private var equipment: some View {

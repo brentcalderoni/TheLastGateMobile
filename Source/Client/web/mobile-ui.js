@@ -1592,14 +1592,7 @@
 			case 'guide': openSheet('guide'); break;
 			case 'casino': openSheet('casino'); break;
 			case 'trash': confirmTrash(); break;
-			case 'take':
-				var r = b.getBoundingClientRect();
-				menu(r.right, r.top + r.height / 2, 'Take gold', [
-					{ icon: '💰', label: '100', act: function () { q(A.GOLD, 2); } },
-					{ icon: '💰', label: '1,000', act: function () { q(A.GOLD, 1); } },
-					{ icon: '💰', label: '10,000', act: function () { q(A.GOLD, 0); } }
-				]);
-				break;
+			case 'take': goldTakeMenu(b); break;
 			}
 		});
 	}
@@ -1868,6 +1861,7 @@
 
 	function buildSheet() {
 		var body = $('.sheets');	// every open panel's body: one listener for them all
+		wireGoldTake(body);	// the bag panel's gold and silver to take
 
 		// item slots everywhere: bag, gear, shop wares, depot, backpack beside a shop
 		pressable(body, '[data-slot]', function (kind, d) { slotPress(kind, d.slot, +d.i); });
@@ -1901,7 +1895,6 @@
 			if (!b || b.disabled) return;
 			var a = b.dataset.a, v = b.dataset.v != null ? +b.dataset.v : 0;
 			switch (a) {
-			case 'gold': q(A.GOLD, v); break;
 			case 'swap': q(A.GEARSWAP); break;
 			case 'sort': sayAloud('/sort'); break;
 			case 'trash': confirmTrash(); break;
@@ -2078,11 +2071,65 @@
 			return tile(it[0], { what: 'worn', i: s[0], label: s[1], stack: it[1], blocked: st.citem && it[2], title: s[1], style: 'grid-column:' + s[2] + ';grid-row:' + s[3] });
 		}).join('') + '</div>';
 	}
+	// Take gold out of the purse into your hand: how much gold and silver (any of each: 134S is 1G 34S), then Take (mobile_ui.c
+	// A_GOLD 3: the server hands over any amount up to what you have, and nothing while you hold something).
+	// The fields keep what was typed; the bag panel waits while one has focus (renderSheet).
+	var takeG = 0, takeS = 0;
+	function takeAmount() { return takeG * 100 + takeS; }
+	function canTake() { var v = takeAmount(); return !!st && v > 0 && v <= st.gold && !st.citem; }
+	function goldTakeHTML() {
+		return '<span class="gtake"><span class="dim">Take</span>' +
+			'<input class="gtin" type="text" inputmode="numeric" maxlength="7" data-gt="g" placeholder="0" aria-label="Gold to take" value="' + (takeG || '') + '"><b>G</b>' +
+			'<input class="gtin" type="text" inputmode="numeric" maxlength="9" data-gt="s" placeholder="0" aria-label="Silver to take" value="' + (takeS || '') + '"><b>S</b>' +
+			'<button class="gtbtn" data-gt="take"' + (canTake() ? '' : ' disabled') + '>Take</button></span>';
+	}
+	// the fields' and the button's events, in the bag panel or the docked bag's popup
+	function wireGoldTake(root, taken) {
+		root.addEventListener('input', function (e) {
+			var t = e.target, k = t.dataset && t.dataset.gt;
+			if (k !== 'g' && k !== 's') return;
+			var d = t.value.replace(/\D/g, '').slice(0, k === 's' ? 9 : 7);
+			if (t.value !== d) t.value = d;
+			if (k === 'g') takeG = +d || 0; else takeS = +d || 0;
+			var b = t.closest('.gtake').querySelector('[data-gt="take"]');
+			if (b) b.disabled = !canTake();
+		});
+		function take() {
+			if (!canTake()) return;
+			q(A.GOLD, 3, takeAmount());
+			if (document.activeElement && root.contains(document.activeElement)) document.activeElement.blur();
+			if (taken) taken();
+		}
+		root.addEventListener('keydown', function (e) {
+			if (e.key !== 'Enter' || !e.target.dataset || !e.target.dataset.gt) return;
+			e.preventDefault(); e.stopPropagation(); take();
+		});
+		// keep the field focused under a press on Take: the panel waits while it has focus, and
+		// would otherwise be rebuilt between the press and the click, losing the click
+		root.addEventListener('mousedown', function (e) { if (e.target.closest('[data-gt="take"]')) e.preventDefault(); });
+		root.addEventListener('click', function (e) { if (e.target.closest('[data-gt="take"]')) take(); });
+	}
+	function goldTakeMenu(b) {
+		closeMenu();
+		var r = b.getBoundingClientRect();
+		var bd = el('<div class="m-backdrop"></div>');
+		var m = el('<div class="m-menu gtmenu"><h3>Take gold</h3>' + goldTakeHTML() + '</div>');
+		bd.addEventListener('pointerdown', function (e) { if (e.target === bd) closeMenu(); });
+		bd.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+		m.addEventListener('keydown', function (e) { if (e.key === 'Escape') { e.stopPropagation(); closeMenu(); } });
+		wireGoldTake(m, closeMenu);
+		bd.appendChild(m);
+		document.body.appendChild(bd);
+		var mr = m.getBoundingClientRect();
+		m.style.left = Math.max(8, Math.min(r.right - mr.width, innerWidth - mr.width - 8)) + 'px';
+		m.style.top = Math.max(8, Math.min(r.bottom + 6, innerHeight - mr.height - 8)) + 'px';
+		var f = m.querySelector('[data-gt="g"]');
+		if (f) f.focus();
+	}
 	function goldLine() { return '<span class="gold">💰 ' + num(Math.floor(st.gold / 100)) + 'G ' + (st.gold % 100) + 'S</span>'; }
 
 	function bagHTML() {
-		var h = '<div class="row">' + goldLine() + '<span class="grow"></span><span class="dim">Take</span>' +
-			btn('100', 'gold', 2) + btn('1,000', 'gold', 1) + btn('10,000', 'gold', 0) + '</div>';
+		var h = '<div class="row wrap">' + goldLine() + '<span class="grow"></span>' + goldTakeHTML() + '</div>';
 		if (casinoShown()) h += '<div class="row"><span class="gold">🎟️ ' + num(st.casino.tokens) + ' <span class="dim small">casino tokens</span></span><span class="grow"></span>' + btn('🎰 Casino', 'casino') + '</div>';
 		h += sec('Equipment', btn('📖 Guide', 'guide', null, { title: 'Gear Guide: what each weapon, armor, belt, ring and tarot card needs and gives' }) +
 			btn('⇄ Swap set', 'swap', null, { title: 'Swap to your other gear set (Insert)' })) + gearGrid();

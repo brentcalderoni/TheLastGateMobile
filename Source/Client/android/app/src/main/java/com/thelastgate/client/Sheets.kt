@@ -111,7 +111,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.Outline
@@ -121,6 +120,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import kotlin.math.hypot
 import kotlin.math.floor
 import kotlin.math.max
@@ -387,23 +387,19 @@ private fun BagSheet(st: GameState) {
 		Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = m.radial == null),
 		verticalArrangement = Arrangement.spacedBy(4.dp),
 	) {
-		// one line if it fits, else the take-gold buttons go underneath
+		// one line if it fits, else the gold and silver to take go underneath
 		ViewThatFits(Modifier.fillMaxWidth(), slack = 4.dp,
 			{
 				Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
 					BagGold(st)
 					Spacer(Modifier.weight(1f))
-					PanelText("Take", 13f, color = Theme.dim)
-					BagGoldButtons()
+					GoldTake(st)
 				}
 			},
 			{
 				Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
 					BagGold(st)
-					Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-						PanelText("Take", 13f, color = Theme.dim)
-						BagGoldButtons()
-					}
+					GoldTake(st)
 				}
 			},
 		)
@@ -442,14 +438,52 @@ private fun BagGold(st: GameState) {
 		softWrap = false, maxLines = 1)
 }
 
+/** Take gold out of the purse into your hand: how much gold and silver (any of each: 134S is 1G 34S), then Take
+ *  (mobile_ui.c A_GOLD 3: the server hands over any amount up to what you have). */
 @Composable
-private fun BagGoldButtons() {
+private fun GoldTake(st: GameState, taken: () -> Unit = {}) {
 	val m = GameModel
-	Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-		SmallButton("100") { m.q(Op.GOLD, 2) }
-		SmallButton("1,000") { m.q(Op.GOLD, 1) }
-		SmallButton("10,000") { m.q(Op.GOLD, 0) }
+	var g by remember { mutableStateOf(0) }
+	var s by remember { mutableStateOf(0) }
+	val amount = g * 100 + s
+	Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+		PanelText("Take", 13f, color = Theme.dim)
+		GoldField(g, 7, 78, "Gold to take") { g = it }
+		PanelText("G", 13f, color = Theme.dim, weight = FontWeight.SemiBold)
+		GoldField(s, 9, 78, "Silver to take") { s = it }
+		PanelText("S", 13f, color = Theme.dim, weight = FontWeight.SemiBold)
+		// the server hands nothing over while you hold something
+		SmallButton("Take", primary = true, enabled = amount > 0 && amount <= st.gold && st.citem == 0) {
+			m.q(Op.GOLD, 3, amount)
+			taken()
+		}
 	}
+}
+
+@Composable
+private fun GoldField(value: Int, digits: Int, width: Int, label: String, onChange: (Int) -> Unit) {
+	val shape = RoundedCornerShape(7.dp)
+	val text = if (value > 0) "$value" else ""
+	BasicTextField(
+		value = text,
+		onValueChange = { v -> onChange(v.filter { it.isDigit() }.take(digits).toIntOrNull() ?: 0) },
+		modifier = Modifier
+			.width(width.dp)
+			.background(Theme.field, shape)
+			.border(1.dp, Theme.line, shape)
+			.padding(horizontal = 6.dp, vertical = 5.dp)
+			.semantics { contentDescription = label },
+		textStyle = TextStyle(fontSize = 14.sp, color = Theme.text, textAlign = TextAlign.End),
+		cursorBrush = SolidColor(Theme.accent),
+		singleLine = true,
+		keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+		decorationBox = { inner ->
+			Box(contentAlignment = Alignment.CenterEnd) {
+				if (text.isEmpty()) PanelText("0", 14f, color = Theme.dim)
+				inner()
+			}
+		},
+	)
 }
 
 @Composable
@@ -558,9 +592,7 @@ fun BagDock(st: GameState, modifier: Modifier = Modifier) {
 			Box {
 				DockButton("💰 Take") { takeOpen = true }
 				DropdownMenu(takeOpen, onDismissRequest = { takeOpen = false }, containerColor = Theme.panel) {
-					listOf("Take 100" to 2, "Take 1,000" to 1, "Take 10,000" to 0).forEach { (label, a) ->
-						DropdownMenuItem(text = { Text(label, color = Theme.text, fontSize = 14.sp) }, onClick = { takeOpen = false; m.q(Op.GOLD, a) })
-					}
+					Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { GoldTake(st) { takeOpen = false } }
 				}
 			}
 		}

@@ -2760,7 +2760,7 @@ enum {
 	A_MAP=1,	// a=gx b=gy c=(right<<8)|mods
 	A_INV,		// a=slot b=action
 	A_WORN,		// a=slot b=action
-	A_GOLD,		// a=0..2 (10000/1000/100)
+	A_GOLD,		// a=0..2 (10000/1000/100 gold), a=3 b=any amount in silver (the bag's gold and silver fields)
 	A_TRASH,
 	A_GEARSWAP,
 	A_STAT,		// a=row (0-4 attributes, 5 hp, 6 mana, 100+skill index) b=+1/-1 c=times
@@ -3464,7 +3464,7 @@ static void do_note(int what)
 
 static void run(int *c)
 {
-	int save_pos,save_hud;
+	int save_pos,save_hud,n;
 	extern HWND desk_hwnd;
 
 	switch (c[0]) {
@@ -3472,7 +3472,10 @@ static void run(int *c)
 		case A_MAPLOCK:  map_locked(c[1],c[2],c[3]); break;
 		case A_INV:      do_inv(c[1],c[2]); break;
 		case A_WORN:     do_worn(c[1],c[2]); break;
-		case A_GOLD:     cmd3(CL_CMD_INV,2,c[1]==0 ? 1000000 : c[1]==1 ? 100000 : 10000,selected_char); break;
+		case A_GOLD:	// the server takes it out of the purse into your hand (Server plr_cmd_inv 2: any amount up to what you have)
+			n=c[1]==3 ? c[2] : c[1]==0 ? 1000000 : c[1]==1 ? 100000 : 10000;
+			if (n>0 && n<=pl.gold) cmd3(CL_CMD_INV,2,n,selected_char);
+			break;
 		case A_TRASH:    cmd3(CL_CMD_INV,9,0,selected_char); break;
 		case A_GEARSWAP: cmd3(CL_CMD_INV,9,1,selected_char); break;
 		case A_STAT:     do_stat(c[1],c[2],c[3]); break;
