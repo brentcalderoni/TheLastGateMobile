@@ -1883,7 +1883,30 @@ static void put_casino(void)
 	}
 }
 
+static int log_hook(const char *text,int font);
+
+// someone talking, as the server words it (svr_do.c: do_tell, do_gtell, do_shout, do_say):
+// 'NAME tells you: "', 'NAME shouts: "', 'NAME group-tells: "', 'Told NAME: "', 'NAME: "'
+static int talk_start(const char *text)
+{
+	const char *q=strstr(text,": \""),*p;
+
+	if (!q || q==text || q-text>40) return 0;
+	for (p=text; p<q; p++) if (*p=='"') return 0;
+	return 1;
+}
+
+// A line the server sent (whole: tlog wraps it after this): mobile_log_hook's answer for it,
+// except that someone talking is always kept. The quiet reads (the quest and pole lists) hide what comes in while they wait for
+// their reply, and a shout arriving then went with it.
 int mobile_log_hook(const char *text,int font)
+{
+	int r=log_hook(text,font);
+
+	return r==1 && talk_start(text) ? 0 : r;
+}
+
+static int log_hook(const char *text,int font)
 {
 	int a,b,c;
 

@@ -405,7 +405,7 @@
 		if (who.reading && now - who.reading.at > 4000) who.reading = null;
 		var changed = false;
 		added.forEach(function (l) {
-			if (l.kind) return;
+			if (l.kind || l.chan) return;	// someone talking (a shout in the middle of the list) stays in the chat
 			var t = l.text.trim(), r = who.reading;
 			if (r && r.what === 1) {
 				if (r.quiet) quiet[l.id] = 1;
@@ -1684,7 +1684,7 @@
 	function readGuide(added) {
 		var now = Date.now();
 		added.forEach(function (l) {
-			if (l.kind || quiet[l.id]) return;
+			if (l.kind || l.chan || quiet[l.id]) return;	// someone talking is never part of the reply (as the apps)
 			var t = l.text.trim();
 			if (guide.read) {
 				guide.read.lines.push([l.font, l.text]); guide.read.last = now; quiet[l.id] = 1; l.chan = null;

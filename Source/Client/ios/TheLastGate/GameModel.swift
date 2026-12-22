@@ -1540,7 +1540,7 @@ final class GameModel: ObservableObject {
 		if let r = reading, now.timeIntervalSince(r.at) > 4 { reading = nil }
 		for i in added.indices {
 			let l = added[i]
-			if l.notice { continue }
+			if l.notice || l.chan != nil { continue }	// someone talking (a shout in the middle of the list) stays in the chat
 			let t = l.text.trimmingCharacters(in: .whitespaces)
 			if let r = reading, r.what == 1 {
 				if r.quiet { quietLines.insert(l.id) }

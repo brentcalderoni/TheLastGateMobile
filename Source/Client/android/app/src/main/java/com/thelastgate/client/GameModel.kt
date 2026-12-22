@@ -1765,7 +1765,7 @@ object GameModel {
 		reading?.let { if (t0 - it.at > 4) reading = null }
 		for (i in added.indices) {
 			val l = added[i]
-			if (l.notice) continue
+			if (l.notice || l.chan != null) continue	// someone talking (a shout in the middle of the list) stays in the chat
 			val t = l.text.trim()
 			val r = reading
 			if (r != null && r.what == 1) {
