@@ -1679,10 +1679,24 @@ void dd_init_sprites(void)
 
 int gamma=5000;
 
+// Infravision: a dark tile's pixel (r, g, b: 0..255) as red, lit up instead of dimmed for the dark,
+// with a little green and blue so that bright things stand out. The engine sends infravision as effect
+// 256 at light 15 (eng_effect()); 256 at any other light is the plain red tint of a bloody character.
+#define NIGHTVIS(effect)	(((effect)&(256|15))==(256|15))
+
+static void do_infravision(int *r,int *g,int *b)
+{
+	int t=(*r+*g+*b)/3;
+
+	*r=t<32 ? t*3 : t+64; if (*r>255) *r=255;	// the darkest shades are lifted the most
+	*g=t*2/5;
+	*b=t*3/10;
+}
+
 #pragma argsused
 unsigned short do_effect(unsigned short val,int effect,int seed1,int seed2,int sprite)
 {
-	int r,g,b,invis=0,tmp,grey=0,infra=0,water=0,red=0,green=0;
+	int r,g,b,invis=0,tmp,grey=0,infra=0,water=0,red=0,green=0,night=NIGHTVIS(effect);
 
 	if (effect&16)   { effect-=  16; red   =1; } //red border
 	if (effect&32)   { effect-=  32; green =1; } //green border
@@ -1725,7 +1739,7 @@ unsigned short do_effect(unsigned short val,int effect,int seed1,int seed2,int s
 
 				} !!!!!! */
 
-				if (effect) {
+				if (effect && !night) {
 					r=(r*LEFFECT)/(effect*effect+LEFFECT);
 					g=(g*LEFFECT)/(effect*effect+LEFFECT);
 					b=(b*LEFFECT)/(effect*effect+LEFFECT);
@@ -1738,7 +1752,11 @@ unsigned short do_effect(unsigned short val,int effect,int seed1,int seed2,int s
 					g=tmp*2;
 				}
 
-				if (infra) {
+				if (night) {
+					r<<=3; g<<=2; b<<=3;
+					do_infravision(&r,&g,&b);
+					r>>=3; g>>=2; b>>=3;
+				} else if (infra) {
 					tmp=(r+(g/2)+b)/3;
 					r=tmp;
 					b=0;
@@ -1782,7 +1800,7 @@ unsigned short do_effect(unsigned short val,int effect,int seed1,int seed2,int s
 				g=(val&0x03E0)>>5;
 				b=(val&0x001F);
 
-				if (effect) {
+				if (effect && !night) {
 					r=(r*LEFFECT)/(effect*effect+LEFFECT);
 					g=(g*LEFFECT)/(effect*effect+LEFFECT);
 					b=(b*LEFFECT)/(effect*effect+LEFFECT);
@@ -1795,7 +1813,11 @@ unsigned short do_effect(unsigned short val,int effect,int seed1,int seed2,int s
 					g=tmp;
 				}
 
-				if (infra) {
+				if (night) {
+					r<<=3; g<<=3; b<<=3;
+					do_infravision(&r,&g,&b);
+					r>>=3; g>>=3; b>>=3;
+				} else if (infra) {
 					tmp=(r+g+b)/3;
 					r=tmp;
 					b=0;
@@ -1832,7 +1854,7 @@ unsigned short do_effect(unsigned short val,int effect,int seed1,int seed2,int s
 				g=(val&0x07e0)>>5;
 				r=(val&0x001f);
 
-				if (effect) {
+				if (effect && !night) {
 					r=(r*LEFFECT)/(effect*effect+LEFFECT);
 					g=(g*LEFFECT)/(effect*effect+LEFFECT);
 					b=(b*LEFFECT)/(effect*effect+LEFFECT);
@@ -1849,7 +1871,11 @@ unsigned short do_effect(unsigned short val,int effect,int seed1,int seed2,int s
 					g=tmp*2;
 				}
 
-				if (infra) {
+				if (night) {
+					r<<=3; g<<=2; b<<=3;
+					do_infravision(&r,&g,&b);
+					r>>=3; g>>=2; b>>=3;
+				} else if (infra) {
 					tmp=(r+(g/2)+b)/3;
 					r=tmp;
 					b=0;
@@ -2386,7 +2412,7 @@ void dd_show_map(unsigned short *src,int xo,int yo,int magnify)
 
 void do_rgb8_effect(int *r1,int *g1,int *b1,int effect)
 {
-    int r,g,b,invis=0,tmp,grey=0,infra=0,water=0,red=0,green=0;
+    int r,g,b,invis=0,tmp,grey=0,infra=0,water=0,red=0,green=0,night=NIGHTVIS(effect);
 
     if (effect&16) { effect-=16; red=1; } //red border
     if (effect&32) { effect-=32; green=1; } //green border
@@ -2400,7 +2426,7 @@ void do_rgb8_effect(int *r1,int *g1,int *b1,int effect)
     g=*g1;
     b=*b1;
 
-    if (effect) {
+    if (effect && !night) {
 	    r=(r*LEFFECT)/(effect*effect+LEFFECT);
 	    g=(g*LEFFECT)/(effect*effect+LEFFECT);
 	    b=(b*LEFFECT)/(effect*effect+LEFFECT);
@@ -2413,7 +2439,8 @@ void do_rgb8_effect(int *r1,int *g1,int *b1,int effect)
 	    g=tmp;
     }
 	
-    if (infra) {
+    if (night) do_infravision(&r,&g,&b);
+    else if (infra) {
 	    tmp=(r+g+b)/3;
 	    r=tmp;
 	    b=0;

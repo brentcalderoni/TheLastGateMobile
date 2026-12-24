@@ -1843,6 +1843,16 @@ int mapxy_rand(int x,int y,int dur)
     else return 0;
 }
 
+// A tile's light and drawing effects (tmp) as copysprite()'s effect. The server marks a tile INFRARED
+// only when it is nearly dark: those are all drawn at light 15, which with 256 is infravision's own
+// bright look (dd.c, do_infravision()). A bloody character is 256 too, and must not get that look.
+static int eng_effect(int m,int tmp)
+{
+	if (map[m].flags&INFRARED) return tmp|15;
+	if ((tmp&256) && map[m].light==15) return tmp|14;
+	return tmp|map[m].light;
+}
+
 void display_floortile(int tile,int light,int x,int y,int xoff,int yoff,int mx,int my)
 {
     switch(tile) {
@@ -2208,7 +2218,7 @@ void eng_display(int init)	// optimize me!!!!!
 				if (map[m].flags&INFRARED) tmp|=256;
 				if (map[m].flags&UWATER) tmp|=512;
 
-				display_floortile(map[m].back,map[m].light|tmp,x*32,y*32,xoff,yoff,map[x+y*screen_renderdist].x,map[x+y*screen_renderdist].y);
+				display_floortile(map[m].back,eng_effect(m,tmp),x*32,y*32,xoff,yoff,map[x+y*screen_renderdist].x,map[x+y*screen_renderdist].y);
 
 				// the explored map follows what is in sight now: a wall gone, a door opened, the
 				// ground changed. Its object's colour if it has one, else the floor's, so the pixel
@@ -2270,9 +2280,9 @@ void eng_display(int init)	// optimize me!!!!!
 						else tmp2=467;
 
 						if (hightlight==HL_MAP && tile_type==1 && tile_x==x && tile_y==y) 
-							copysprite(tmp2,map[m].light|16|tmp,x*32,y*32,xoff,yoff);
+							copysprite(tmp2,eng_effect(m,16|tmp),x*32,y*32,xoff,yoff);
 						else 
-							copysprite(tmp2,map[m].light|tmp,x*32,y*32,xoff,yoff);
+							copysprite(tmp2,eng_effect(m,tmp),x*32,y*32,xoff,yoff);
 					} 
 					
 					else if (map[m].obj1==598 && (	// waypoint floor hacks - set by server build.c
@@ -2295,20 +2305,20 @@ void eng_display(int init)	// optimize me!!!!!
 					{
 						// display waypoints as "lit" if you have that flag.
 						if (hightlight==HL_MAP && tile_type==1 && tile_x==x && tile_y==y) 
-							copysprite(599,map[m].light|16|tmp,x*32,y*32,xoff,yoff);
+							copysprite(599,eng_effect(m,16|tmp),x*32,y*32,xoff,yoff);
 						else 
-							copysprite(599,map[m].light|tmp,x*32,y*32,xoff,yoff);
+							copysprite(599,eng_effect(m,tmp),x*32,y*32,xoff,yoff);
 					}
 					else
 					{
 						if (hightlight==HL_MAP && tile_type==1 && tile_x==x && tile_y==y) 
-							copysprite(map[m].obj1,map[m].light|16|tmp,x*32,y*32,xoff,yoff);
+							copysprite(map[m].obj1,eng_effect(m,16|tmp),x*32,y*32,xoff,yoff);
 						else 
-							copysprite(map[m].obj1,map[m].light|tmp,x*32,y*32,xoff,yoff);
+							copysprite(map[m].obj1,eng_effect(m,tmp),x*32,y*32,xoff,yoff);
 					}					
 
 				} else if (map[m].obj1) {					
-					copysprite(map[m].obj1+1,map[m].light|tmp,x*32,y*32,xoff,yoff);					
+					copysprite(map[m].obj1+1,eng_effect(m,tmp),x*32,y*32,xoff,yoff);					
 				}
 
 				if (map[m].obj1 && map[m].x<MAPX_MAX && map[m].y<MAPY_MAX) {
@@ -2328,7 +2338,7 @@ void eng_display(int init)	// optimize me!!!!!
 				if (map[m].flags&BLOODY) tmp|=256;
 
 				if (do_shadow) dd_shadow(map[m].obj2,x*32,y*32,xoff+map[m].obj_xoff,yoff+map[m].obj_yoff+4);
-				copysprite(map[m].obj2,map[m].light|tmp,x*32,y*32,xoff+map[m].obj_xoff,yoff+map[m].obj_yoff);				
+				copysprite(map[m].obj2,eng_effect(m,tmp),x*32,y*32,xoff+map[m].obj_xoff,yoff+map[m].obj_yoff);				
 
 				if (pl.attack_cn && pl.attack_cn==map[m].ch_nr)
 					copysprite(34,0,x*32,y*32,xoff+map[m].obj_xoff,yoff+map[m].obj_yoff);
@@ -2406,7 +2416,7 @@ void eng_display(int init)	// optimize me!!!!!
 					else copysprite(280+((map[m].flags&DEATH)>>17)-1,0,x*32,y*32,xoff,yoff);
 				}
 				if (map[m].flags&TOMB) {
-					copysprite(240+((map[m].flags&TOMB)>>12)-1,map[m].light,x*32,y*32,xoff,yoff);
+					copysprite(240+((map[m].flags&TOMB)>>12)-1,eng_effect(m,map[m].flags&INFRARED ? 256 : 0),x*32,y*32,xoff,yoff);
 				}
 
 				alpha=0; alphastr=0;
