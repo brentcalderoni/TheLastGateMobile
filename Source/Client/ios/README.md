@@ -38,12 +38,12 @@ run `xcodegen` here after changing it (or after adding a C source file).
 ## How it plays
 
 * Same touch interface as the browser version on phones: the map fills the screen; tap to walk,
-  pinch to zoom; hold anything for a ring of choices around your finger (slide onto one and let go). On the map, holding aims a little above your finger: a box shows the tile (and a red one whoever it reaches, a blue one the item); slide to move it, rest to open the ring, which locks the target so it stays put while you walk (let go before the ring opens to cancel). Drag **Select / Use / Attack** onto the map (it aims above your finger the same way), or tap **Select** for the nearest enemy (tap again to cycle; players, no-fight tiles and dying characters are skipped); ☰ for
+  pinch to zoom; hold anything for a ring of choices around your finger (slide onto one and let go). On the map, holding aims a little above your finger: a box shows the tile (and a red one whoever it reaches, a blue one the item); slide to move it, rest to open the ring, which locks the target so it stays put while you walk (let go before the ring opens to cancel). Drag **Select / Use / Attack** onto the map (it aims above your finger the same way), or tap **Select** for the nearest enemy (tap again to cycle; players, no-fight tiles and dying characters are skipped); the ⋯ in the chat box's corner for
   Bag, Hero, Chat, Map, zoom and Settings. Haptic feedback on long presses and drag targets.
 * **iPad held sideways:** the map is a diamond that leaves its corners free, so the interface moves
   into them: your name and HP / End / Mana sit top middle, the bag is always out in the top left (Backpack / Gear tabs, gold, Sort, Guide, Swap;
   tap the open tab to fold it away), a live minimap sits bottom left (tap it for the Map panel), Hero,
-  Chat, Map, zoom and Settings are buttons along the top right (no ☰) above eight lines of chat, and
+  Chat, Map, zoom and Settings are buttons along the top right (no ⋯ menu) above eight lines of chat, and
   the spell bar is a two-row block in the bottom right instead of a strip across the map. Game windows
   (the skill tree) open clear of the bag (`mobile_set_inset_left`). Upright, an iPad looks like a phone.
 * **Respell macros** fill the spell bar's sixth column on every page (Respell Other on top, Respell

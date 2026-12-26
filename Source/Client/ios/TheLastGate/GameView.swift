@@ -4,9 +4,9 @@
  *
  * The map is the game's own rendering underneath (mobile.c): touches that
  * reach it (tap to walk, long-press for a menu, pinch to zoom) go to mobile.c
- * through TouchSurface. Around it: vitals, chips, the last chat lines, the
- * spell buttons, drag-to-target action buttons, and the ☰ menu with Bag,
- * Hero, Chat and Settings.
+ * through TouchSurface. Around it: vitals, chips, the chat box with the ⋯ menu
+ * (Bag, Hero, Chat, Settings...) in its corner, the spell buttons and the
+ * drag-to-target action buttons.
  */
 import SwiftUI
 
@@ -71,17 +71,16 @@ struct GameView: View {
 					WideHUD(st: st)
 				} else {
 					VStack(alignment: .leading, spacing: 6) {
-						VitalsView(st: st)
+						HStack(alignment: .top, spacing: 8) {
+							VitalsView(st: st)
+							// the ⋯ menu takes the chat's place while it's open
+							if m.sheet == nil && !m.drawerOpen { CornerChat().transition(.opacity) }
+						}
+						.fixedSize(horizontal: false, vertical: true)	// the chat as tall as the vitals
 						ChipsView(st: st)
 					}
 					.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 					.padding(8)
-
-					if m.sheet == nil {
-						MiniChat()
-							.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-							.padding(.top, 8).padding(.leading, 228).padding(.trailing, 64)
-					}
 				}
 
 				if st.dialog {
@@ -106,10 +105,21 @@ struct GameView: View {
 			}
 
 			if !m.toasts.isEmpty {
-				ToastStack(toasts: m.toasts)
-					.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-					.padding(.top, m.wide ? WideHUD.belowVitals + 44 : 72).padding(.horizontal, 16)
-					.allowsHitTesting(false)
+				Group {
+					if m.wide {
+						ToastStack(toasts: m.toasts, edge: .top)
+							.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+							.padding(.top, WideHUD.belowVitals + 44).padding(.horizontal, 16)
+					} else {
+						// above the spell bar, left of the action buttons: never over the vitals, the chips or the chat.
+						// In landscape in the corner, clear of your character, and above a hint (below).
+						ToastStack(toasts: m.toasts, edge: .bottom, alignment: m.landscape ? .leading : .center)
+							.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: m.landscape ? .bottomLeading : .bottom)
+							.padding(.leading, 8).padding(.trailing, 84)
+							.padding(.bottom, m.landscape ? (m.hint == nil ? 64 : 92) : 102)
+					}
+				}
+				.allowsHitTesting(false)
 			}
 
 			if let h = m.hint {
@@ -122,7 +132,7 @@ struct GameView: View {
 					.allowsHitTesting(false)
 			}
 
-			// An open panel or the ☰ menu: a tap anywhere else closes it, and only that.
+			// An open panel or the ⋯ menu: a tap anywhere else closes it, and only that.
 			if m.sheet != nil || m.drawerOpen {
 				Color.black.opacity(m.sheet != nil ? 0.18 : 0.001)
 					.ignoresSafeArea()
@@ -458,13 +468,68 @@ func confirmTrash(_ m: GameModel) {
 
 // MARK: - the last chat lines
 
+extension GameModel {
+	/// the newest chat lines, without what the item card or a notice popup shows
+	func lastChat(_ count: Int) -> [LogLine] {
+		Array(log.filter { !cardLines.contains($0.id) && !$0.notice && !quietLines.contains($0.id) }.suffix(count))
+	}
+}
+
+/// The chat box in the top right corner (phones, and an iPad held upright): as tall as the vitals
+/// beside it and as wide as the screen leaves, the newest line at the bottom, long ones wrapped.
+/// The oldest fade out under the ⋯ button, which MenuButton draws in its corner. Tap it for the Chat panel.
+struct CornerChat: View {
+	@EnvironmentObject var m: GameModel
+
+	var body: some View {
+		// in landscape it ends above the action buttons, which reach higher there
+		let width: CGFloat = m.landscape ? 320 : 520
+		let height: CGFloat = m.landscape ? max(56, m.screenSize.height - 315) : .infinity
+		Color.clear
+			.frame(maxWidth: width, maxHeight: height)
+			.overlay(alignment: .bottomLeading) {
+				VStack(alignment: .leading, spacing: 0) {
+					ForEach(m.lastChat(16)) { l in
+						Text(l.text.isEmpty ? " " : l.text).foregroundColor(Theme.logColor(l.font))
+							.fixedSize(horizontal: false, vertical: true)
+					}
+				}
+				.font(.system(size: 11))
+				.frame(maxWidth: .infinity, alignment: .leading)
+				.fixedSize(horizontal: false, vertical: true)	// what doesn't fit goes out at the top
+				.padding(.horizontal, 8).padding(.bottom, 6)
+			}
+			.mask(fade)
+			.background(RoundedRectangle(cornerRadius: 10).fill(Theme.chrome))
+			.overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line.opacity(0.55)))
+			.contentShape(Rectangle())
+			.onTapGesture { m.toggleSheet(.chat) }
+			.blocksMap("chat")
+			.frame(maxWidth: .infinity, alignment: .trailing)
+	}
+
+	/// the top line or two fade out, and nothing shows behind the ⋯
+	private var fade: some View {
+		VStack(spacing: 0) {
+			LinearGradient(colors: [.clear, .black], startPoint: UnitPoint(x: 0.5, y: 0.1), endPoint: .bottom)
+				.mask(HStack(spacing: 0) {
+					Color.black
+					LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 16)
+					Color.clear.frame(width: 36)
+				})
+				.frame(height: 34)
+			Color.black
+		}
+	}
+}
+
+/// The iPad held sideways: a few lines, cut where they don't fit.
 struct MiniChat: View {
 	@EnvironmentObject var m: GameModel
 	var count = 3	// lines shown
 
 	var body: some View {
-		// not what the item card or a notice popup shows
-		let lines = m.log.filter { !m.cardLines.contains($0.id) && !$0.notice && !m.quietLines.contains($0.id) }.suffix(count)
+		let lines = m.lastChat(count)
 		if !lines.isEmpty {
 			VStack(alignment: .leading, spacing: 1) {
 				ForEach(lines) { l in
@@ -484,12 +549,15 @@ struct MiniChat: View {
 
 // MARK: - notices
 
-/// Notices (mobile_ui.c: is_notice) as brief popups below the mini chat, newest at the bottom.
+/// Notices (mobile_ui.c: is_notice) as brief popups above the spell bar (on an iPad held sideways
+/// below the vitals), newest at the bottom.
 struct ToastStack: View {
 	let toasts: [Toast]
+	let edge: Edge	// where they come in from
+	var alignment: HorizontalAlignment = .center
 
 	var body: some View {
-		VStack(spacing: 5) {
+		VStack(alignment: alignment, spacing: 5) {
 			ForEach(toasts) { t in
 				Text(t.text)
 					.font(.system(size: 13, weight: .medium))
@@ -499,8 +567,8 @@ struct ToastStack: View {
 					.padding(.horizontal, 12).padding(.vertical, 6)
 					.background(Capsule().fill(Color(hex: 0x0a090e).opacity(0.78)))
 					.overlay(Capsule().stroke(Theme.logColor(t.font).opacity(0.35)))
-					.frame(maxWidth: 420)
-					.transition(.opacity.combined(with: .move(edge: .top)))
+					.frame(maxWidth: 420, alignment: Alignment(horizontal: alignment, vertical: .center))
+					.transition(.opacity.combined(with: .move(edge: edge)))
 			}
 		}
 	}
@@ -708,7 +776,7 @@ struct WideHUD: View {
 	}
 }
 
-/// The panels, a tap away (no ☰ menu): Hero, Chat, Map, the fightback / spell ignore toggles, Settings.
+/// The panels, a tap away (no ⋯ menu): Hero, Chat, Map, the fightback / spell ignore toggles, Settings.
 struct PanelButtons: View {
 	@EnvironmentObject var m: GameModel
 	static let height: CGFloat = 46
@@ -1119,13 +1187,15 @@ struct DockedMap: View {
 	}
 }
 
-// MARK: - ☰ menu
+// MARK: - ⋯ menu
 
+/// The menu in the top right corner: three dots in the corner of the chat box, which turns into the
+/// menu's buttons while it's open.
 struct MenuButton: View {
 	@EnvironmentObject var m: GameModel
 
 	private struct Entry: Identifiable {
-		let id: String	// also the accessibility label
+		let id: String	// its label
 		let icon: String
 		let on: Bool
 		let act: () -> Void
@@ -1146,36 +1216,71 @@ struct MenuButton: View {
 	}
 
 	var body: some View {
-		let list = entries
-		// as big as the ☰ button, smaller if the column wouldn't fit (phones in landscape)
-		let room = m.screenSize.height - 8 - 42 - 6 - 40
-		let size = min(46, max(34, ((room - 6 * CGFloat(list.count - 1)) / CGFloat(list.count)).rounded(.down)))
-
-		VStack(spacing: 6) {
-			Button { withAnimation(.easeOut(duration: 0.16)) { m.drawerOpen.toggle() } } label: {
-				Text("☰").font(.system(size: 22)).frame(width: 46, height: 42)
-					.background(RoundedRectangle(cornerRadius: 10).fill(m.drawerOpen ? Color(hex: 0x5b4d2a) : Theme.button))
-					.overlay(RoundedRectangle(cornerRadius: 10).stroke(m.drawerOpen ? Theme.accent : Theme.line))
-					.overlay(alignment: .topTrailing) { if !m.drawerOpen { ChatBadges(dot: 6).padding(3) } }	// chat waiting
-			}
-			.accessibilityLabel("Menu")
-			if m.drawerOpen {
-				// straight down below the ☰ button
-				ForEach(list) { e in
-					Button(action: e.act) {
-						Text(e.icon).font(.system(size: size * 0.48))
-							.frame(width: size, height: size)
-							.background(RoundedRectangle(cornerRadius: 10).fill(e.on ? Color(hex: 0x5b4d2a) : Theme.button))
-							.overlay(RoundedRectangle(cornerRadius: 10).stroke(e.on ? Theme.accent : Theme.line))
-							.overlay(alignment: .topTrailing) { if e.id == "Chat" { ChatBadges(dot: 6).padding(3) } }
-							.shadow(color: .black.opacity(0.5), radius: 4, y: 2)
-					}
-					.accessibilityLabel(e.id)
-					.transition(.move(edge: .top).combined(with: .opacity))
-				}
-			}
+		if m.drawerOpen {
+			grid.transition(.opacity.combined(with: .scale(scale: 0.92, anchor: .topTrailing)))
+		} else {
+			dots.transition(.opacity)
 		}
-		.frame(width: 46)
+	}
+
+	private func toggle() { withAnimation(.easeOut(duration: 0.16)) { m.drawerOpen.toggle() } }
+
+	/// Just the dots in the chat box's corner; a button of its own where there is no chat box (a panel is open).
+	private var dots: some View {
+		let bare = m.st != nil && m.sheet == nil
+		return Button(action: toggle) {
+			HStack(spacing: 4) {
+				ForEach(0..<3, id: \.self) { _ in Circle().fill(Theme.accent).frame(width: 4, height: 4) }
+			}
+			.frame(width: 46, height: 42)
+			.background(RoundedRectangle(cornerRadius: 10).fill(bare ? Color.clear : Theme.button))
+			.overlay(RoundedRectangle(cornerRadius: 10).stroke(bare ? Color.clear : Theme.line))
+			.overlay(alignment: .topTrailing) { ChatBadges(dot: 6).padding(bare ? 6 : 3) }	// chat waiting
+			.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+		.accessibilityLabel("Menu")
+	}
+
+	/// The open menu: the buttons in the chat box's place (in landscape two rows, there's less height),
+	/// with a ✕ where the dots were.
+	private var grid: some View {
+		let cols = m.landscape ? 5 : 3, list = entries
+		// as wide as the chat box: what the vitals (196) leave
+		let width: CGFloat = m.landscape ? 300 : min(240, max(168, m.screenSize.width - 220))
+		return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: cols), spacing: 4) {
+			ForEach(list.prefix(cols - 1)) { cell($0) }
+			Button(action: toggle) {
+				Text("✕").font(.system(size: 17, weight: .semibold)).foregroundColor(Theme.accent)
+					.frame(maxWidth: .infinity).frame(height: 46).contentShape(Rectangle())
+			}
+			.buttonStyle(.plain)
+			.accessibilityLabel("Close the menu")
+			ForEach(list.dropFirst(cols - 1)) { cell($0) }
+		}
+		.padding(5)
+		.frame(width: width)
+		.background(RoundedRectangle(cornerRadius: 10).fill(Color(hex: 0x0a090e).opacity(0.94)))
+		.overlay(RoundedRectangle(cornerRadius: 10).stroke(Theme.line))
+		.shadow(color: .black.opacity(0.5), radius: 4, y: 2)
+	}
+
+	private func cell(_ e: Entry) -> some View {
+		Button(action: e.act) {
+			VStack(spacing: 1) {
+				Text(e.icon).font(.system(size: 17))
+				Text(e.id).font(.system(size: 9, weight: .medium)).multilineTextAlignment(.center)
+					.lineLimit(e.id.contains(" ") ? 2 : 1).minimumScaleFactor(0.7)
+			}
+			.padding(.horizontal, 1)
+			.frame(maxWidth: .infinity).frame(height: 46)
+			.background(RoundedRectangle(cornerRadius: 8).fill(e.on ? Color(hex: 0x5b4d2a) : Theme.button))
+			.overlay(RoundedRectangle(cornerRadius: 8).stroke(e.on ? Theme.accent : Theme.line))
+			.overlay(alignment: .topTrailing) { if e.id == "Chat" { ChatBadges(dot: 6).padding(3) } }
+			.contentShape(Rectangle())
+		}
+		.buttonStyle(.plain)
+		.accessibilityLabel(e.id)
 	}
 }
 

@@ -38,13 +38,12 @@ The map fills the screen. Around it:
 |---|---|
 | Top left | **Vitals**: your name and rank, HP / End / Mana bars, a thin bar toward your next rank, **WV** (weapon value), **AV** (armor value) and the exp still needed for the next rank. Your buffs below, each in a ring that runs out with it (green → yellow → orange → red). |
 | Below the vitals | **Chips**: 🎯 your spell target (✕ clears it) and 🖐 the item in your hand. |
-| Top middle | The last **three chat lines**. Tap them for the Chat panel. |
-| Top right | **☰ menu** |
+| Top right | The **chat box**, as tall as the vitals: the newest lines, the oldest fading out at the top. Tap it for the Chat panel. The **⋯** in its corner opens the menu; a dot there means unread chat. |
 | Right edge | **Select / Use / Attack** action buttons |
 | Bottom | **Spell bar** (one row in landscape, a block of two rows upright) |
 
-Notices from the server (level ups, quest messages and the like) pop up briefly under the chat
-instead of scrolling past. Experience you earn floats up over your head.
+Notices from the server (level ups, quest messages and the like) pop up briefly above the spell bar,
+left of the action buttons, instead of scrolling past in the chat. Experience you earn floats up over your head.
 
 ### Moving and looking around
 
@@ -111,7 +110,9 @@ Transfer (asks first), Follow, Wait, Stop, Attack (your target), Defense, Passiv
 and Summon (hold Summon to select your companion). The companion macros (Respell Summon, Heal Summon)
 are on that page.
 
-### The ☰ menu
+### The ⋯ menu
+
+It takes the chat box's place while it's open, with a ✕ where the ⋯ was.
 
 | | |
 |---|---|
@@ -296,7 +297,7 @@ with its corners free, so the interface moves into them. Upright, a tablet looks
 |---|---|
 | Top left | The **backpack**, always out: 10 × 3 slots (the rest scrolls), gold, 🗑️ (while you hold something), ↕ Sort and 💰 Take. Below it the **gear**, as steps down the map's edge (head to cloak, then weapons and rings, then charms), with ⇄ Swap and 📖 Guide. Tap a box's title to fold it away; that's remembered. |
 | Top middle | Vitals and chips |
-| Top right | **Panel buttons** instead of ☰: Hero, Chat (with a dot for unread), Map, Fightback, Spell ign., Settings. Below them, **eight lines of chat**. |
+| Top right | **Panel buttons** instead of the ⋯ menu: Hero, Chat (with a dot for unread), Map, Fightback, Spell ign., Settings. Below them, **eight lines of chat**. |
 | Bottom left | A live **minimap**: tap it for the Map panel, ➖ / ➕ to zoom it |
 | Bottom right | Action buttons above a two-row spell bar |
 

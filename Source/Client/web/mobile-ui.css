@@ -98,9 +98,10 @@
 .topbar button b { display: block; font-size: 2rem; font-weight: normal; margin-bottom: .2rem; }
 .topbar button:hover { border-color: var(--accent); }
 .topbar button.on { background: var(--on); border-color: var(--accent); color: var(--accent) !important; }
-.topbar .burger { display: none; }
+.topbar .burger, .topbar .nar { display: none; }
 
 /* ---------------- the chat (right of the vitals, below the buttons) ---------------- */
+.chat-mini { display: none; }	/* the corner of a small window: below */
 .chat {
 	position: absolute; right: var(--padr); top: var(--below-top, 7rem);
 	width: min(68rem, calc(100vw - var(--right-of-hud, 30rem) - var(--padr))); height: 30rem;
@@ -574,14 +575,64 @@
 /* ---------------- small windows (phones, a narrow browser) ---------------- */
 #mui.narrow .hud { width: 22rem; }
 #mui.narrow .vitals .vs, #mui.narrow .vitals .vt span { display: none; }
-#mui.narrow .topbar { flex-direction: column; align-items: flex-end; }
-#mui.narrow .topbar button { display: none; }
-#mui.narrow .topbar .burger { display: block; }
-#mui.narrow.drawer .topbar button { display: block; }
+/* The chat box fills the top right corner: the newest lines, the oldest fading out under the ⋯ in its
+   corner. A tap opens the whole chat over it (.talk, mobile-ui.js setTalk). */
 #mui.narrow .chat {
-	left: var(--right-of-hud, 24rem); right: calc(var(--padr) + 7rem); top: var(--padt); width: auto !important; height: 12rem !important; max-height: none; min-width: 0;
+	--corner-w: min(52rem, calc(100vw - var(--right-of-hud, 24rem) - var(--padr)));
+	right: var(--padr); top: var(--padt); width: var(--corner-w) !important; height: var(--corner-h, 14rem) !important; max-height: none; min-width: 0;
+	background: var(--chrome); cursor: pointer;
 }
+#mui.narrow:not(.talk) .chat > :not(.chat-mini) { display: none; }
+#mui.narrow:not(.talk) .chat-mini {
+	position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden;
+	padding: 0 .9rem .7rem; font-size: 1.3rem; line-height: 1.25;
+	/* all of it below the first two lines; up there a fade, and nothing behind the ⋯ */
+	-webkit-mask: linear-gradient(#000, #000) 0 4rem / 100% 100% no-repeat, linear-gradient(transparent 10%, #000) 0 0 / 100% 4rem no-repeat,
+		linear-gradient(to right, #000 calc(100% - 7rem), transparent calc(100% - 5.4rem)) 0 0 / 100% 4rem no-repeat;
+	-webkit-mask-composite: source-over, source-in;
+	mask: linear-gradient(#000, #000) 0 4rem / 100% 100% no-repeat, linear-gradient(transparent 10%, #000) 0 0 / 100% 4rem no-repeat,
+		linear-gradient(to right, #000 calc(100% - 7rem), transparent calc(100% - 5.4rem)) 0 0 / 100% 4rem no-repeat;
+	mask-composite: add, intersect;
+}
+.chat-mini div { flex: none; white-space: pre-wrap; overflow-wrap: anywhere; }
 #mui.narrow.drawer .chat { visibility: hidden; }
+#mui.narrow.talk .chat { left: var(--pad); width: auto !important; height: max(50vh, 22rem) !important; z-index: 6; background: rgba(10, 9, 14, .94); cursor: auto; }
+#mui.narrow.talk .chat-tabs { margin: 0 5.2rem 0 0; }
+#mui.narrow.talk .chat-say { padding-left: 0; }
+
+/* The ⋯ in the chat's corner, and the menu it opens in the chat's place: a grid, with a ✕ where the ⋯ was */
+#mui.narrow .topbar { z-index: 4; gap: .5rem; padding: 0; }
+#mui.narrow.talk .topbar { z-index: 7; }
+#mui.narrow .topbar button { display: none; position: relative; }
+#mui.narrow .topbar .burger { display: flex; align-items: center; justify-content: center; gap: .45rem; width: 5.4rem; height: 4.8rem; background: none; border-color: transparent; }
+#mui.narrow .burger s { width: .5rem; height: .5rem; border-radius: 50%; background: var(--accent); }
+#mui.narrow.drawer .burger s, #mui.narrow.talk .burger s, #mui.narrow.drawer .burger .cb, #mui.narrow.talk .burger .cb { display: none; }
+#mui.narrow.drawer .burger::after, #mui.narrow.talk .burger::after { content: "✕"; font-size: 2rem; color: var(--accent); }
+#mui.narrow .topbar .cb { position: absolute; right: .5rem; top: .5rem; display: flex; gap: .2rem; }
+#mui.narrow .topbar .cb i { width: .7rem; height: .7rem; border-radius: 50%; }
+#mui.narrow.drawer .topbar {
+	display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+	width: min(28rem, max(20rem, calc(100vw - var(--right-of-hud, 24rem) - var(--padr)))); padding: .6rem; border-radius: 1.2rem;
+	background: rgba(10, 9, 14, .94); border: 1px solid var(--line); box-shadow: 0 .4rem 1.4rem rgba(0, 0, 0, .5);
+}
+#mui.narrow.drawer .topbar button { display: block; width: auto; height: 5.4rem; font-size: 1rem; letter-spacing: -.02em; white-space: nowrap; overflow: hidden; }
+#mui.narrow.drawer .topbar .burger { display: flex; grid-row: 1; grid-column: -2; }
+@media (orientation: landscape) {	/* less height: two rows, and the chat no wider than it needs */
+	#mui.narrow .chat { --corner-w: min(38rem, calc(100vw - var(--right-of-hud, 24rem) - var(--padr))); }
+	#mui.narrow.drawer .topbar { width: 35rem; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+/* popups: above the spell bar, left of the action buttons, and clear of a hint or the map there */
+#mui.narrow .toasts { left: var(--pad); right: calc(var(--padr) + 7.2rem); bottom: calc(var(--above-bar, 8rem) + .4rem); width: auto; transform: none; }
+#mui.narrow .toasts div { font-size: 1.35rem; animation-name: toast-up; }
+@keyframes toast-up { from { opacity: 0; transform: translateY(6px); } }
+#mui.narrow:has(.hint:not(.hidden)) .toasts { bottom: calc(var(--above-bar, 8rem) + 4.4rem); }
+#mui.narrow:has(.minimap:not(.hidden)) .toasts { bottom: calc(var(--above-bar, 8rem) + 20.6rem); }
+@media (orientation: landscape) {
+	#mui.narrow .toasts { align-items: flex-start; }
+	#mui.narrow:has(.minimap:not(.hidden)) .toasts { left: calc(var(--pad) + 20.6rem); bottom: calc(var(--above-bar, 8rem) + .4rem); }
+}
+@media (orientation: landscape) and (max-height: 420px) { #mui.narrow .toasts div:nth-last-child(n+3) { display: none; } }	/* a small phone held sideways: room for two */
+#mui.narrow .closewin { top: var(--below-hud, 22rem); }
 #mui.narrow .spellbar { padding-left: .5rem; }
 #mui.narrow .spellbar .sb { grid-auto-rows: 4.4rem; }
 #mui.narrow .spellbar .sb > button { font-size: 1.15rem; }

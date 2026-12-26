@@ -4,9 +4,9 @@
  *
  * The map is the game's own rendering underneath (mobile.c): touches that
  * reach it (tap to walk, long-press for a menu, pinch to zoom) go to mobile.c
- * through TouchSurface. Around it: vitals, chips, the last chat lines, the
- * spell buttons, drag-to-target action buttons, and the ☰ menu with Bag,
- * Hero, Chat and Settings. A tablet held sideways gets the iPad's layout
+ * through TouchSurface. Around it: vitals, chips, the chat box with the ⋯ menu
+ * (Bag, Hero, Chat, Settings...) in its corner, the spell buttons and the
+ * drag-to-target action buttons. A tablet held sideways gets the iPad's layout
  * (WideHUD.kt): the interface in the map's free corners, and touchpad mode.
  *
  * Theme, Bar, confirmTrash, the radial menu, tap / hold and blocksMap live in
@@ -23,12 +23,10 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
@@ -55,6 +53,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -76,21 +75,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -106,6 +113,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
@@ -211,14 +219,9 @@ fun GameView() {
 				WideHUD(st)
 			} else {
 				Column(safeArea.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-					VitalsView(st)
+					// the ⋯ menu takes the chat's place while it's open
+					VitalsAndChat(st, chat = m.sheet == null && !m.drawerOpen)
 					ChipsView(st)
-				}
-
-				if (m.sheet == null) {
-					Box(safeArea.padding(top = 8.dp, start = 228.dp, end = 64.dp), contentAlignment = Alignment.TopCenter) {
-						MiniChat()
-					}
 				}
 			}
 
@@ -248,8 +251,18 @@ fun GameView() {
 
 		if (m.toasts.isNotEmpty()) {
 			// no touches: they go through to the map
-			Box(safeArea.padding(top = if (m.wide) (WIDE_BELOW_VITALS + 44).dp else 72.dp, start = 16.dp, end = 16.dp), contentAlignment = Alignment.TopCenter) {
-				ToastStack(m.toasts)
+			if (m.wide) {
+				Box(safeArea.padding(top = (WIDE_BELOW_VITALS + 44).dp, start = 16.dp, end = 16.dp), contentAlignment = Alignment.TopCenter) {
+					ToastStack(m.toasts, fromTop = true)
+				}
+			} else {
+				// above the spell bar, left of the action buttons: never over the vitals, the chips or the chat.
+				// In landscape in the corner, clear of your character, and above a hint (below).
+				val bottom = if (!m.landscape) 102 else if (m.hint == null) 64 else 92
+				Box(safeArea.padding(start = 8.dp, end = 84.dp, bottom = bottom.dp),
+					contentAlignment = if (m.landscape) Alignment.BottomStart else Alignment.BottomCenter) {
+					ToastStack(m.toasts, fromTop = false, alignment = if (m.landscape) Alignment.Start else Alignment.CenterHorizontally)
+				}
 			}
 		}
 
@@ -267,7 +280,7 @@ fun GameView() {
 			}
 		}
 
-		// An open panel or the ☰ menu: a tap anywhere else closes it, and only that.
+		// An open panel or the ⋯ menu: a tap anywhere else closes it, and only that.
 		// Only drawn here: TouchSurface underneath turns a quiet tap into closePanels()
 		// (and a hold still opens the map's radial menu), so this takes no touches.
 		AnimatedVisibility(m.sheet != null || m.drawerOpen, enter = fadeIn(tween(140)), exit = fadeOut(tween(140))) {
@@ -578,11 +591,81 @@ private fun putInBag() {
 
 // ---------------------------------------------------------------- the last chat lines
 
+/** the newest chat lines, without what the item card or a notice popup shows */
+private fun GameModel.lastChat(count: Int): List<LogLine> =
+	log.filter { it.id !in cardLines && !it.notice && it.id !in quietLines }.takeLast(count)
+
+/** The vitals, and right of them (phones, and a tablet held upright) the chat box: as tall as
+ *  they are and as wide as the screen leaves. In landscape it ends above the action buttons,
+ *  which reach higher there. */
+@Composable
+private fun VitalsAndChat(st: GameState, chat: Boolean) {
+	val m = GameModel
+	val maxWidth = if (m.landscape) 320.dp else 520.dp
+	val maxHeight = if (m.landscape) max(56, m.screenSize.height - 315).dp else Dp.Infinity
+	Layout(
+		content = {
+			VitalsView(st)
+			if (chat) CornerChat()
+		},
+		modifier = Modifier.fillMaxWidth(),
+	) { parts, c ->
+		val vitals = parts[0].measure(c.copy(minWidth = 0, minHeight = 0))
+		val w = min(c.maxWidth - vitals.width - 8.dp.roundToPx(), maxWidth.roundToPx())
+		val h = if (maxHeight == Dp.Infinity) vitals.height else min(vitals.height, maxHeight.roundToPx())
+		val box = if (w > 0) parts.getOrNull(1)?.measure(Constraints.fixed(w, h)) else null
+		layout(c.maxWidth, vitals.height) {
+			vitals.place(0, 0)
+			box?.place(c.maxWidth - w, 0)
+		}
+	}
+}
+
+/** The chat box in the top right corner: the newest line at the bottom, long ones wrapped. The
+ *  oldest fade out under the ⋯ button, which MenuButton draws in its corner. Tap it for the Chat panel. */
+@Composable
+private fun CornerChat() {
+	val m = GameModel
+	val shape = RoundedCornerShape(10.dp)
+	Box(
+		Modifier
+			.fillMaxSize()
+			.blocksMap("chat")
+			.background(Theme.chrome, shape)
+			.border(1.dp, Theme.line.copy(alpha = 0.55f), shape)
+			.onTap { m.toggleSheet(Sheet.CHAT) },
+	) {
+		Column(
+			Modifier
+				.fillMaxSize()
+				.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+				.drawWithContent {
+					drawContent()
+					// the top line or two fade out, and nothing shows behind the ⋯
+					val h = 34.dp.toPx(); val w = 52.dp.toPx(); val x = size.width - w
+					drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), startY = h * 0.1f, endY = h),
+						size = Size(size.width, h), blendMode = BlendMode.DstOut)
+					drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.Black), startX = x, endX = x + 16.dp.toPx()),
+						topLeft = Offset(x, 0f), size = Size(w, h), blendMode = BlendMode.DstOut)
+				}
+				.clipToBounds()
+				.wrapContentHeight(Alignment.Bottom, unbounded = true)	// what doesn't fit goes out at the top
+				.padding(start = 8.dp, end = 8.dp, bottom = 6.dp),
+		) {
+			m.lastChat(16).forEach { l ->
+				key(l.id) {
+					Text(l.text.ifEmpty { " " }, color = Theme.logColor(l.font), fontSize = 11.sp, lineHeight = 13.sp)
+				}
+			}
+		}
+	}
+}
+
+/** A tablet held sideways: a few lines, cut where they don't fit. */
 @Composable
 internal fun MiniChat(count: Int = 3) {	// lines shown
 	val m = GameModel
-	// not what the item card or a notice popup shows
-	val lines = m.log.filter { it.id !in m.cardLines && !it.notice && it.id !in m.quietLines }.takeLast(count)
+	val lines = m.lastChat(count)
 	if (lines.isNotEmpty()) {
 		val shape = RoundedCornerShape(10.dp)
 		Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.TopEnd) {
@@ -611,14 +694,15 @@ internal fun MiniChat(count: Int = 3) {	// lines shown
 
 // ---------------------------------------------------------------- notices
 
-/** Notices (mobile_ui.c: is_notice) as brief popups below the mini chat, newest at the bottom. */
+/** Notices (mobile_ui.c: is_notice) as brief popups above the spell bar (on a tablet held sideways
+ *  below the vitals: fromTop), newest at the bottom. */
 @Composable
-private fun ToastStack(toasts: List<Toast>) {
-	Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+private fun ToastStack(toasts: List<Toast>, fromTop: Boolean, alignment: Alignment.Horizontal = Alignment.CenterHorizontally) {
+	Column(horizontalAlignment = alignment, verticalArrangement = Arrangement.spacedBy(5.dp)) {
 		toasts.forEach { t ->
 			key(t.id) {
 				val shown = remember { MutableTransitionState(false).apply { targetState = true } }
-				AnimatedVisibility(shown, enter = fadeIn() + slideInVertically { -it }) {
+				AnimatedVisibility(shown, enter = fadeIn() + slideInVertically { if (fromTop) -it else it }) {
 					Text(
 						t.text,
 						fontSize = 13.sp, fontWeight = FontWeight.Medium,
@@ -779,17 +863,59 @@ private fun itemCardSlotActions(card: ItemCard, st: GameState): List<Pair<String
 	return out
 }
 
-// ---------------------------------------------------------------- ☰ menu
+// ---------------------------------------------------------------- ⋯ menu
 
 private class Entry(
-	val id: String,	// also the accessibility label
+	val id: String,	// its label
 	val icon: String,
 	val on: Boolean,
 	val act: () -> Unit,
 )
 
+/** The menu in the top right corner: three dots in the corner of the chat box, which turns into the
+ *  menu's buttons while it's open. */
 @Composable
 private fun MenuButton() {
+	val m = GameModel
+	Box(contentAlignment = Alignment.TopEnd) {
+		AnimatedVisibility(
+			m.drawerOpen,
+			enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.92f, transformOrigin = TransformOrigin(1f, 0f)),
+			exit = fadeOut(tween(160)) + scaleOut(tween(160), targetScale = 0.92f, transformOrigin = TransformOrigin(1f, 0f)),
+		) {
+			MenuGrid()
+		}
+		if (!m.drawerOpen) MenuDots()
+	}
+}
+
+/** Just the dots in the chat box's corner; a button of its own where there is no chat box (a panel is open). */
+@Composable
+private fun MenuDots() {
+	val m = GameModel
+	val bare = m.st != null && m.sheet == null
+	val shape = RoundedCornerShape(10.dp)
+	Box(
+		Modifier
+			.size(46.dp, 42.dp)
+			.background(if (bare) Color.Transparent else Theme.button, shape)
+			.border(1.dp, if (bare) Color.Transparent else Theme.line, shape)
+			.clip(shape)
+			.clickable { m.drawerOpen = true }
+			.semantics { contentDescription = "Menu" },
+		contentAlignment = Alignment.Center,
+	) {
+		Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+			repeat(3) { Box(Modifier.size(4.dp).background(Theme.accent, CircleShape)) }
+		}
+		ChatBadges(Modifier.align(Alignment.TopEnd).padding(if (bare) 6.dp else 3.dp), dot = 6)	// chat waiting
+	}
+}
+
+/** The open menu: the buttons in the chat box's place (in landscape two rows, there's less height),
+ *  with a ✕ where the dots were. */
+@Composable
+private fun MenuGrid() {
 	val m = GameModel
 	val list = listOf(
 		Entry("Bag", "🎒", m.sheet == Sheet.BAG) { m.toggleSheet(Sheet.BAG) },
@@ -802,48 +928,59 @@ private fun MenuButton() {
 		Entry("Settings", "⚙️", m.sheet == Sheet.SETTINGS) { m.toggleSheet(Sheet.SETTINGS) },
 		Entry("Close window", "✕", false) { m.q(Op.KEY, 27); m.drawerOpen = false },
 	)
-	// as big as the ☰ button, smaller if the column wouldn't fit (phones in landscape)
-	val room = m.screenSize.height - 8f - 42 - 6 - 40
-	val size = min(46f, max(34f, floor((room - 6f * (list.size - 1)) / list.size)))
+	val cols = if (m.landscape) 5 else 3
+	// as wide as the chat box: what the vitals (196) leave
+	val width = if (m.landscape) 300 else min(240, max(168, m.screenSize.width - 220))
 	val shape = RoundedCornerShape(10.dp)
-
-	Column(Modifier.width(46.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-		Box(
-			Modifier
-				.size(46.dp, 42.dp)
-				.background(if (m.drawerOpen) hex(0x5b4d2a) else Theme.button, shape)
-				.border(1.dp, if (m.drawerOpen) Theme.accent else Theme.line, shape)
-				.clickable { m.drawerOpen = !m.drawerOpen }
-				.semantics { contentDescription = "Menu" },
-			contentAlignment = Alignment.Center,
-		) {
-			Text("☰", fontSize = 22.sp)
-			if (!m.drawerOpen) ChatBadges(Modifier.align(Alignment.TopEnd).padding(3.dp), dot = 6)	// chat waiting
-		}
-		// straight down below the ☰ button
-		AnimatedVisibility(
-			m.drawerOpen,
-			enter = expandVertically(tween(160), expandFrom = Alignment.Top) + fadeIn(tween(160)),
-			exit = shrinkVertically(tween(160), shrinkTowards = Alignment.Top) + fadeOut(tween(160)),
-		) {
-			Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-				list.forEach { e ->
-					Box(
-						Modifier
-							.size(size.dp)
-							.shadow(4.dp, shape)
-							.background(if (e.on) hex(0x5b4d2a) else Theme.button, shape)
-							.border(1.dp, if (e.on) Theme.accent else Theme.line, shape)
-							.clickable(onClick = e.act)
-							.semantics { contentDescription = e.id },
-						contentAlignment = Alignment.Center,
-					) {
-						Text(e.icon, fontSize = (size * 0.48f).sp)
-						if (e.id == "Chat") ChatBadges(Modifier.align(Alignment.TopEnd).padding(3.dp), dot = 6)
-					}
-				}
+	Column(
+		Modifier
+			.width(width.dp)
+			.shadow(4.dp, shape)
+			.background(hex(0x0a090e).copy(alpha = 0.94f), shape)
+			.border(1.dp, Theme.line, shape)
+			.swallowTouches()	// a tap between the buttons doesn't close it
+			.padding(5.dp),
+		verticalArrangement = Arrangement.spacedBy(4.dp),
+	) {
+		val cells = buildList<Entry?> { addAll(list); add(cols - 1, null) }	// null: the ✕, where the dots were
+		cells.chunked(cols).forEach { row ->
+			Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+				row.forEach { e -> MenuCell(e, Modifier.weight(1f)) }
+				repeat(cols - row.size) { Spacer(Modifier.weight(1f)) }
 			}
 		}
+	}
+}
+
+/** One of the menu's buttons; null: the ✕ that closes it. */
+@Composable
+private fun MenuCell(e: Entry?, modifier: Modifier) {
+	val m = GameModel
+	val shape = RoundedCornerShape(8.dp)
+	if (e == null) {
+		Box(
+			modifier.height(46.dp).clip(shape).clickable { m.drawerOpen = false }.semantics { contentDescription = "Close the menu" },
+			contentAlignment = Alignment.Center,
+		) {
+			Text("✕", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Theme.accent)
+		}
+		return
+	}
+	Box(
+		modifier
+			.height(46.dp)
+			.background(if (e.on) hex(0x5b4d2a) else Theme.button, shape)
+			.border(1.dp, if (e.on) Theme.accent else Theme.line, shape)
+			.clip(shape)
+			.clickable(onClick = e.act)
+			.semantics { contentDescription = e.id },
+		contentAlignment = Alignment.Center,
+	) {
+		Column(Modifier.padding(horizontal = 1.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+			Text(e.icon, fontSize = 17.sp, lineHeight = 20.sp)
+			ScaledText(e.id, 9f, 0.7f, maxLines = if (' ' in e.id) 2 else 1, weight = FontWeight.Medium)
+		}
+		if (e.id == "Chat") ChatBadges(Modifier.align(Alignment.TopEnd).padding(3.dp), dot = 6)
 	}
 }
 

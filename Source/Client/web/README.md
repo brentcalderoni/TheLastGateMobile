@@ -77,7 +77,9 @@ The page uses the same interface as the iPad app, on desktops as well as phones 
   its ✕ (or when the game closes its window, e.g. walking away from a shop). Placements are kept in
   the browser. The spell bar lays its buttons out to its size: thin and tall stacks them in a column,
   and when it is big enough every spell page shows at once. **Settings → Movable game area** gives the
-  playfield itself the same dots and corner. Phone-sized windows keep the fixed layout.
+  playfield itself the same dots and corner. Phone-sized windows keep the fixed layout,
+  as in the apps: the newest chat lines top right (tap them for the whole chat), the panels in the ⋯ menu
+  in that corner, notices above the spell bar.
 * Looking at something, clicking a shopkeeper, notices and waypoints open panels: an item card
   with what you can do with it, the shop, the depot, notes and waypoints. Bag and Hero
   (Stats, Combat, Quests) open the same way.

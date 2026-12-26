@@ -22,7 +22,7 @@ struct SheetHost: View {
 								.overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
 						}
 					}
-					// as tall as the ☰ button (46×42, top right) and clear of it, so nothing below sits under it;
+					// as tall as the ⋯ button (46×42, top right) and clear of it, so nothing below sits under it;
 					// on an iPad held sideways, below the row of panel buttons instead
 					.frame(height: 42)
 					.padding(.trailing, m.wide ? 0 : 50)

@@ -176,7 +176,7 @@ fun SheetHost() {
 					Row(
 						Modifier
 							.fillMaxWidth()
-							// as tall as the ☰ button (46×42, top right) and clear of it, so nothing below sits under it;
+							// as tall as the ⋯ button (46×42, top right) and clear of it, so nothing below sits under it;
 							// on a tablet held sideways, below the row of panel buttons instead
 							.padding(top = if (m.wide) (PANEL_BUTTONS_HEIGHT + 6).dp else 0.dp)
 							.height(42.dp)

@@ -2266,7 +2266,7 @@ final class GameModel: ObservableObject {
 	func runMacro(_ slot: Int) {
 		guard let mac = macros[safe: slot] else { return }
 		guard !mac.skills.isEmpty else {
-			showHint("\(mac.name) has no skills yet: set it up in ☰ Settings")
+			showHint("\(mac.name) has no skills yet: set it up in ⋯ Settings")
 			return
 		}
 		if mac.who == 1, (st?.targetNr ?? 0) == 0 {

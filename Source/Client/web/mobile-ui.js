@@ -285,7 +285,7 @@
 			if (!l.chan && !l.kind && recent && (l.font === 0 || l.font === 7)) { l.chan = sent.tab; return; }
 			if (!l.chan || quiet[l.id]) return;
 			if (tabKind(l.chan) === 'dm') l.chan = 'dm:' + addDM(tabPeer(l.chan));
-			var reading = chat.tab === l.chan && !chat.who;
+			var reading = chat.tab === l.chan && !chat.who && (!narrow || talk);
 			if (l.chan !== 'local' && !reading) chat.unread[l.chan] = 1;
 			if (l.text.indexOf('Two way group established.') >= 0) chat.invite = null;
 			var n = inviter(l.text);
@@ -315,6 +315,7 @@
 			no.onclick = function () {
 				window.focus();
 				if (n.from === 'Somebody') selectTab('local'); else selectTab('dm:' + addDM(n.from));
+				setTalk(true);
 				no.close();
 			};
 			tellNotes.push(no);
@@ -574,6 +575,7 @@
 	var dockSize = load('dockSize', 96);
 	var wide = false;	// the docked layout is on (layout())
 	var narrow = false;	// a phone-sized window: the fixed layout, panels can't be moved (layout())
+	var talk = false;	// there, the chat is open (setTalk): its corner only shows the last lines
 
 	function isOpen(name) { return opened.indexOf(name) >= 0; }
 	// open a panel, or bring it to the front if it is open already
@@ -582,6 +584,7 @@
 			if (cfg.packFolded || cfg.gearFolded) { cfg.packFolded = cfg.gearFolded = false; store('packFolded', false); store('gearFolded', false); }
 			renderAll(); return;
 		}
+		setTalk(false);	// (a small window: a panel takes the chat's place)
 		if (!isOpen(name)) opened.push(name);
 		if (name === 'guide') loadGuide(guideTopic().cmd);
 		if (name === 'hero') { q(A.PENTS); if (heroTab === 1) q(A.META); if (heroTab === 2) q(A.QUESTS); if (heroTab >= 3) q(A.POLES); }
@@ -711,13 +714,14 @@
 			'<div class="topbar">' +
 			'<button data-p="bag" title="Bag"><b>🎒</b>Bag</button>' +
 			'<button data-p="hero" title="Character: attributes, skills, combat stats, quests"><b>📜</b>Hero</button>' +
+			'<button class="nar" data-t="chat" title="Chat"><b>💬</b>Chat<u class="cb"></u></button>' +	// (small windows, where the corner only shows its last lines)
 			'<button data-t="map" title="Show or hide the map (bottom left)"><b>🗺️</b>Map</button>' +
 			'<button data-t="fight" title="Fight back when attacked (/fightback)"><b>⚔️</b>Fightback</button>' +
 			'<button data-t="spell" title="Ignore spell attacks (/spellignore)"><b>🔮</b>Spell ign.</button>' +
 			'<button data-p="settings" title="Settings"><b>⚙️</b>Settings</button>' +
 			'<button data-t="full" title="Fullscreen"><b>⛶</b>Full</button>' +
-			'<button class="burger" data-t="burger" title="Menu"><b>☰</b>Menu</button></div>' +
-			'<div class="chat"><div class="chat-tabs"></div>' +
+			'<button class="burger" data-t="burger" title="Menu" aria-label="Menu"><s></s><s></s><s></s><u class="cb"></u></button></div>' +
+			'<div class="chat"><div class="chat-mini"></div><div class="chat-tabs"></div>' +
 			'<div class="chat-log" tabindex="-1"></div><div class="chat-who hidden"></div>' +
 			'<div class="chat-cmds hidden"></div>' +
 			'<form class="chat-say" autocomplete="off"><span class="pfx"></span>' +
@@ -750,11 +754,12 @@
 			var b = e.target.closest('button');
 			if (!b) return;
 			if (b.dataset.p) { openSheet(b.dataset.p); root.classList.remove('drawer'); }
+			else if (b.dataset.t === 'chat') setTalk(true);
 			else if (b.dataset.t === 'fight') sayAloud('/fightback');
 			else if (b.dataset.t === 'spell') sayAloud('/spellignore');
 			else if (b.dataset.t === 'full') fullscreen();
 			else if (b.dataset.t === 'map') { cfg.minimap = !cfg.minimap; store('minimap', cfg.minimap); renderAll(); }
-			else if (b.dataset.t === 'burger') root.classList.toggle('drawer');
+			else if (b.dataset.t === 'burger') { if (talk) setTalk(false); else root.classList.toggle('drawer'); }
 		});
 		$('.closewin').addEventListener('click', function () { q(A.KEY, 27); });
 
@@ -1050,6 +1055,8 @@
 			}
 		});
 
+		// the corner of a small window: a tap anywhere on it opens the chat
+		box.addEventListener('click', function (e) { if (narrow && !talk) { e.stopPropagation(); setTalk(true); } }, true);
 		$('.chat-tabs').addEventListener('click', function (e) {
 			var x = e.target.closest('[data-x]');
 			if (x) { closeDM(x.dataset.x); return; }
@@ -1079,7 +1086,26 @@
 	}
 
 	function chatInput() { return $('.chat-say input'); }
-	function focusChat() { var i = chatInput(); if (i && document.activeElement !== i) i.focus({ preventScroll: true }); }
+	function focusChat() { var i = chatInput(); setTalk(true); if (i && document.activeElement !== i) i.focus({ preventScroll: true }); }
+
+	// A phone-sized window: the chat box in the top right corner shows the newest lines (renderMini), and
+	// opens into the whole chat (tabs, the online list, the input) with a tap, as the apps' Chat panel
+	function setTalk(on) {
+		on = !!on && narrow;
+		if (on) root.classList.remove('drawer');
+		if (on === talk) return;
+		talk = on;
+		root.classList.toggle('talk', talk);
+		if (talk) { delete chat.unread[chat.tab]; if (chat.tab === 'group') chat.invite = null; renderChat(true); }
+		else if (document.activeElement === chatInput()) chatInput().blur();
+	}
+	// the corner's lines: the newest of every channel, without what the item card or a popup shows
+	function renderMini() {
+		if (!narrow) return;
+		setHTML($('.chat-mini'), chat.lines.filter(function (l) { return !l.kind && !quiet[l.id] && !cardLines[l.id]; }).slice(-16).map(function (l) {
+			return '<div style="color:' + (COLORS[l.font] || COLORS[1]) + '">' + (esc(l.text) || '&nbsp;') + '</div>';
+		}).join(''));
+	}
 
 	function updatePrefix() {
 		var inp = chatInput(), p = tabPrefix(chat.tab).trim(), raw = /^[\/#]/.test(inp.value);
@@ -1108,6 +1134,11 @@
 		}).join('');
 		h += '<button data-tab="who" class="' + (chat.who ? 'on' : '') + '" style="--tc:var(--accent)">👥 Online</button>';
 		setHTML($('.chat-tabs'), h);
+		// chat waiting: the same dots on the menu's ⋯ and its Chat button (small windows)
+		var kinds = ['shout', 'dm', 'group'].filter(function (k) { return Object.keys(chat.unread).some(function (t) { return tabKind(t) === k; }); });
+		if (chat.invite) kinds.push('invite');
+		var dots = kinds.map(function (k) { return '<i style="background:' + BADGE[k] + '"></i>'; }).join('');
+		$$('.topbar .cb').forEach(function (b) { setHTML(b, dots); });
 	}
 
 	function renderChat(full) {
@@ -1196,6 +1227,7 @@
 		catchLook(added);
 		showToasts(added);
 		appendChat(added);
+		renderMini();
 	}
 
 	/* ---------------- spell bar ---------------- */
@@ -2929,8 +2961,10 @@
 	function layout() {
 		layoutTimer = 0;
 		if (!root || root.classList.contains('hidden')) return;
+		var wasNarrow = narrow;
 		narrow = innerWidth < 760;
 		root.classList.toggle('narrow', narrow);
+		if (narrow !== wasNarrow) { setTalk(false); renderMini(); }
 		// room for the docked bag and gear left of the vitals, and the chat right of them
 		var rem = 10 * cfg.ui, wasWide = wide;
 		wide = cfg.dock && !narrow && innerWidth >= 120 * rem && innerHeight >= 58 * rem;
@@ -2955,7 +2989,12 @@
 		// the chat sits right of the vitals, below the panel buttons
 		var tb = $('.topbar').getBoundingClientRect();
 		root.style.setProperty('--below-top', Math.round(tb.bottom + 6) + 'px');
-		root.style.setProperty('--right-of-hud', Math.round(hud.right + 10) + 'px');
+		root.style.setProperty('--right-of-hud', Math.round(hud.right + (narrow ? 8 : 10)) + 'px');
+		// a small window: the chat's corner is as tall as the vitals, and ends above the action buttons
+		if (narrow) {
+			var vt = $('.vitals').getBoundingClientRect(), end = acts.width ? Math.min(vt.bottom, acts.top - 8) : vt.bottom;
+			root.style.setProperty('--corner-h', Math.round(Math.max(56, end - vt.top)) + 'px');
+		}
 
 		// a panel nobody placed yet opens left (right of the docked bag); the cards beside it
 		var sx = wide ? Math.round(dr.right + rem) : 8, sw = Math.min(56 * rem, innerWidth - 16 - 10 * rem);
@@ -3234,6 +3273,7 @@
 		if (document.querySelector('.m-backdrop')) { closeMenu(); return; }
 		if (assign) { endAssign(); return; }
 		if (root.classList.contains('drawer')) { root.classList.remove('drawer'); return; }
+		if (talk) { setTalk(false); return; }
 		q(A.KEY, 27);	// the game: stop, close its windows (the panels close only with their ✕)
 	}
 
@@ -3290,7 +3330,8 @@
 		cv.addEventListener('pointerdown', function (e) {
 			if (!live()) return;
 			if (typing(document.activeElement)) document.activeElement.blur();
-			if (root.classList.contains('drawer')) root.classList.remove('drawer');
+			root.classList.remove('drawer');
+			setTalk(false);
 			// a right click: if it looks at something (the game counts the looks it sends), its text goes on a card
 			if (e.button === 2) lookAsked = { sprite: 0, source: null, at: Date.now(), map: true, looks: M._ui_map_looks ? M._ui_map_looks() : -1 };
 		}, true);

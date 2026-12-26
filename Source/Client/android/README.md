@@ -50,13 +50,13 @@ the Gear Guide, Settings; native Shop, Notice and Waypoints panels; item cards; 
 
 A **tablet held sideways** (the shorter side 600 dp or more) gets the iPad's layout: the bag and gear docked
 top left, vitals top middle, a live minimap bottom left, Hero / Chat / Map / Fightback / Spell ignore /
-Settings buttons top right (no ☰) above eight lines of chat, and the spell bar as a two-row block bottom right.
+Settings buttons top right (no ⋯ menu) above eight lines of chat, and the spell bar as a two-row block bottom right.
 Settings offers **touchpad mode** there: a pad under the chat moves a cursor over the map (tap: click, double
 tap: right click), with Shift / Ctrl / Alt keys where the minimap was. Upright, a tablet looks like a phone.
 
 Android differences:
 
-* **Back** closes what's open (a radial menu, a confirmation, the item card, a panel, the ☰ menu), innermost
+* **Back** closes what's open (a radial menu, a confirmation, the item card, a panel, the ⋯ menu), innermost
   first. With nothing open it sends the app to the background, keeping the game, as switching away does.
 * **Load / Save** character files (`.moa`) use Android's document pickers (Downloads, Google Drive, a USB
   drive...); screenshots open the share sheet.

@@ -3,7 +3,7 @@
  * "iPad held sideways" and "touchpad mode"): the map is a diamond with its
  * corners free, so the interface sits in them. The docked bag and gear top
  * left, vitals top middle, the minimap bottom left, a row of panel buttons
- * (no ☰ menu) and a longer chat top right, the spell bar as a two-row block
+ * (no ⋯ menu) and a longer chat top right, the spell bar as a two-row block
  * bottom right.
  *
  * Touchpad mode (Settings): a pad under the chat moves a cursor over the map
@@ -128,7 +128,7 @@ fun WideHUD(st: GameState) {
 	}
 }
 
-// ---------------------------------------------------------------- panel buttons (no ☰ menu)
+// ---------------------------------------------------------------- panel buttons (no ⋯ menu)
 
 /** The panels, a tap away: Hero, Chat, Map, the fightback / spell ignore toggles, Settings. */
 @Composable

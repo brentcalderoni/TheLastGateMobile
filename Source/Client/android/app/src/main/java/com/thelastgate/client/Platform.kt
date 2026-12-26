@@ -282,7 +282,7 @@ fun LayoutCoordinates.frameDp(density: Float): Rect {
  *  take their own touches (Compose only hands a touch to the topmost control
  *  under it), and blocksMap() rectangles are left out as well.
  *
- *  While a panel, the ☰ menu or a confirmation is open, a tap on the map only
+ *  While a panel, the ⋯ menu or a confirmation is open, a tap on the map only
  *  closes it (never a click on the map), but holding still opens the map's
  *  radial menu, which closes the panels first (GameModel.mapMenu). */
 @OptIn(ExperimentalComposeUiApi::class)

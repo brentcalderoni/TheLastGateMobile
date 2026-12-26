@@ -2520,7 +2520,7 @@ object GameModel {
 	fun runMacro(slot: Int) {
 		val mac = macros.getOrNull(slot) ?: return
 		if (mac.skills.isEmpty()) {
-			showHint("${mac.name} has no skills yet: set it up in ☰ Settings")
+			showHint("${mac.name} has no skills yet: set it up in ⋯ Settings")
 			return
 		}
 		if (mac.who == 1 && (st?.targetNr ?: 0) == 0) {
