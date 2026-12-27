@@ -1666,7 +1666,7 @@
 		if (sc && sc.scrollTop !== top) sc.scrollTop = top;
 
 		var g = '<header>' + dockBtn('🛡️ Gear' + (gf ? ' ▸' : ''), 'gear', { on: !gf, title: gf ? 'Show the gear' : 'Fold the gear away' }) +
-			'<span class="grow"></span>' + dockBtn('⇄ Swap', 'swap', { title: 'Swap to your other gear set (Insert)' }) +
+			'<span class="grow"></span>' + dockBtn('⇄ Swap', 'swap', { title: 'Swap to your other gear set (Ctrl+` or Insert)' }) +
 			dockBtn('📖 Guide', 'guide', { on: isOpen('guide'), title: 'Gear Guide: what each weapon, armor, belt, ring and tarot card needs and gives' }) + '</header>';
 		if (!gf) g += GEAR_ROWS.map(function (row) {
 			return '<div class="grow-row">' + row.map(function (n) {
@@ -2281,7 +2281,7 @@
 		if (casinoShown()) h += '<div class="row"><span class="gold">🎟️ ' + num(st.casino.tokens) + ' <span class="dim small">casino tokens</span></span><span class="grow"></span>' + btn('🎰 Casino', 'casino') + '</div>';
 		if (st.bank) h += '<div class="row"><span class="dim small">Your characters\' depots and money</span><span class="grow"></span>' + btn('🏦 Bank', 'bank', 0, { title: 'Works when you\'re in a bank' }) + '</div>';
 		h += sec('Equipment', btn('📖 Guide', 'guide', null, { title: 'Gear Guide: what each weapon, armor, belt, ring and tarot card needs and gives' }) +
-			btn('⇄ Swap set', 'swap', null, { title: 'Swap to your other gear set (Insert)' })) + gearGrid();
+			btn('⇄ Swap set', 'swap', null, { title: 'Swap to your other gear set (Ctrl+` or Insert)' })) + gearGrid();
 		h += sec(st.citem ? 'Backpack — click a slot to put down what you hold' : 'Backpack — click to use · right click to look · Shift-click to take in hand',
 			btn('↕ Sort', 'sort'));
 		h += '<div class="inv">' + st.inv.map(function (it, i) { return tile(it[0], { what: 'inv', i: i, stack: it[1], locked: it[2] }); }).join('') + '</div>';
@@ -2966,7 +2966,7 @@
 			'<button class="m-btn danger wide" data-a="exit">🚪 Exit game</button>';
 		h += sec('How to play') + '<div class="help">' +
 			'<p><b>Mouse:</b> click the ground to walk, click things to use them, right click to look. <b>Shift</b>-click picks up / uses items, <b>' + CTRL_NAME + '</b>-click attacks (or gives what you hold), <b>Alt</b>-click selects a spell target. Wheel over the map zooms.</p>' +
-			'<p><b>Keyboard:</b> just type to talk — Enter sends, ↑ brings back what you sent, Tab changes the chat tab, Esc closes the game\'s windows (panels close with their ✕). ' + CTRL_NAME + ' or ' + (MAC ? 'Option' : 'Alt') + ' + 1–5, Q–T, A–G, Z–B use the spell buttons (use ' + (MAC ? 'Option' : 'Alt') + ' for the ones your browser keeps, like ' + CTRL_NAME + '+W). F1–F3 speed, F4–F8 display, F9 screenshot, Insert swaps gear.</p>' +
+			'<p><b>Keyboard:</b> just type to talk — Enter sends, ↑ brings back what you sent, Tab changes the chat tab, Esc closes the game\'s windows (panels close with their ✕). ' + CTRL_NAME + ' or ' + (MAC ? 'Option' : 'Alt') + ' + 1–5, Q–T, A–G, Z–B use the spell buttons (use ' + (MAC ? 'Option' : 'Alt') + ' for the ones your browser keeps, like ' + CTRL_NAME + '+W). F1–F3 speed, F4–F8 display, F9 screenshot. Ctrl or ' + (MAC ? 'Option' : 'Alt') + ' + ` (left of 1) swaps gear, as does Insert.</p>' +
 			'<p><b>Items:</b> click to use (or to put down what you hold), Shift-click to take in hand, right click for the item card. Right click a skill to read it and copy it, then right click a spell button to put it there.</p>' +
 			'<p><b>Touch:</b> tap to walk, hold the map for a menu, drag Select / Use / Attack onto the map, hold a slot to look at it (keep holding to take it), pinch to zoom.</p></div>';
 		return h;
@@ -3425,6 +3425,13 @@
 				return;
 			}
 			if (e.metaKey) return;	// other Cmd shortcuts are the browser's
+			// Ctrl or Alt + ` (the key left of 1; IntlBackslash on some Mac keyboards): swap gear sets, also while in the chat box.
+			// Not both at once: that is AltGr, which types something on some layouts
+			if ((e.code === 'Backquote' || e.code === 'IntlBackslash') && e.ctrlKey !== e.altKey && !e.shiftKey) {
+				e.preventDefault(); e.stopPropagation();
+				if (!e.repeat) { q(A.GEARSWAP); }
+				return;
+			}
 			var f = /^F([1-9]|10)$/.exec(e.key);	// F11 / F12 stay the browser's (fullscreen, developer tools)
 			if (f) {
 				e.preventDefault(); e.stopPropagation();

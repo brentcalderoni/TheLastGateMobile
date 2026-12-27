@@ -86,7 +86,8 @@ The page uses the same interface as the iPad app, on desktops as well as phones 
 * Mouse: click to walk / act, right click to look, Shift/Ctrl/Alt-click as in the classic game,
   the wheel zooms. In the bag and on spell buttons, right click opens a menu of everything you
   can do; Shift-click does the bigger action (buy ten, raise ten).
-* Keys: the spell keys `1-5 Q-T A-G Z-B` with **Alt** (or Ctrl), F1–F10 as in the game.
+* Keys: the spell keys `1-5 Q-T A-G Z-B` with **Alt** (or Ctrl), F1–F10 as in the game. **Ctrl** (or Alt) + `` ` ``,
+  the key left of 1, swaps gear sets, as Insert does.
 * On a Mac, **Cmd** works as Ctrl: Cmd-click attacks (Ctrl-click is the Mac's right click), Cmd + a spell key
   casts. Outside fullscreen the browser keeps Cmd+1–5 (tabs), Cmd+W, Cmd+Q and Cmd+T: use Ctrl or Option
   for those. In fullscreen (**Full**), Chrome and Edge hand them to the game (Keyboard Lock).
