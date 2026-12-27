@@ -1529,6 +1529,409 @@ static int fight_log(const char *text)
 	return 1;
 }
 
+/* ------------------------------------------------------------ the bank (the depot's panel) */
+
+// Your characters' depots and bank accounts in one panel. The server lets every character that shares a
+// login address with you into the others' (upstream ZarroTsu/TheLastGate 9bce9e47b, Server/svr_do.c):
+//   /chars (do_showchars): who they are, you among them; works anywhere
+//     "Now listing characters from this PC:" " " "Character      Rank ..." then "%12s   %19s   %10d" each, " "
+//   /depot [name] (do_depot): opens that depot's window
+//   /deposit, /withdraw [name] gold silver: "You deposited 1G 0S into NAME's account; their new balance is 2G 0S."
+//   /balance: yours only. Another's is read by withdrawing 0G 0S, which moves nothing and tells the new
+//     balance; where the season forbids that, by depositing 0G 0S.
+// All but /chars work only in a bank, and the server doesn't tell the client where one is, so the panel's
+// button is always there and the server's refusal is passed on (note).
+// deposit and withdraw compare the name letter for letter: always the name as the server writes it.
+// One command is out at a time; yours go before the reads. The reads' replies are hidden, yours stay in the chat.
+#define BANK_MAX	40
+#define BANK_QUEUE	8
+#define BANK_WAIT	8000	// ms for an answer
+#define BANK_RETRY	3000	// ms after "too fast"
+#define BANK_FRESH	60000	// ms the characters and balances are good for when the depot is opened again
+#define BANK_BURST	6000	// how far up your own commands may take the server's count (quiet_now); it stops at 7000
+
+enum { BC_NONE, BC_CHARS, BC_BALANCE, BC_PEEK, BC_PEEK2, BC_DEPOT, BC_DEPOSIT, BC_WITHDRAW, BC_SORT };
+
+extern int shop_hold;	// engine.c
+
+struct bank_ac {
+	char name[40],rank[24];
+	int exp,bal;		// bal: silver, -1 not known
+	int need;		// its balance is to be read: 1 yes, 2 the other way (BC_PEEK2)
+	int oneway;		// out of your season: what you put there can't come back
+};
+struct bank_cmd { int cmd,ac,amount; };
+
+static struct {
+	char who[sizeof(pl.name)];	// whose all this is: forgotten for another character
+	struct bank_ac ac[BANK_MAX];	// 0 is you
+	int n;
+	struct bank_cmd q[BANK_QUEUE];
+	int qn;
+	struct bank_cmd out;		// waiting for its answer (cmd 0: none)
+	unsigned int sent,hold;		// when it went; nothing goes before hold (GetTickCount)
+	int chars;			// the list is to be read
+	int in;				// inside its reply: 1 started, 2 past the heading
+	int tail;			// your balance came, the depot's item count may follow
+	unsigned int tail_t;
+	int read;			// read once
+	unsigned int read_t;		// ... then
+	int open;			// the depot's window was open last tick
+	int named;			// the account of the last "This is ...'s depot."
+	int seq;			// counts notes
+	char note[120];			// the last thing that went wrong
+} bank;
+
+static void bank_check(void)
+{
+	int seq;
+
+	if (!strncmp(bank.who,pl.name,sizeof(bank.who)) && bank.n) return;
+	seq=bank.seq;
+	memset(&bank,0,sizeof(bank));
+	bank.seq=seq;
+	memcpy(bank.who,pl.name,sizeof(bank.who));
+	snprintf(bank.ac[0].name,sizeof(bank.ac[0].name),"%s",pl.name);
+	bank.ac[0].bal=-1;
+	bank.n=1;
+	bank.chars=1;
+}
+
+static void bank_note(const char *text)
+{
+	snprintf(bank.note,sizeof(bank.note),"%s",text);
+	bank.seq++;
+}
+
+// the account of this name, added if it's new (places never change: the apps' buttons go by them)
+static int bank_find(const char *name,int add)
+{
+	int n;
+
+	for (n=0; n<bank.n; n++) if (!strcmp(bank.ac[n].name,name)) return n;
+	if (!add || !name[0] || bank.n>=BANK_MAX) return -1;
+	memset(&bank.ac[n],0,sizeof(bank.ac[n]));
+	snprintf(bank.ac[n].name,sizeof(bank.ac[n].name),"%s",name);
+	bank.ac[n].bal=-1;
+	bank.ac[n].need=1;
+	bank.n++;
+	return n;
+}
+
+// the account whose depot is on screen, -1 none (the window gives 15 letters of the name)
+static int bank_shown(void)
+{
+	int n;
+
+	if (show_shop!=112) return -1;
+	for (n=0; n<bank.n; n++) if (!strncmp(bank.ac[n].name,shop.name,15)) return n;
+	return -1;
+}
+
+static void bank_refresh(void)
+{
+	int n;
+
+	bank.chars=1;
+	for (n=0; n<bank.n; n++) bank.ac[n].need=1;
+	bank.read=1;
+	bank.read_t=GetTickCount();
+}
+
+static int bank_money(int cmd) { return cmd==BC_DEPOSIT || cmd==BC_WITHDRAW; }
+
+// a deposit or withdrawal waits to go or for its answer: no second one meanwhile
+static int bank_busy(void)
+{
+	int n;
+
+	for (n=0; n<bank.qn; n++) if (bank_money(bank.q[n].cmd)) return 1;
+	return bank_money(bank.out.cmd);
+}
+
+// the depot being opened: an account, or -1
+static int bank_going(void)
+{
+	int n;
+
+	for (n=bank.qn-1; n>=0; n--) if (bank.q[n].cmd==BC_DEPOT) return bank.q[n].ac;
+	return bank.out.cmd==BC_DEPOT ? bank.out.ac : -1;
+}
+
+static void bank_ask(int cmd,int ac,int amount)
+{
+	int n;
+
+	if (cmd==BC_DEPOT) {	// only the last one tapped
+		for (n=0; n<bank.qn; n++) if (bank.q[n].cmd==BC_DEPOT) { bank.q[n].ac=ac; return; }
+	}
+	if (bank.qn>=BANK_QUEUE) return;
+	bank.q[bank.qn].cmd=cmd; bank.q[bank.qn].ac=ac; bank.q[bank.qn].amount=amount;
+	bank.qn++;
+}
+
+// A_BANK: what 0 open the depot, 1 deposit, 2 withdraw (amount in silver), 3 sort the depot, 4 read it all again
+static void bank_do(int what,int ac,int amount)
+{
+	bank_check();
+	if (what==4) { bank_refresh(); return; }
+	if (ac<0 || ac>=bank.n) return;
+	switch (what) {
+		case 0: bank_ask(BC_DEPOT,ac,0); break;
+		case 1:
+		case 2:
+			if (amount<=0 || bank_busy()) break;
+			if (what==1 && amount>pl.gold) { bank_note("You don't have that much money with you."); break; }
+			bank_ask(what==1 ? BC_DEPOSIT : BC_WITHDRAW,ac,amount);
+			break;
+		case 3: bank_ask(BC_SORT,ac,0); break;
+	}
+}
+
+static void bank_send(struct bank_cmd c)
+{
+	static char buf[128];
+	const char *name=c.ac>0 ? bank.ac[c.ac].name : "",*sp=c.ac>0 ? " " : "";
+	unsigned int now=GetTickCount();
+
+	memset(buf,0,sizeof(buf));
+	switch (c.cmd) {
+		case BC_CHARS:    strcpy(buf,"/chars"); break;
+		case BC_BALANCE:  strcpy(buf,"/balance"); break;
+		case BC_PEEK:     snprintf(buf,sizeof(buf),"/withdraw %s 0 0",name); break;
+		case BC_PEEK2:    snprintf(buf,sizeof(buf),"/deposit %s 0 0",name); break;
+		case BC_DEPOT:    snprintf(buf,sizeof(buf),"/depot%s%s",sp,name); noshop=0; break;
+		case BC_DEPOSIT:  snprintf(buf,sizeof(buf),"/deposit%s%s %d %d",sp,name,c.amount/100,c.amount%100); break;
+		case BC_WITHDRAW: snprintf(buf,sizeof(buf),"/withdraw%s%s %d %d",sp,name,c.amount/100,c.amount%100); break;
+		case BC_SORT:     snprintf(buf,sizeof(buf),"/sortdepot%s%s",sp,name); break;
+		default: return;
+	}
+	say(buf);
+	quiet_sent(now,1,4);
+	bank.in=0;
+	bank.sent=now;
+	bank.out=c;
+	shop_hold=c.cmd==BC_DEPOT;
+	if (c.cmd==BC_SORT) bank.out.cmd=BC_NONE;	// it has no answer; the window shows it
+}
+
+// from mobile_ui_tick()
+static void bank_tick(void)
+{
+	unsigned int now=GetTickCount();
+	struct bank_cmd c;
+	int n,open=show_shop==112;
+
+	if (!pl.name[0]) return;
+	bank_check();
+	if (open && !bank.open && (!bank.read || now-bank.read_t>BANK_FRESH)) bank_refresh();
+	bank.open=open;
+	// The open window asks for its depot again and again (engine.c, lookstep). Not while another is being
+	// opened: that answer would come after the new depot's and put the old one back.
+	shop_hold=0;
+	if (so_net_state) { bank.qn=0; bank.out.cmd=BC_NONE; return; }	// nothing is sent again after reconnecting
+
+	if (bank.out.cmd) {
+		if (now-bank.sent<=BANK_WAIT) { shop_hold=bank.out.cmd==BC_DEPOT; return; }
+		if (bank_money(bank.out.cmd)) { bank_note("The bank didn't answer. Check the balance before you try again."); bank.ac[bank.out.ac].need=1; }
+		else if (bank.out.cmd==BC_DEPOT) bank_note("The bank didn't answer. Try again.");
+		else if (bank.out.cmd==BC_CHARS) bank.chars=0;
+		else bank.ac[bank.out.ac].need=0;
+		bank.out.cmd=BC_NONE;
+	}
+	if ((int)(now-bank.hold)<0) return;
+
+	if (bank.qn) {
+		if (quiet_now(now)+QUIET_SAY>BANK_BURST) return;
+		c=bank.q[0];
+		memmove(bank.q,bank.q+1,(bank.qn-1)*sizeof(bank.q[0]));
+		bank.qn--;
+		bank_send(c);
+		return;
+	}
+
+	if (!open || !quiet_ready(now,1)) return;	// reads only while you look
+	memset(&c,0,sizeof(c));
+	if (bank.chars) { c.cmd=BC_CHARS; bank_send(c); return; }
+	n=bank_shown();		// the one on screen first
+	if (n<0 || !bank.ac[n].need) for (n=0; n<bank.n && !bank.ac[n].need; n++) ;
+	if (n>=bank.n) return;
+	c.ac=n;
+	c.cmd=!n ? BC_BALANCE : bank.ac[n].need==2 ? BC_PEEK2 : BC_PEEK;
+	bank_send(c);
+}
+
+// "        Name          Second Lieutenant        1234": one row of /chars
+static int bank_row(const char *text)
+{
+	const char *p,*e,*r;
+	char name[40];
+	int len=strlen(text),n;
+
+	if (len<47 || strchr(text,':') || strchr(text,'"')) return 0;
+	for (p=text; *p==' '; p++) ;
+	for (n=0; p[n] && p[n]!=' '; n++) {
+		if (!isalpha((unsigned char)p[n]) || n>=(int)sizeof(name)-1) return 0;
+		name[n]=p[n];
+	}
+	name[n]=0;
+	if (!n) return 0;
+	for (e=text+len; e>p && e[-1]==' '; e--) ;	// the exp, from the end
+	for (r=e; r>p+n && r[-1]!=' '; r--) ;
+	if (r==e || r<=p+n || !(isdigit((unsigned char)*r) || *r=='-')) return 0;
+	for (len=1; r+len<e; len++) if (!isdigit((unsigned char)r[len])) return 0;
+	len=atoi(r);
+	for (p+=n; *p==' '; p++) ;
+	for (e=r; e>p && e[-1]==' '; e--) ;
+	if ((n=bank_find(name,1))<0) return 1;
+	bank.ac[n].exp=len;
+	snprintf(bank.ac[n].rank,sizeof(bank.ac[n].rank),"%.*s",(int)(e>p ? e-p : 0),p);
+	return 1;
+}
+
+// "You deposited 1G 0S into NAME's account; their new balance is 2G 0S." and the like, whoever asked:
+// the account, or -1 when it isn't one of these; the new balance is kept
+static int bank_moved(const char *text)
+{
+	const char *p=strstr(text," new balance is "),*a,*b;
+	char name[40];
+	int dep=starts(text,"You deposited "),g,s,n=0;
+
+	if ((!dep && !starts(text,"You withdraw ")) || !p) return -1;
+	if (sscanf(p," new balance is %dG %dS",&g,&s)!=2) return -1;
+	if ((b=strstr(text,"'s account;"))) {
+		a=strstr(text,dep ? "S into " : "S from ");
+		if (!a || a+7>=b || b-a-7>=(int)sizeof(name)) return -1;
+		snprintf(name,sizeof(name),"%.*s",(int)(b-a-7),a+7);
+		if ((n=bank_find(name,1))<0) return -1;
+	}
+	bank.ac[n].bal=g*100+s;
+	bank.ac[n].need=0;
+	return n;
+}
+
+// why the server won't (do_deposit, do_withdraw, do_depot, do_balance)
+static int bank_refused(const char *text)
+{
+	return starts(text,"Sorry, deposit works only") || starts(text,"Sorry, withdraw works only") || starts(text,"Sorry, balance works only") ||
+	       starts(text,"You cannot access your depot outside") || starts(text,"That character doesn't exist") ||
+	       starts(text,"This is not one of your characters") || starts(text,"You're not allowed to give") ||
+	       starts(text,"You're not allowed to withdraw") || starts(text,"Sorry, you don't have that much money") ||
+	       (starts(text,"Sorry, ") && strstr(text," doesn't have that much money in the bank")) || starts(text,"If you want to ");
+}
+
+// returns -1 for a line that isn't ours, else what mobile_log_hook returns
+static int bank_log(const char *text)
+{
+	struct bank_cmd c;
+	char name[40];
+	const char *e;
+	int g,s,n;
+
+	bank_check();
+	c=bank.out;
+
+	// whoever asked: the balances, and which depot opened
+	if ((n=bank_moved(text))>=0) {
+		if ((c.cmd==BC_PEEK || c.cmd==BC_PEEK2) && c.ac==n && strstr(text," 0G 0S ")) { bank.out.cmd=BC_NONE; return 1; }
+		if (bank_money(c.cmd) && c.ac==n) bank.out.cmd=BC_NONE;
+		return 0;
+	}
+	if (sscanf(text,"Your balance is %dG %dS",&g,&s)==2) {
+		bank.ac[0].bal=g*100+s;
+		bank.ac[0].need=0;
+		if (c.cmd!=BC_BALANCE) return 0;
+		bank.out.cmd=BC_NONE;
+		bank.tail=1; bank.tail_t=GetTickCount();
+		return 1;
+	}
+	if (starts(text,"You currently have ") && strstr(text," items in your depot")) {
+		if (!bank.tail || GetTickCount()-bank.tail_t>2000) return 0;
+		bank.tail=0;
+		return 1;
+	}
+	if (starts(text,"This is your bank depot.")) {
+		bank.named=0;
+		if (c.cmd!=BC_DEPOT) return 0;
+		bank.out.cmd=BC_NONE;
+		return 1;	// the panel says as much
+	}
+	if (starts(text,"This is ") && (e=strstr(text,"'s depot. Anything you take")) && e-text-8<(int)sizeof(name)) {
+		snprintf(name,sizeof(name),"%.*s",(int)(e-text-8),text+8);
+		if ((bank.named=bank_find(name,1))>=0) bank.ac[bank.named].oneway=0;
+		if (c.cmd!=BC_DEPOT) return 0;
+		bank.out.cmd=BC_NONE;
+		return 1;
+	}
+	if (starts(text,"Items transferred to out-of-season characters")) {	// right after it
+		if (bank.named>0) bank.ac[bank.named].oneway=1;
+		return 0;
+	}
+
+	if (!c.cmd) return -1;
+
+	// turned down, too many commands: a read or a depot goes again a little later. Money doesn't: the line
+	// could be about something else you said, and it would go twice.
+	if (quiet_last==4 && starts(text,"Oops, you're a bit too fast")) {
+		bank.out.cmd=BC_NONE;
+		bank.hold=GetTickCount()+BANK_RETRY;
+		if (bank_money(c.cmd)) {
+			bank_note("Too fast for the server. Check the balance, then try again.");
+			bank.ac[c.ac].need=1;
+			return 0;
+		}
+		if (c.cmd==BC_DEPOT && bank_going()<0) bank_ask(BC_DEPOT,c.ac,0);
+		return 1;	// (a read is still marked as to be done)
+	}
+
+	if (c.cmd==BC_CHARS) {
+		if (starts(text,"Now listing characters from this PC")) { bank.in=1; return 1; }
+		if (!bank.in) return -1;
+		if (!strcmp(text," ") || !text[0]) {
+			if (bank.in==2) { bank.in=0; bank.chars=0; bank.out.cmd=BC_NONE; }
+			return 1;
+		}
+		if (starts(text,"Character ") && strstr(text,"Total EXP")) { bank.in=2; return 1; }
+		return bank.in==2 && bank_row(text) ? 1 : -1;
+	}
+
+	if (!bank_refused(text)) return -1;
+	bank.out.cmd=BC_NONE;
+	if (c.cmd==BC_BALANCE || c.cmd==BC_PEEK || c.cmd==BC_PEEK2) {
+		if (c.cmd==BC_PEEK && starts(text,"You're not allowed to withdraw")) bank.ac[c.ac].need=2;
+		else if (strstr(text,"works only in banks")) for (n=0; n<bank.n; n++) bank.ac[n].need=0;	// you left it
+		else bank.ac[c.ac].need=0;
+		return 1;
+	}
+	if (starts(text,"You cannot access your depot outside")) bank_note("You're not in a bank. Go to one to use your depots and accounts.");
+	else bank_note(text);
+	if (bank_money(c.cmd) && !strstr(text,"works only in banks")) bank.ac[c.ac].need=1;
+	return 0;
+}
+
+// "bank":{"busy":a deposit or withdrawal is under way,"cur":the account whose depot is open (-1 none),
+//  "go":the one being opened (-1 none),"load":1 the list or a balance is still to come,"note":[seq,"what went wrong"],
+//  "ac":[["name","rank",exp,balance in silver (-1 not known),one way],...]}: ac only while the depot is open
+static void put_bank(void)
+{
+	int n,load=0,open=show_shop==112;
+
+	bank_check();
+	if (open) {
+		load=bank.chars;
+		for (n=0; n<bank.n; n++) if (bank.ac[n].need) load=1;
+	}
+	put("\"bank\":{\"busy\":%d,\"cur\":%d,\"go\":%d,\"load\":%d,\"note\":[%d,",bank_busy(),bank_shown(),bank_going(),load,bank.seq);
+	put_str(bank.note);
+	put("],\"ac\":[");
+	for (n=0; open && n<bank.n; n++) {
+		put("%s[",n?",":""); put_str(bank.ac[n].name);
+		put(","); put_str(bank.ac[n].rank);
+		put(",%d,%d,%d]",bank.ac[n].exp,bank.ac[n].bal,bank.ac[n].oneway);
+	}
+	put("]},");
+}
+
 /* ------------------------------------------------------------ the casino (Casino panel) */
 
 // The casino's games (Server/talk.c: casino_play, casino_hroll, casino_seyes, casino_bjack) are
@@ -1921,6 +2324,7 @@ static int log_hook(const char *text,int font)
 
 	fight_check();
 	if (fight_log(text)) return 1;	// the login read of /fightback and /spellignore
+	if ((a=bank_log(text))>=0) return a;	// the bank panel's
 
 	if (starts(text,"You lost your focus")) macro_lost_focus();	// a respell macro casts that buff again
 	cs_log(text,font);
@@ -2050,6 +2454,7 @@ EMSCRIPTEN_KEEPALIVE const char *ui_state(void)
 	put("\"poles\":[%d,%d],",pole_state,pole_seq);
 	put("\"bsos\":[%d,%d],",pl.bs_points,pl.os_points);	// Black Stronghold and contract points
 	put_casino();
+	put_bank();
 	// what a spell button would take now (inter.c's assign: last_skill), as a
 	// button's skill number and name; the app keeps its extra buttons itself
 	if (last_skill>=0 && last_skill<60 && skilltab) {
@@ -2805,6 +3210,7 @@ enum {
 	A_TREE,		// a=1 open the class skill tree / 2 the contract tree (the other one when that has no points) / 0 close
 	A_TREEDO,	// a=node 0-11 of the open tree b=0 allocate (corrupt, holding a corruptor) / 1 describe in the chat / 2 de-allocate (1000G)
 	A_BULKSELL,	// a, b=backpack slots to sell to the open shop, one bit each (a: 0-29, b: 30-59); both 0 stops (bulksell_start)
+	A_BANK,		// a=0 open the depot / 1 deposit / 2 withdraw / 3 sort the depot / 4 read it all again b=account (ui_state's bank; 0 you) c=silver (bank_do)
 };
 
 /* ------------------------------------------------------------ respell macros */
@@ -3665,6 +4071,7 @@ static void run(int *c)
 		case A_PENTS:    pents_request(); break;
 		case A_QUESTS:   quests_request(); break;
 		case A_POLES:    poles_request(c[1]); break;
+		case A_BANK:     bank_do(c[1],c[2],c[3]); break;
 		case A_META:     got_meta=1; cmd1s(CL_CMD_META,0); break;	// again each time: a card can rename some
 		// the clicks of mouse_wps() in inter.c
 		case A_WPS:
@@ -3713,6 +4120,7 @@ void mobile_ui_tick(void)
 	quest_tick();
 	pole_tick();
 	fight_tick();
+	bank_tick();
 	bulksell_tick();
 
 	while (qn) {	// pop first: run() can pump events and get back here

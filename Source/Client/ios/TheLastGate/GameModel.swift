@@ -13,8 +13,11 @@ import UIKit
 enum Op: Int32 {
 	case map = 1, inv, worn, gold, trash, gearswap, stat, update, skill, xbutton, button, mode, untarget, attrinfo, key
 	case shop, depot, depotPage, qshop, shopClose, note, pents, xuse, wps, wpsClose, selectGC, pent, quests, mapLock, meta, lookChar
-	case smith, smithPut, poles, tree, treeDo, bulkSell
+	case smith, smithPut, poles, tree, treeDo, bulkSell, bank
 }
+
+/// A_BANK: a=what b=account (its place in Bank.accounts, 0 you) c=silver
+enum BankAction: Int { case depot, deposit, withdraw, sort, refresh }
 
 // A_TREEDO: on a skill tree node (the game window's left click, right click, Shift + left click)
 enum TreeAction: Int { case allocate = 0, describe, deallocate }
@@ -404,6 +407,31 @@ struct SkillTree {
 	func removable(_ n: Int) -> Bool { learned(n) && !Self.children(n).contains { learned($0) } }
 }
 
+/// The bank (mobile_ui.c put_bank): the depots and accounts of the characters that share yours.
+struct Bank {
+	struct Account {
+		var name = "", rank = "", exp = 0
+		var balance = -1	// in silver, -1 not known
+		var oneWay = false	// out of your season: what you put there can't come back
+	}
+	var busy = false	// a deposit or withdrawal is under way
+	var cur = -1, going = -1	// the account whose depot is open, the one being opened
+	var loading = false	// the list or a balance is still to come
+	var noteSeq = 0, note = ""	// what went wrong last
+	var accounts: [Account] = []	// while a depot is open; you first
+	var account: Account? { accounts[safe: cur] }
+
+	init(_ o: [String: Any]) {
+		busy = int(o["busy"]) != 0; cur = int(o["cur"]); going = int(o["go"]); loading = int(o["load"]) != 0
+		let n = arr(o["note"]); noteSeq = int(n[safe: 0]); note = str(n[safe: 1])
+		accounts = arr(o["ac"]).map { let a = arr($0)
+			return Account(name: str(a[safe: 0]), rank: str(a[safe: 1]), exp: int(a[safe: 2]), balance: int(a[safe: 3]), oneWay: int(a[safe: 4]) != 0) }
+	}
+
+	/// 12G 30S
+	static func coins(_ v: Int) -> String { "\((v / 100).formatted())G" + (v % 100 != 0 ? " \(v % 100)S" : "") }
+}
+
 /// The casino table (mobile_ui.c put_casino). The games are played by talking to Yugi, the
 /// dealer; the table is read back from what the dealer says in chat.
 struct Casino {
@@ -491,6 +519,7 @@ struct GameState {
 	var treePoints = [0, 0, 0, 0]
 	var tree: SkillTree?	// a skill tree is open
 	var casino: Casino?
+	var bank: Bank?
 
 	init?(json: String) {
 		guard let data = json.data(using: .utf8),
@@ -547,6 +576,7 @@ struct GameState {
 		treePoints = ints(o["tpts"]) + [0, 0, 0, 0]
 		if let t = o["tree"] as? [String: Any] { tree = SkillTree(t) }
 		if let c = o["casino"] as? [String: Any] { casino = Casino(c) }
+		if let b = o["bank"] as? [String: Any] { bank = Bank(b) }
 		if let lk = o["lk"] as? [String: Any] {
 			lookInfo = LookInfo(seq: int(lk["seq"]), name: str(lk["name"]), rank: str(lk["rank"]),
 					    badge: int(lk["badge"]), sprite: int(lk["sprite"]),
@@ -1129,6 +1159,7 @@ final class GameModel: ObservableObject {
 	private var wpsWasOpen = false
 	private var treeWasOpen = false
 	private var casinoSeq = -1	// games started, as last seen (-1: not yet): a new one opens the Casino panel
+	private var bankNote = -1	// the last of the bank's notes shown (-1: none looked at yet)
 	private var gameSwitch = false
 	private var hintToken = 0
 	private var lookAsked: (sprite: Int, source: ItemSource?, at: Date)?	// a look at an item was sent
@@ -1175,6 +1206,7 @@ final class GameModel: ObservableObject {
 			wpsWasOpen = false
 			treeWasOpen = false
 			casinoSeq = -1
+			bankNote = -1
 			Background.shared.gameEnded()
 		}
 		updateTimer()
@@ -1234,6 +1266,11 @@ final class GameModel: ObservableObject {
 			if let c = s.casino {
 				if casinoSeq >= 0 && c.seq != casinoSeq && sheet != .casino { opened = .casino }
 				casinoSeq = c.seq
+			}
+			// the bank turned something down (mobile_ui.c bank_note)
+			if let b = s.bank {
+				if bankNote >= 0 && b.noteSeq != bankNote && !b.note.isEmpty { showHint("🏦 " + b.note) }
+				bankNote = b.noteSeq
 			}
 			if noteOpen && !noteWasOpen { opened = .note }
 			let closed = (sheet == .shop && !shopOpen) || (sheet == .note && !noteOpen) || (sheet == .wps && !wpsOpen)

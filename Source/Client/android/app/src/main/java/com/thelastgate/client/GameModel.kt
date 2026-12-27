@@ -49,7 +49,41 @@ enum class Op(val v: Int) {
 	BUTTON(11), MODE(12), UNTARGET(13), ATTRINFO(14), KEY(15),
 	SHOP(16), DEPOT(17), DEPOT_PAGE(18), QSHOP(19), SHOP_CLOSE(20), NOTE(21), PENTS(22), XUSE(23), WPS(24),
 	WPS_CLOSE(25), SELECT_GC(26), PENT(27), QUESTS(28), MAP_LOCK(29), META(30), LOOK_CHAR(31),
-	SMITH(32), SMITH_PUT(33), POLES(34), TREE(35), TREE_DO(36), BULK_SELL(37)
+	SMITH(32), SMITH_PUT(33), POLES(34), TREE(35), TREE_DO(36), BULK_SELL(37), BANK(38)
+}
+
+/** Op.BANK: a=what b=account (its place in Bank.accounts, 0 you) c=silver */
+object BankAction { const val DEPOT = 0; const val DEPOSIT = 1; const val WITHDRAW = 2; const val SORT = 3; const val REFRESH = 4 }
+
+/** The bank (mobile_ui.c put_bank): the depots and accounts of the characters that share yours. */
+data class Bank(
+	val busy: Boolean,	// a deposit or withdrawal is under way
+	val cur: Int, val going: Int,	// the account whose depot is open, the one being opened (-1 none)
+	val loading: Boolean,	// the list or a balance is still to come
+	val noteSeq: Int, val note: String,	// what went wrong last
+	val accounts: List<Account>,	// while a depot is open; you first
+) {
+	/** balance: in silver, -1 not known; oneWay: out of your season, what you put there can't come back */
+	data class Account(val name: String, val rank: String, val exp: Int, val balance: Int, val oneWay: Boolean)
+
+	val account: Account? get() = accounts.getOrNull(cur)
+
+	companion object {
+		fun parse(o: JSONObject): Bank {
+			val n = arr(o.opt("note"))
+			return Bank(
+				busy = int(o.opt("busy")) != 0, cur = int(o.opt("cur")), going = int(o.opt("go")), loading = int(o.opt("load")) != 0,
+				noteSeq = int(n.getOrNull(0)), note = str(n.getOrNull(1)),
+				accounts = arr(o.opt("ac")).map { e ->
+					val a = arr(e)
+					Account(str(a.getOrNull(0)), str(a.getOrNull(1)), int(a.getOrNull(2)), int(a.getOrNull(3)), int(a.getOrNull(4)) != 0)
+				},
+			)
+		}
+
+		/** 12G 30S */
+		fun coins(v: Int): String = "${(v / 100).formatted()}G" + if (v % 100 != 0) " ${v % 100}S" else ""
+	}
 }
 
 /** The casino table (mobile_ui.c put_casino). The games are played by talking to Yugi, the
@@ -584,6 +618,7 @@ data class GameState(
 	val treePoints: List<Int> = listOf(0, 0, 0, 0),
 	val tree: SkillTree? = null,	// a skill tree is open
 	val casino: Casino? = null,
+	val bank: Bank? = null,
 ) {
 	/** A spell button set to a bag slot (100+) or a gear slot (200+): what's in that slot now, [sprite, stack]. */
 	fun xbuttonItem(n: Int): List<Int>? = slotItem(xbuttons.getOrNull(n)?.skill ?: -1)
@@ -693,6 +728,7 @@ data class GameState(
 				treePoints = (ints(o.opt("tpts")) + listOf(0, 0, 0, 0)).take(4),
 				tree = o.optJSONObject("tree")?.let { SkillTree.parse(it) },
 				casino = o.optJSONObject("casino")?.let { Casino.parse(it) },
+				bank = o.optJSONObject("bank")?.let { Bank.parse(it) },
 				lookInfo = if (lk != null) LookInfo(
 					seq = int(lk.opt("seq")), name = str(lk.opt("name")), rank = str(lk.opt("rank")),
 					badge = int(lk.opt("badge")), sprite = int(lk.opt("sprite")),
@@ -1345,6 +1381,7 @@ object GameModel {
 	private var wpsWasOpen = false
 	private var treeWasOpen = false
 	private var casinoSeq = -1	// games started, as last seen (-1: not yet): a new one opens the Casino panel
+	private var bankNote = -1	// the last of the bank's notes shown (-1: none looked at yet)
 	private var gameSwitch = false
 	private var hintToken = 0
 	private var lookAsked: Triple<Int, ItemSource?, Double>? = null	// a look at an item was sent: (sprite, where, when)
@@ -1390,6 +1427,7 @@ object GameModel {
 			wpsWasOpen = false
 			treeWasOpen = false
 			casinoSeq = -1
+			bankNote = -1
 		}
 		updateTimer()
 	}
@@ -1449,6 +1487,11 @@ object GameModel {
 				s.casino?.let { c ->
 					if (casinoSeq >= 0 && c.seq != casinoSeq && sheet != Sheet.CASINO) opened = Sheet.CASINO
 					casinoSeq = c.seq
+				}
+				// the bank turned something down (mobile_ui.c bank_note)
+				s.bank?.let { b ->
+					if (bankNote >= 0 && b.noteSeq != bankNote && b.note.isNotEmpty()) showHint("🏦 " + b.note)
+					bankNote = b.noteSeq
 				}
 				if (noteOpen && !noteWasOpen) opened = Sheet.NOTE
 				val closed = (sheet == Sheet.SHOP && !shopOpen) || (sheet == Sheet.NOTE && !noteOpen) || (sheet == Sheet.WPS && !wpsOpen) ||

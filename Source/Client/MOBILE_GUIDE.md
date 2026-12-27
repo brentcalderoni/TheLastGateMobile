@@ -220,7 +220,17 @@ Opens when you look at someone: their portrait, rank, HP / End / Mana and equipm
 * **Shops**: tap a ware to buy it, hold to look (Buy ten is on its card). Holding an item, the shop
   says what it pays; **💰 Sell**.
 * **Graves**: tap to take.
-* **Depot**: pages 1–8 with how much each holds; tap to take, tap a backpack slot to store.
+* **Bank**: stand in a bank and press **🏦 Bank** in the Bag (docked bag: under **💰 Gold**; in the browser, **🏦**),
+  or type `#depot`. Elsewhere it says you're not in a bank.
+  * **Characters**: every character the server counts as yours (those that share a login address with this one),
+    with what each has in the bank. Tap one to open its depot; ↻ reads them again.
+  * **Money**: the open character's account and what you carry. Type an amount, then **⬇ Deposit** or
+    **⬆ Withdraw**; or **Deposit all** / **Withdraw all**. To move money between two characters, withdraw from
+    one, tap the other and deposit.
+  * **Depot**: pages 1–8 with how much each holds; tap to take, tap a backpack slot to store. **↕ Sort** sorts
+    each page. To move an item to another character's depot, take it, tap that character and store it.
+  * Seasons: a seasonal character can put things in an out-of-season one's depot or account but not get them back
+    (the panel warns); an out-of-season character can't open a seasonal one's depot.
 * Your backpack sits beside the wares, to sell or store from.
 * **Blacksmith**: the anvil (Item, Stones, Look for a claystone, Result) with the buttons your stones
   allow (Grind / Hone / Sharpen or Smooth / Polish / Thicken for a whetstone; Transform, Upgrade,
@@ -297,7 +307,7 @@ with its corners free, so the interface moves into them. Upright, a tablet looks
 
 | Where | What |
 |---|---|
-| Top left | The **backpack**, always out: 10 × 3 slots (the rest scrolls), gold, 🗑️ (while you hold something), ↕ Sort and 💰 Take. Below it the **gear**, as steps down the map's edge (head to cloak, then weapons and rings, then charms), with ⇄ Swap and 📖 Guide. Tap a box's title to fold it away; that's remembered. |
+| Top left | The **backpack**, always out: 10 × 3 slots (the rest scrolls), gold, 🗑️ (while you hold something), ↕ Sort and 💰 Gold (take some in hand, or open the bank). Below it the **gear**, as steps down the map's edge (head to cloak, then weapons and rings, then charms), with ⇄ Swap and 📖 Guide. Tap a box's title to fold it away; that's remembered. |
 | Top middle | Vitals and chips |
 | Top right | **Panel buttons** instead of the ⋯ menu: Hero, Chat (with a dot for unread), Map, Fightback, Spell ign., Settings. Below them, **eight lines of chat**. |
 | Bottom left | A live **minimap**: tap it for the Map panel, ➖ / ➕ to zoom it |

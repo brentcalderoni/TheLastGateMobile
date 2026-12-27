@@ -32,7 +32,9 @@
 		  BUTTON: 11, MODE: 12, UNTARGET: 13, ATTRINFO: 14, KEY: 15, SHOP: 16, DEPOT: 17, DEPOTPAGE: 18, QSHOP: 19,
 		  SHOPCLOSE: 20, NOTE: 21, PENTS: 22, XUSE: 23, WPS: 24, WPSCLOSE: 25, SELECTGC: 26, PENT: 27,
 		  QUESTS: 28, MAPLOCK: 29, META: 30, LOOKCHAR: 31, SMITH: 32, SMITHPUT: 33, POLES: 34,
-		  TREE: 35, TREEDO: 36, BULKSELL: 37 };
+		  TREE: 35, TREEDO: 36, BULKSELL: 37, BANK: 38 };
+	// A_BANK: b=account (its place in st.bank.ac, 0 you) c=silver
+	var BA = { DEPOT: 0, DEPOSIT: 1, WITHDRAW: 2, SORT: 3, REFRESH: 4 };
 	// A_TREEDO: on a skill tree node (the game window's left click, right click, Shift + left click)
 	var TRA = { ALLOCATE: 0, DESCRIBE: 1, DEALLOCATE: 2 };
 	// A_SMITH: on a blacksmith slot or button
@@ -1639,6 +1641,7 @@
 			case 'casino': openSheet('casino'); break;
 			case 'trash': confirmTrash(); break;
 			case 'take': goldTakeMenu(b); break;
+			case 'bank': q(A.BANK, BA.DEPOT, 0); break;
 			}
 		});
 	}
@@ -1654,7 +1657,8 @@
 		var h = '<header>' + dockBtn('🎒 Backpack' + (pf ? ' ▸' : ''), 'pack', { on: !pf, title: pf ? 'Show the backpack' : 'Fold the backpack away' }) +
 			'<span class="grow"></span>' + goldLine() + (casinoShown() ? dockBtn('🎟️ ' + num(st.casino.tokens), 'casino', { on: isOpen('casino'), title: 'Casino tokens: open the Casino' }) : '') +
 			(st.citem ? dockBtn('🗑️', 'trash', { danger: true, title: 'Destroy the item in your hand' }) : '') +
-			dockBtn('↕ Sort', 'sort', { title: 'Sort the backpack' }) + dockBtn('💰 Take', 'take', { title: 'Take gold in hand' }) + '</header>';
+			dockBtn('↕ Sort', 'sort', { title: 'Sort the backpack' }) + dockBtn('💰 Take', 'take', { title: 'Take gold in hand' }) +
+			(st.bank ? dockBtn('🏦', 'bank', { title: 'Bank: your characters\' depots and accounts (when you\'re in a bank)' }) : '') + '</header>';
 		if (!pf) h += '<div class="dinv">' + st.inv.map(function (it, i) { return tile(it[0], { what: 'inv', i: i, stack: it[1], locked: it[2] }); }).join('') + '</div>';
 		var pack = $('.dock .pack .in'), sc = pack.querySelector('.dinv'), top = sc ? sc.scrollTop : 0;
 		setHTML(pack, h);
@@ -1908,6 +1912,7 @@
 	function buildSheet() {
 		var body = $('.sheets');	// every open panel's body: one listener for them all
 		wireGoldTake(body);	// the bag panel's gold and silver to take
+		wireBank(body);
 
 		// item slots everywhere: bag, gear, shop wares, depot, backpack beside a shop
 		pressable(body, '[data-slot]', function (kind, d) { slotPress(kind, d.slot, +d.i); });
@@ -1952,6 +1957,9 @@
 			case 'update': q(A.UPDATE); break;
 			case 'tree': q(A.TREE, st.tpts[0] > 0 || st.tpts[2] === 0 ? 1 : 2); break;
 			case 'ttab': q(A.TREE, v); break;
+			case 'bank': q(A.BANK, BA.DEPOT, v); break;
+			case 'banksort': q(A.BANK, BA.SORT, v); hint('↕ Depot sorted, each page by itself'); break;
+			case 'bankload': q(A.BANK, BA.REFRESH); break;
 			case 'casino': openSheet('casino'); break;
 			case 'cs': casino(v); break;
 			case 'csstop':
@@ -2206,9 +2214,72 @@
 	}
 	function goldLine() { return '<span class="gold">💰 ' + num(Math.floor(st.gold / 100)) + 'G ' + (st.gold % 100) + 'S</span>'; }
 
+	// The bank (mobile_ui.c bank_do, put_bank): your characters' depots and accounts. st.bank.ac is
+	// [name, rank, exp, balance in silver (-1 not known), one way] each, you first; cur the one whose depot is open.
+	var bankG = 0, bankS = 0, bankNote = -1;	// the amount typed; the last st.bank.note shown
+	function coins(v) { return num(Math.floor(v / 100)) + 'G' + (v % 100 ? ' ' + v % 100 + 'S' : ''); }
+	function bankAccount() { var b = st && st.bank; return b && b.ac[b.cur] || null; }
+	// what each money button would move now, 0: nothing (disabled)
+	function bankMoves(k) {
+		var ac = bankAccount(), v = bankG * 100 + bankS;
+		if (!ac || st.bank.busy || st.bank.go >= 0) return 0;
+		switch (k) {
+		case 'in': return v <= st.gold ? v : 0;
+		case 'out': return ac[3] < 0 || v <= ac[3] ? v : 0;
+		case 'allin': return st.gold;
+		case 'allout': return Math.max(0, ac[3]);
+		}
+		return 0;
+	}
+	function bankHTML() {
+		var b = st.bank, ac = bankAccount();
+		if (!b) return '';
+		var h = sec('Characters', btn('↻', 'bankload', null, { dis: !!b.load, title: 'Read the characters and balances again' }));
+		h += '<div class="bkacs">' + b.ac.map(function (a, i) {
+			return '<button class="m-btn' + (i === b.cur ? ' on' : '') + (i === b.go ? ' going' : '') + '" data-a="bank" data-v="' + i + '" title="' + esc(a[0] + (a[1] ? ' · ' + a[1] : '')) + '"><b>' + esc(a[0]) + (i ? '' : ' (you)') + '</b>' +
+				'<small>' + (a[3] >= 0 ? '💰 ' + coins(a[3]) : b.load ? '…' : 'Balance not known') + '</small></button>';
+		}).join('') + '</div>';
+		if (!ac) return h;
+		if (ac[4]) h += '<p class="bkwarn">⚠️ ' + esc(ac[0]) + ' is out of your season: what you put here can\'t be taken back.</p>';
+		var mb = function (k, label) { return '<button class="m-btn" data-bk="' + k + '"' + (bankMoves(k) > 0 ? '' : ' disabled') + '>' + label + '</button>'; };
+		h += '<div class="bkmoney"><div class="row"><div><small class="dim">' + esc(ac[0]) + '\'s account</small><b>' + (ac[3] >= 0 ? coins(ac[3]) : '…') + '</b></div><span class="grow"></span>' +
+			'<div class="r"><small class="dim">With you</small><b>' + coins(st.gold) + '</b></div></div>' +
+			'<div class="row gtake"><input class="gtin" type="text" inputmode="numeric" maxlength="7" data-bk="g" placeholder="0" aria-label="Gold to move" value="' + (bankG || '') + '"><b>G</b>' +
+			'<input class="gtin" type="text" inputmode="numeric" maxlength="9" data-bk="s" placeholder="0" aria-label="Silver to move" value="' + (bankS || '') + '"><b>S</b></div>' +
+			'<div class="bkbtns">' + mb('in', '⬇ Deposit') + mb('out', '⬆ Withdraw') + mb('allin', 'Deposit all') + mb('allout', 'Withdraw all') + '</div></div>';
+		return h;
+	}
+	// The fields' and the money buttons' events. As with Take: the panel waits while a field has focus, so a press keeps
+	// it focused until the click has landed.
+	function wireBank(root) {
+		function press(k) {
+			var v = bankMoves(k), put = k === 'in' || k === 'allin';
+			if (!(v > 0)) return;
+			q(A.BANK, put ? BA.DEPOSIT : BA.WITHDRAW, st.bank.cur, v);
+			bankG = bankS = 0;
+			if (document.activeElement && root.contains(document.activeElement)) document.activeElement.blur();
+			renderAll();
+		}
+		root.addEventListener('input', function (e) {
+			var t = e.target, k = t.dataset && t.dataset.bk;
+			if (k !== 'g' && k !== 's') return;
+			var d = t.value.replace(/\D/g, '').slice(0, k === 's' ? 9 : 7);
+			if (t.value !== d) t.value = d;
+			if (k === 'g') bankG = +d || 0; else bankS = +d || 0;
+			$$('.bkbtns [data-bk]').forEach(function (b) { b.disabled = !(bankMoves(b.dataset.bk) > 0); });
+		});
+		root.addEventListener('keydown', function (e) {
+			if (e.key !== 'Enter' || !e.target.dataset || !/^[gs]$/.test(e.target.dataset.bk || '')) return;
+			e.preventDefault(); e.stopPropagation(); e.target.blur(); renderAll();	// which way isn't said: the buttons do that
+		});
+		root.addEventListener('mousedown', function (e) { if (e.target.closest('.bkbtns')) e.preventDefault(); });
+		root.addEventListener('click', function (e) { var b = e.target.closest('.bkbtns [data-bk]'); if (b && !b.disabled) press(b.dataset.bk); });
+	}
+
 	function bagHTML() {
 		var h = '<div class="row wrap">' + goldLine() + '<span class="grow"></span>' + goldTakeHTML() + '</div>';
 		if (casinoShown()) h += '<div class="row"><span class="gold">🎟️ ' + num(st.casino.tokens) + ' <span class="dim small">casino tokens</span></span><span class="grow"></span>' + btn('🎰 Casino', 'casino') + '</div>';
+		if (st.bank) h += '<div class="row"><span class="dim small">Your characters\' depots and money</span><span class="grow"></span>' + btn('🏦 Bank', 'bank', 0, { title: 'Works when you\'re in a bank' }) + '</div>';
 		h += sec('Equipment', btn('📖 Guide', 'guide', null, { title: 'Gear Guide: what each weapon, armor, belt, ring and tarot card needs and gives' }) +
 			btn('⇄ Swap set', 'swap', null, { title: 'Swap to your other gear set (Insert)' })) + gearGrid();
 		h += sec(st.citem ? 'Backpack — click a slot to put down what you hold' : 'Backpack — click to use · right click to look · Shift-click to take in hand',
@@ -2606,8 +2677,9 @@
 		if (sh.kind === 1) h += '<small class="dim">Your ' + ['money', 'Stronghold points', 'tokens', 'contract points', 'unspent exp'][Math.max(0, Math.min(4, sh.cur))] + '</small><b>' + (sh.cur === 0 ? '💰 ' : '') + priceText(sh, sh.have) + '</b>';
 		else if (sh.kind === 2) h += '<span class="dim">' + (sh.items.some(function (x) { return x[0]; }) ? 'Click to take · right click to look' : 'Nothing left to take') + '</span>';
 		else h += '<span class="dim">' + num(sh.pages.reduce(function (a, b) { return a + b; }, 0)) + ' items stored</span>';
-		h += '</div></div>';
+		h += '</div>' + (sh.kind === 3 && bankAccount() ? '<span class="grow"></span>' + btn('↕ Sort', 'banksort', st.bank.cur, { title: 'Sort this depot, each page by itself' }) : '') + '</div>';
 		if (sh.kind === 3) {
+			h += bankHTML() + sec('Depot' + (bankAccount() ? ' — ' + esc(bankAccount()[0]) : ''));
 			h += '<div class="seg pages">' + sh.pages.map(function (n, p) { return btn('Page ' + (p + 1) + '<small>' + n + '/64</small>', 'dpage', p, { on: p === sh.page }); }).join('') + '</div>';
 			h += sec(st.citem ? 'Click a slot to put away what you hold' : 'Click to take · right click to look');
 			h += '<div class="inv">' + sh.items.map(function (x, i) { return tile(x[0], { what: 'depot', i: i, stack: x[1], flags: x[2], cat: x[3] }); }).join('') + '</div>';
@@ -2910,7 +2982,7 @@
 		case 'tree': return st.tree && st.tree.which === 2 ? 'Contract Tree' : 'Skill Tree';
 		case 'casino': return 'Casino';
 		case 'note': return { 2: 'Welcome', 3: 'Tutorial', 4: 'Book' }[st.note && st.note.kind] || 'News';
-		case 'shop': var sh = st.shp; return sh ? (sh.name || (sh.kind === 4 ? 'Blacksmith' : sh.kind === 3 ? 'Depot' : sh.kind === 2 ? 'Loot' : 'Shop')) : 'Shop';
+		case 'shop': var sh = st.shp; return sh ? (sh.kind === 3 && st.bank ? 'Bank — ' + sh.name : sh.name || (sh.kind === 4 ? 'Blacksmith' : sh.kind === 3 ? 'Depot' : sh.kind === 2 ? 'Loot' : 'Shop')) : 'Shop';
 		}
 		return '';
 	}
@@ -3281,6 +3353,11 @@
 			if (itemCard && itemCard.map && Date.now() - itemCard.at < 2500) { lookCard.lines = itemCard.lines; lookCard.forLines = true; itemCard = null; }
 		}
 		lookSeen = seq;
+		// the bank turned something down (mobile_ui.c bank_note)
+		if (st.bank) {
+			if (bankNote >= 0 && st.bank.note[0] !== bankNote && st.bank.note[1]) hint('🏦 ' + st.bank.note[1]);
+			bankNote = st.bank.note[0];
+		}
 		// a shop, grave or depot, a notice or the waypoints opened (or the game closed them)
 		var shopOpen = !!st.shp, noteOpen = !!st.note, wpsOpen = !!st.wps, treeOpen = !!st.tree, now = [];
 		if (shopOpen && !shopWas) now.push('shop');

@@ -396,6 +396,21 @@
 #mui .bulkbar { margin-bottom: .8rem; }
 #mui .sellheld img { width: 3.4rem; height: 3.4rem; object-fit: contain; }
 
+/* the bank: the characters, the open one's account */
+#mui .bkacs { display: grid; grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); gap: .5rem; max-height: 21rem; overflow-y: auto; scrollbar-width: thin; scrollbar-color: #4a4230 transparent; }
+#mui .bkacs .m-btn { display: flex; flex-direction: column; align-items: flex-start; gap: .1rem; padding: .6rem .9rem; min-width: 0; text-align: left; }
+#mui .bkacs .m-btn b, #mui .bkacs .m-btn small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#mui .bkacs .m-btn small { font-size: 1.1rem; font-weight: 400; color: var(--dim); font-variant-numeric: tabular-nums; }
+#mui .bkacs .m-btn.on { background: var(--on); border-color: var(--accent); }
+#mui .bkacs .m-btn.going { border-color: var(--accent); opacity: .7; }
+#mui .bkwarn { margin: .6rem 0 0; color: #ffae5c; font-size: 1.25rem; }
+#mui .bkmoney { display: flex; flex-direction: column; gap: .7rem; padding: .9rem; border-radius: 1rem; background: #1d1a22; border: 1px solid rgba(110, 100, 63, .6); margin-top: .7rem; }
+#mui .bkmoney small { display: block; font-size: 1.15rem; }
+#mui .bkmoney .row > div > b { font-size: 1.6rem; font-variant-numeric: tabular-nums; }
+#mui .bkmoney .r { text-align: right; }
+#mui .bkmoney .gtake .gtin { flex: 1; min-width: 0; width: auto; }
+#mui .bkbtns { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+
 /* the blacksmith */
 #mui .anvil { display: flex; align-items: center; justify-content: center; gap: 1rem; padding: 1rem; border-radius: 1rem; background: #1d1a22; border: 1px solid rgba(110, 100, 63, .6); }
 #mui .anvil .col { display: flex; flex-direction: column; gap: .6rem; }

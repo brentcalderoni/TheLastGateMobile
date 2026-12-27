@@ -3418,6 +3418,7 @@ void cmd_exit(void)
 }
 
 int noshop=0;
+int shop_hold=0;	// don't ask for the open window's contents again for now (mobile_ui.c bank_tick)
 extern int xmove,xxtimer;
 extern int do_ticker;
 
@@ -3518,7 +3519,7 @@ void engine(void)
 		if (look_timer)	look_timer--;
 		else show_look=0;
 		
-		if ((show_shop) && lookstep>QSIZE) 
+		if ((show_shop) && !shop_hold && lookstep>QSIZE) 
 		{
 			cmd1s(CL_CMD_LOOK,shop.nr);
 			lookstep=0;

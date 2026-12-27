@@ -92,6 +92,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -221,6 +222,7 @@ private fun sheetTitle(s: Sheet, st: GameState): String = when (s) {
 		val sh = st.shopInfo
 		when {
 			sh == null -> "Shop"
+			sh.kind == ShopInfo.Kind.DEPOT && st.bank != null -> "Bank — ${sh.name}"
 			sh.name.isNotEmpty() -> sh.name
 			sh.kind == ShopInfo.Kind.SMITH -> "Blacksmith"
 			sh.kind == ShopInfo.Kind.DEPOT -> "Depot"
@@ -411,6 +413,12 @@ private fun BagSheet(st: GameState) {
 				SmallButton("🎰 Casino") { m.toggleSheet(Sheet.CASINO) }
 			}
 		}
+		if (st.bank != null) {
+			Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+				PanelText("Your characters' depots and money", 12f, color = Theme.dim, modifier = Modifier.weight(1f))
+				SmallButton("🏦 Bank") { m.q(Op.BANK, BankAction.DEPOT, 0) }	// works in a bank; a hint says so elsewhere
+			}
+		}
 		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
 			SectionTitle("Equipment", Modifier.weight(1f))
 			SmallButton("📖 Guide") { m.toggleSheet(Sheet.GUIDE) }
@@ -461,14 +469,13 @@ private fun GoldTake(st: GameState, taken: () -> Unit = {}) {
 }
 
 @Composable
-private fun GoldField(value: Int, digits: Int, width: Int, label: String, onChange: (Int) -> Unit) {
+private fun GoldField(value: Int, digits: Int, width: Int, label: String, modifier: Modifier = Modifier.width(width.dp), onChange: (Int) -> Unit) {
 	val shape = RoundedCornerShape(7.dp)
 	val text = if (value > 0) "$value" else ""
 	BasicTextField(
 		value = text,
 		onValueChange = { v -> onChange(v.filter { it.isDigit() }.take(digits).toIntOrNull() ?: 0) },
-		modifier = Modifier
-			.width(width.dp)
+		modifier = modifier
 			.background(Theme.field, shape)
 			.border(1.dp, Theme.line, shape)
 			.padding(horizontal = 6.dp, vertical = 5.dp)
@@ -590,9 +597,12 @@ fun BagDock(st: GameState, modifier: Modifier = Modifier) {
 			}
 			DockButton("↕ Sort") { m.sayAloud("/sort") }
 			Box {
-				DockButton("💰 Take") { takeOpen = true }
+				DockButton("💰 Gold") { takeOpen = true }
 				DropdownMenu(takeOpen, onDismissRequest = { takeOpen = false }, containerColor = Theme.panel) {
-					Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) { GoldTake(st) { takeOpen = false } }
+					Column(Modifier.padding(horizontal = 12.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {	// (the header has no room for a Bank button)
+						GoldTake(st) { takeOpen = false }
+						if (st.bank != null) SmallButton("🏦 Bank: depots and accounts") { m.q(Op.BANK, BankAction.DEPOT, 0); takeOpen = false }
+					}
 				}
 			}
 		}
@@ -1310,9 +1320,12 @@ private fun ShopSheet(st: GameState, sh: ShopInfo) {
 		Modifier.fillMaxSize().verticalScroll(rememberScrollState(), enabled = m.radial == null),
 		verticalArrangement = Arrangement.spacedBy(6.dp),
 	) {
-		ShopHeader(sh)
+		ShopHeader(st, sh)
 		when (sh.kind) {
-			ShopInfo.Kind.DEPOT -> ShopDepot(st, sh, size, columns)
+			ShopInfo.Kind.DEPOT -> {
+				st.bank?.let { BankView(st, it) }
+				ShopDepot(st, sh, size, columns)
+			}
 			ShopInfo.Kind.SHOP, ShopInfo.Kind.LOOT -> ShopWares(st, sh, size, columns)
 			ShopInfo.Kind.SMITH -> {}	// SmithSheet
 		}
@@ -1322,7 +1335,8 @@ private fun ShopSheet(st: GameState, sh: ShopInfo) {
 
 // who you're dealing with, and what you can spend
 @Composable
-private fun ShopHeader(sh: ShopInfo) {
+private fun ShopHeader(st: GameState, sh: ShopInfo) {
+	val m = GameModel
 	Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
 		if (sh.sprite != 0) {
 			val shape = RoundedCornerShape(8.dp)
@@ -1344,6 +1358,11 @@ private fun ShopHeader(sh: ShopInfo) {
 					PanelText("${sh.pages.sum()} items stored", 13f, color = Theme.dim)
 				ShopInfo.Kind.SMITH -> {}
 			}
+		}
+		val b = st.bank
+		if (sh.kind == ShopInfo.Kind.DEPOT && b?.account != null) SmallButton("↕ Sort") {
+			m.q(Op.BANK, BankAction.SORT, b.cur)
+			m.showHint("↕ Depot sorted, each page by itself")
 		}
 	}
 }
@@ -1427,12 +1446,122 @@ private fun shopTake(st: GameState, sh: ShopInfo, i: Int) {
 	m.q(Op.SHOP, i, ShopAction.TAKE)
 }
 
+// -------- the bank
+
+/** Above the depot (mobile_ui.c bank_do): your characters, tap one to open its depot, and the
+ *  open one's account: deposit from and withdraw to the money you carry. */
+@Composable
+private fun BankView(st: GameState, b: Bank) {
+	val m = GameModel
+	Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+			SectionTitle("Characters", Modifier.weight(1f))
+			SmallButton("↻", enabled = !b.loading, modifier = Modifier.semantics { contentDescription = "Read the characters and balances again" }) {
+				m.q(Op.BANK, BankAction.REFRESH)
+			}
+		}
+		Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+			b.accounts.forEachIndexed { i, a -> BankChip(b, i, a) }
+		}
+		b.account?.let { a ->
+			if (a.oneWay) PanelText("⚠️ ${a.name} is out of your season: what you put here can't be taken back.", 12f, color = hex(0xffae5c))
+			BankMoney(st, b, a)
+		}
+	}
+}
+
+@Composable
+private fun BankChip(b: Bank, i: Int, a: Bank.Account) {
+	val m = GameModel
+	val shape = RoundedCornerShape(8.dp)
+	val on = i == b.cur
+	val going = i == b.going
+	Column(
+		Modifier
+			.alpha(if (going) 0.7f else 1f)
+			.background(if (on) hex(0x5b4d2a) else Theme.button, shape)
+			.border(1.dp, if (on || going) Theme.accent else Theme.line, shape)
+			.clickable { m.q(Op.BANK, BankAction.DEPOT, i); Haptics.tap() }
+			.padding(horizontal = 10.dp, vertical = 6.dp),
+		verticalArrangement = Arrangement.spacedBy(1.dp),
+	) {
+		PanelText(a.name + if (i == 0) " (you)" else "", 13f, weight = FontWeight.SemiBold, maxLines = 1)
+		PanelText(if (a.balance >= 0) "💰 " + Bank.coins(a.balance) else if (b.loading) "…" else "Balance not known", 10f,
+			color = if (on) Theme.text else Theme.dim, maxLines = 1, tabular = true)
+	}
+}
+
+@Composable
+private fun BankMoney(st: GameState, b: Bank, a: Bank.Account) {
+	val shape = RoundedCornerShape(9.dp)
+	val focus = LocalFocusManager.current
+	var g by remember { mutableStateOf(0) }
+	var s by remember { mutableStateOf(0) }
+	val amount = g * 100 + s
+	val button: @Composable (String, Int, Int, Boolean, Modifier) -> Unit = { label, what, v, ok, mod ->
+		BankButton(label, enabled = !b.busy && b.going < 0 && ok && v > 0, modifier = mod) {
+			GameModel.q(Op.BANK, what, b.cur, v)
+			g = 0; s = 0
+			focus.clearFocus()
+			Haptics.tap()
+		}
+	}
+	Column(
+		Modifier
+			.fillMaxWidth()
+			.background(hex(0x1d1a22), shape)
+			.border(1.dp, Theme.line.copy(alpha = 0.6f), shape)
+			.padding(8.dp),
+		verticalArrangement = Arrangement.spacedBy(8.dp),
+	) {
+		Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+				PanelText("${a.name}'s account", 11f, color = Theme.dim)
+				PanelText(if (a.balance >= 0) Bank.coins(a.balance) else "…", 15f, weight = FontWeight.SemiBold, tabular = true)
+			}
+			Column(verticalArrangement = Arrangement.spacedBy(1.dp), horizontalAlignment = Alignment.End) {
+				PanelText("With you", 11f, color = Theme.dim)
+				PanelText(Bank.coins(st.gold), 15f, weight = FontWeight.SemiBold, tabular = true)
+			}
+		}
+		Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+			GoldField(g, 7, 78, "Gold to move", Modifier.weight(1f)) { g = it }
+			PanelText("G", 13f, color = Theme.dim, weight = FontWeight.SemiBold)
+			GoldField(s, 9, 78, "Silver to move", Modifier.weight(1f)) { s = it }
+			PanelText("S", 13f, color = Theme.dim, weight = FontWeight.SemiBold)
+		}
+		Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			button("⬇ Deposit", BankAction.DEPOSIT, amount, amount <= st.gold, Modifier.weight(1f))
+			button("⬆ Withdraw", BankAction.WITHDRAW, amount, a.balance < 0 || amount <= a.balance, Modifier.weight(1f))
+		}
+		Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			button("Deposit all", BankAction.DEPOSIT, st.gold, true, Modifier.weight(1f))
+			button("Withdraw all", BankAction.WITHDRAW, max(0, a.balance), true, Modifier.weight(1f))
+		}
+	}
+}
+
+@Composable
+private fun BankButton(label: String, enabled: Boolean, modifier: Modifier, act: () -> Unit) {
+	val shape = RoundedCornerShape(8.dp)
+	Box(
+		modifier
+			.alpha(if (enabled) 1f else 0.45f)
+			.background(Theme.button, shape)
+			.border(1.dp, Theme.line, shape)
+			.clickable(enabled = enabled, onClick = act)
+			.padding(vertical = 7.dp),
+		contentAlignment = Alignment.Center,
+	) { PanelText(label, 13f, weight = FontWeight.SemiBold, maxLines = 1) }
+}
+
 // -------- depot
 
 @Composable
 private fun ShopDepot(st: GameState, sh: ShopInfo, size: Float, columns: Int) {
 	val m = GameModel
 	Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+		SectionTitle("Depot" + (st.bank?.account?.let { " — ${it.name}" } ?: ""))
 		// pages 1-8, with how many items each holds
 		FlexGrid(8, 4, 4.dp, 4.dp) { p ->
 			val on = p == sh.page

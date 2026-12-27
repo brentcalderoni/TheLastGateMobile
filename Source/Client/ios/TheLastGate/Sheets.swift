@@ -66,6 +66,7 @@ struct SheetHost: View {
 		switch s {
 		case .shop:
 			guard let sh = st.shopInfo else { return "Shop" }
+			if sh.kind == .depot && st.bank != nil { return "Bank — \(sh.name)" }
 			if !sh.name.isEmpty { return sh.name }
 			return sh.kind == .smith ? "Blacksmith" : sh.kind == .depot ? "Depot" : sh.kind == .loot ? "Loot" : "Shop"
 		case .bag: return "Bag"
@@ -214,9 +215,14 @@ struct BagSheet: View {
 				dockButton("🗑️") { confirmTrash(m) }.accessibilityLabel("Destroy item in hand")
 			}
 			dockButton("↕ Sort") { m.sayAloud("/sort") }
-			Button { takeOpen = true } label: { dockLabel("💰 Take", on: takeOpen) }
+			Button { takeOpen = true } label: { dockLabel("💰 Gold", on: takeOpen) }
 				.popover(isPresented: $takeOpen) {
-					GoldTake(purse: st.gold, holding: st.citem != 0) { takeOpen = false }
+					VStack(alignment: .leading, spacing: 10) {	// (the header has no room for a Bank button)
+						GoldTake(purse: st.gold, holding: st.citem != 0) { takeOpen = false }
+						if st.bank != nil {
+							SmallButton(label: "🏦 Bank: depots and accounts") { m.q(.bank, BankAction.depot.rawValue, 0); takeOpen = false }
+						}
+					}
 						.environmentObject(m)
 						.padding(12)	// docked only on an iPad held sideways, where this is a popover
 				}
@@ -305,6 +311,14 @@ struct BagSheet: View {
 						Text("casino tokens").font(.system(size: 12)).foregroundColor(Theme.dim)
 						Spacer(minLength: 4)
 						SmallButton(label: "🎰 Casino") { m.toggleSheet(.casino) }
+					}
+					.padding(.top, 4)
+				}
+				if st.bank != nil {
+					HStack(spacing: 6) {
+						Text("Your characters' depots and money").font(.system(size: 12)).foregroundColor(Theme.dim)
+						Spacer(minLength: 4)
+						SmallButton(label: "🏦 Bank") { m.q(.bank, BankAction.depot.rawValue, 0) }	// works in a bank; a hint says so elsewhere
 					}
 					.padding(.top, 4)
 				}
@@ -1049,7 +1063,9 @@ struct ShopSheet: View {
 			VStack(alignment: .leading, spacing: 6) {
 				header
 				switch sh.kind {
-				case .depot: depot
+				case .depot:
+					if let b = st.bank { BankView(st: st, b: b) }
+					depot
 				case .shop, .loot: wares
 				case .smith: EmptyView()	// SmithSheet
 				}
@@ -1084,6 +1100,12 @@ struct ShopSheet: View {
 				}
 			}
 			Spacer(minLength: 0)
+			if sh.kind == .depot, let b = st.bank, b.account != nil {
+				SmallButton(label: "↕ Sort") {
+					m.q(.bank, BankAction.sort.rawValue, b.cur)
+					m.showHint("↕ Depot sorted, each page by itself")
+				}
+			}
 		}
 	}
 
@@ -1157,6 +1179,7 @@ struct ShopSheet: View {
 
 	private var depot: some View {
 		VStack(alignment: .leading, spacing: 6) {
+			SectionTitle(text: "Depot" + (st.bank?.account.map { " — \($0.name)" } ?? ""))
 			// pages 1-8, with how many items each holds
 			LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), spacing: 4) {
 				ForEach(0..<8, id: \.self) { p in
@@ -1261,6 +1284,121 @@ struct ShopSheet: View {
 		.padding(8)
 		.background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0x1d1a22)))
 		.overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.line.opacity(0.6)))
+	}
+}
+
+// MARK: - bank
+
+/// Above the depot (mobile_ui.c bank_do): your characters, tap one to open its depot, and the
+/// open one's account: deposit from and withdraw to the money you carry.
+struct BankView: View {
+	@EnvironmentObject var m: GameModel
+	let st: GameState
+	let b: Bank
+	@State private var g = 0
+	@State private var s = 0
+	@FocusState private var typing: Bool
+
+	private var amount: Int { g * 100 + s }
+	private var ready: Bool { !b.busy && b.going < 0 }
+
+	var body: some View {
+		VStack(alignment: .leading, spacing: 6) {
+			HStack(spacing: 8) {
+				SectionTitle(text: "Characters")
+				SmallButton(label: "↻", enabled: !b.loading) { m.q(.bank, BankAction.refresh.rawValue) }
+					.accessibilityLabel("Read the characters and balances again")
+			}
+			ScrollView(.horizontal, showsIndicators: false) {
+				HStack(spacing: 5) {
+					ForEach(Array(b.accounts.enumerated()), id: \.offset) { i, a in chip(i, a) }
+				}
+				.padding(.vertical, 1)
+			}
+			if let a = b.account {
+				if a.oneWay {
+					Text("⚠️ \(a.name) is out of your season: what you put here can't be taken back.")
+						.font(.system(size: 12)).foregroundColor(Color(hex: 0xffae5c))
+				}
+				money(a)
+			}
+		}
+	}
+
+	private func chip(_ i: Int, _ a: Bank.Account) -> some View {
+		let on = i == b.cur, going = i == b.going
+		return Button { m.q(.bank, BankAction.depot.rawValue, i); Haptics.tap() } label: {
+			VStack(alignment: .leading, spacing: 1) {
+				Text(a.name + (i == 0 ? " (you)" : "")).font(.system(size: 13, weight: .semibold))
+				Text(a.balance >= 0 ? "💰 " + Bank.coins(a.balance) : b.loading ? "…" : "Balance not known")
+					.font(.system(size: 10).monospacedDigit()).foregroundColor(on ? Theme.text : Theme.dim)
+			}
+			.lineLimit(1)
+			.padding(.horizontal, 10).padding(.vertical, 6)
+			.background(RoundedRectangle(cornerRadius: 8).fill(on ? Color(hex: 0x5b4d2a) : Theme.button))
+			.overlay(RoundedRectangle(cornerRadius: 8).stroke(on || going ? Theme.accent : Theme.line))
+			.opacity(going ? 0.7 : 1)
+		}
+	}
+
+	private func money(_ a: Bank.Account) -> some View {
+		VStack(alignment: .leading, spacing: 8) {
+			HStack(alignment: .top) {
+				VStack(alignment: .leading, spacing: 1) {
+					Text("\(a.name)'s account").font(.system(size: 11)).foregroundColor(Theme.dim)
+					Text(a.balance >= 0 ? Bank.coins(a.balance) : "…").font(.system(size: 15, weight: .semibold).monospacedDigit())
+				}
+				Spacer(minLength: 6)
+				VStack(alignment: .trailing, spacing: 1) {
+					Text("With you").font(.system(size: 11)).foregroundColor(Theme.dim)
+					Text(Bank.coins(st.gold)).font(.system(size: 15, weight: .semibold).monospacedDigit())
+				}
+			}
+			HStack(spacing: 6) {
+				field($g, digits: 7, label: "Gold to move")
+				Text("G").font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.dim)
+				field($s, digits: 9, label: "Silver to move")
+				Text("S").font(.system(size: 13, weight: .semibold)).foregroundColor(Theme.dim)
+			}
+			LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible())], spacing: 6) {
+				button("⬇ Deposit", .deposit, amount, amount <= st.gold)
+				button("⬆ Withdraw", .withdraw, amount, a.balance < 0 || amount <= a.balance)
+				button("Deposit all", .deposit, st.gold, true)
+				button("Withdraw all", .withdraw, max(0, a.balance), true)
+			}
+		}
+		.padding(8)
+		.background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0x1d1a22)))
+		.overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.line.opacity(0.6)))
+	}
+
+	private func button(_ label: String, _ what: BankAction, _ v: Int, _ ok: Bool) -> some View {
+		let enabled = ready && ok && v > 0
+		return Button {
+			m.q(.bank, what.rawValue, b.cur, v)
+			g = 0; s = 0; typing = false
+			Haptics.tap()
+		} label: {
+			Text(label).font(.system(size: 13, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+				.frame(maxWidth: .infinity).padding(.vertical, 7)
+				.background(RoundedRectangle(cornerRadius: 8).fill(Theme.button))
+				.overlay(RoundedRectangle(cornerRadius: 8).stroke(Theme.line))
+		}
+		.disabled(!enabled)
+		.opacity(enabled ? 1 : 0.45)
+	}
+
+	private func field(_ value: Binding<Int>, digits: Int, label: String) -> some View {
+		TextField("0", text: Binding(get: { value.wrappedValue > 0 ? "\(value.wrappedValue)" : "" },
+					     set: { value.wrappedValue = Int($0.filter(\.isNumber).prefix(digits)) ?? 0 }))
+			.focused($typing)
+			.keyboardType(.numberPad).multilineTextAlignment(.trailing)
+			.font(.system(size: 14).monospacedDigit()).foregroundColor(Theme.text)
+			.frame(maxWidth: .infinity)
+			.padding(.horizontal, 6).padding(.vertical, 6)
+			.background(RoundedRectangle(cornerRadius: 7).fill(Theme.field))
+			.overlay(RoundedRectangle(cornerRadius: 7).stroke(Theme.line))
+			.accessibilityLabel(label)
 	}
 }
 
