@@ -222,21 +222,16 @@ fun GameView() {
 					// the ⋯ menu takes the chat's place while it's open
 					VitalsAndChat(st, chat = m.sheet == null && !m.drawerOpen)
 					ChipsView(st)
+					if (st.dialog && !m.landscape) CloseWindow(Modifier.align(Alignment.CenterHorizontally))
 				}
 			}
 
-			if (st.dialog) {
+			if (st.dialog && m.wide) {
 				// a tablet held sideways: the vitals are top middle
-				Box(safeArea.padding(top = if (m.wide) WIDE_BELOW_VITALS.dp else 8.dp), contentAlignment = Alignment.TopCenter) {
-					Text(
-						"✕ Close window", fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-						modifier = Modifier
-							.background(Theme.button, CircleShape)
-							.border(1.dp, Theme.line, CircleShape)
-							.clickable { m.q(Op.KEY, 27) }
-							.padding(horizontal = 14.dp, vertical = 8.dp),
-					)
-				}
+				Box(safeArea.padding(top = WIDE_BELOW_VITALS.dp), contentAlignment = Alignment.TopCenter) { CloseWindow() }
+			} else if (st.dialog && m.landscape) {
+				// between the vitals and the chat
+				Box(safeArea.padding(top = 8.dp, start = 212.dp)) { CloseWindow() }
 			}
 
 			ActionButtons(st)
@@ -591,6 +586,19 @@ private fun putInBag() {
 
 // ---------------------------------------------------------------- the last chat lines
 
+/** closes the open game window */
+@Composable
+private fun CloseWindow(modifier: Modifier = Modifier) {
+	Text(
+		"✕ Close window", fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+		modifier = modifier
+			.background(Theme.button, CircleShape)
+			.border(1.dp, Theme.line, CircleShape)
+			.clickable { GameModel.q(Op.KEY, 27) }
+			.padding(horizontal = 14.dp, vertical = 8.dp),
+	)
+}
+
 /** the newest chat lines, without what the item card or a notice popup shows */
 private fun GameModel.lastChat(count: Int): List<LogLine> =
 	log.filter { it.id !in cardLines && !it.notice && it.id !in quietLines }.takeLast(count)
@@ -601,7 +609,7 @@ private fun GameModel.lastChat(count: Int): List<LogLine> =
 @Composable
 private fun VitalsAndChat(st: GameState, chat: Boolean) {
 	val m = GameModel
-	val maxWidth = if (m.landscape) 320.dp else 520.dp
+	val maxWidth = if (m.landscape) 300.dp else 520.dp
 	val maxHeight = if (m.landscape) max(56, m.screenSize.height - 315).dp else Dp.Infinity
 	Layout(
 		content = {

@@ -632,7 +632,9 @@
 	#mui.narrow:has(.minimap:not(.hidden)) .toasts { left: calc(var(--pad) + 20.6rem); bottom: calc(var(--above-bar, 8rem) + .4rem); }
 }
 @media (orientation: landscape) and (max-height: 420px) { #mui.narrow .toasts div:nth-last-child(n+3) { display: none; } }	/* a small phone held sideways: room for two */
+/* under the chips; held sideways between the vitals and the chat */
 #mui.narrow .closewin { top: var(--below-hud, 22rem); }
+@media (orientation: landscape) { #mui.narrow .closewin { top: var(--padt); left: var(--right-of-hud, 24rem); transform: none; } }
 #mui.narrow .spellbar { padding-left: .5rem; }
 #mui.narrow .spellbar .sb { grid-auto-rows: 4.4rem; }
 #mui.narrow .spellbar .sb > button { font-size: 1.15rem; }

@@ -62,6 +62,16 @@ struct RootView: View {
 struct GameView: View {
 	@EnvironmentObject var m: GameModel
 
+	/// closes the open game window
+	private var closeWindow: some View {
+		Button { m.q(.key, 27) } label: {
+			Text("✕ Close window").font(.system(size: 14, weight: .semibold))
+				.padding(.horizontal, 14).padding(.vertical, 8)
+				.background(Capsule().fill(Theme.button))
+				.overlay(Capsule().stroke(Theme.line))
+		}
+	}
+
 	var body: some View {
 		ZStack {
 			TouchSurface().ignoresSafeArea()
@@ -78,20 +88,20 @@ struct GameView: View {
 						}
 						.fixedSize(horizontal: false, vertical: true)	// the chat as tall as the vitals
 						ChipsView(st: st)
+						if st.dialog && !m.landscape { closeWindow.frame(maxWidth: .infinity) }
 					}
 					.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
 					.padding(8)
 				}
 
-				if st.dialog {
-					Button { m.q(.key, 27) } label: {
-						Text("✕ Close window").font(.system(size: 14, weight: .semibold))
-							.padding(.horizontal, 14).padding(.vertical, 8)
-							.background(Capsule().fill(Theme.button))
-							.overlay(Capsule().stroke(Theme.line))
-					}
-					.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-					.padding(.top, m.wide ? WideHUD.belowVitals : 8)	// iPad sideways: the vitals are top middle
+				if st.dialog && m.wide {
+					closeWindow
+						.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+						.padding(.top, WideHUD.belowVitals)	// iPad sideways: the vitals are top middle
+				} else if st.dialog && m.landscape {
+					closeWindow
+						.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+						.padding(.top, 8).padding(.leading, 212)	// between the vitals and the chat
 				}
 
 				ActionButtons(st: st)
@@ -483,7 +493,7 @@ struct CornerChat: View {
 
 	var body: some View {
 		// in landscape it ends above the action buttons, which reach higher there
-		let width: CGFloat = m.landscape ? 320 : 520
+		let width: CGFloat = m.landscape ? 300 : 520
 		let height: CGFloat = m.landscape ? max(56, m.screenSize.height - 315) : .infinity
 		Color.clear
 			.frame(maxWidth: width, maxHeight: height)
