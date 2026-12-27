@@ -158,7 +158,7 @@ void *conv_load(int nr,int *xs,int *ys)
 	int len,n,size;
 	unsigned short *ptr;
 
-	if (nr>=40000 || gfx[nr].xs==0)	return NULL;
+	if (nr<0 || nr>=40000 || gfx[nr].xs==0)	return NULL;
 
 	if (gfx[nr].xs<0 || gfx[nr].xs>1000 || gfx[nr].ys<0 || gfx[nr].ys>1000) {
 		dd_deinit();

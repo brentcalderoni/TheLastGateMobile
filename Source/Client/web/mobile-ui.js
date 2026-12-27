@@ -1057,6 +1057,7 @@
 
 		// the corner of a small window: a tap anywhere on it opens the chat
 		box.addEventListener('click', function (e) { if (narrow && !talk) { e.stopPropagation(); setTalk(true); } }, true);
+		wheelSideways($('.chat-tabs'));
 		$('.chat-tabs').addEventListener('click', function (e) {
 			var x = e.target.closest('[data-x]');
 			if (x) { closeDM(x.dataset.x); return; }
@@ -1123,6 +1124,19 @@
 			t = '<span class="nm" data-who="' + m[1] + '" title="Talk to ' + m[1] + '">' + m[1] + '</span>' + t.slice(m[1].length);
 		return '<div class="' + (l.kind ? 'nt' : '') + '" style="color:' + (COLORS[l.font] || COLORS[1]) + '">' + t + '</div>';
 	}
+	// A strip that scrolls only sideways (the chat tabs): a mouse wheel turns up / down only, so over
+	// the strip up / down moves it left / right. A touchpad's own sideways swipe is left as it is.
+	function wheelSideways(el) {
+		el.addEventListener('wheel', function (e) {
+			if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+			var room = el.scrollWidth - el.clientWidth;
+			if (room <= 0) return;
+			var d = e.deltaMode === 1 ? e.deltaY * 40 : e.deltaMode === 2 ? e.deltaY * el.clientWidth : e.deltaY;
+			e.preventDefault();
+			el.scrollLeft = Math.max(0, Math.min(room, el.scrollLeft + d));
+		}, { passive: false });
+	}
+
 	function shownIn(l, tab) { return !quiet[l.id] && (tab === 'all' || l.chan === tab); }
 
 	function renderTabs() {

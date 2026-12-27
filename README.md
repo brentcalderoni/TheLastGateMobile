@@ -98,12 +98,11 @@ The map fills the screen and everything else sits around its edges:
 | --- | --- |
 | Top left | **Vitals**: your name and rank, HP / End / Mana, a bar toward your next rank, weapon value (WV), armor value (AV) and the exp you still need. Your buffs appear below, each in a ring that runs down as it wears off. |
 | Below the vitals | Your **spell target** (✕ clears it) and the **item in your hand**. |
-| Top middle | The last **chat lines**. Tap them to open Chat. |
-| Top right | **☰** opens the menu (right): 🎒 Bag · 📜 Character · 💬 Chat · 🗺️ Map · ⚔️ Fightback · 🔮 Ignore spells · ⚙️ Settings · ✕ Close the game's window. |
+| Top right | The **chat box**, as tall as the vitals: the newest lines. Tap it to open Chat. The **⋯** in its corner opens the menu in its place: 🎒 Bag · 📜 Character · 💬 Chat · 🗺️ Map · ⚔️ Fightback · 🔮 Ignore spells · ⚙️ Settings. |
 | Right edge | The **Select**, **Use** and **Attack** buttons. |
 | Bottom | The **spell bar**, with the respell macros in its last column. |
 
-Messages from the server (level ups, quest messages) pop up briefly under the chat, and the exp you
+Messages from the server (level ups, quest messages) pop up briefly above the spell bar, and the exp you
 earn floats up over your head.
 
 ### Moving and acting
@@ -220,7 +219,7 @@ interface moves into the corners. The desktop app below shows the same layout:
 
 * **Top left**: the backpack and gear are always out. Tap a box's title to fold it away.
 * **Top middle**: vitals.
-* **Top right**: buttons for each panel instead of ☰, with eight lines of chat below them.
+* **Top right**: buttons for each panel instead of the ⋯ menu, with eight lines of chat below them.
 * **Bottom left**: a live minimap.
 * **Bottom right**: the action buttons and a two-row spell bar.
 

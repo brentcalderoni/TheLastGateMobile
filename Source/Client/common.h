@@ -170,7 +170,7 @@ struct cmap {
 	unsigned short x,y;				// position
 
 	// for background
-	short int ba_sprite;			// background image
+	unsigned short ba_sprite;		// background image (sprite numbers go past 32767)
 	unsigned char light;
 	unsigned int flags;
 	unsigned int flags2;
@@ -189,7 +189,7 @@ struct cmap {
 	unsigned char ch_fontcolor;		// overhead text font color. 1 = red, 0 = yellow, green/blue same as server
 
 	// for item
-	short int it_sprite;			// basic sprite of item
+	unsigned short it_sprite;		// basic sprite of item
 	unsigned char it_status;		// for items with animation (burning torches etc)
 
 	// for local computation -- client only:
@@ -253,7 +253,7 @@ struct cplayer {
 	char worn_s[20];   // Stack size
 
 	// spells ready
-	short spell[MAXBUFFS];
+	unsigned short spell[MAXBUFFS];
 	char active[MAXBUFFS];
 
 	int armor;

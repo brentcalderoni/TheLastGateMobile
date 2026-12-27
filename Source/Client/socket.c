@@ -986,7 +986,7 @@ void sv_setchar_spell(unsigned char *buf)
 
 	n=*(unsigned int*)(buf+1);
 	if (n<0 || n>(MAXBUFFS-1)) xlog(0,"Invalid setchar spell");
-	pl.spell[n]=*(short int*)(buf+5);
+	pl.spell[n]=*(unsigned short*)(buf+5);
 	pl.active[n]=*(short int*)(buf+7);
 }
 

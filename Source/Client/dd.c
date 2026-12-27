@@ -1985,7 +1985,7 @@ void copysprite(int nr,int effect,int xpos,int ypos,int xoff,int yoff)
 {
 	unsigned int x,y,xs,ys,n,rx,ry;
 
-	if (nr==0) return;
+	if (nr<=0 || nr>=MAXSPRITE) return;
 
         // image loaded?
 	if (!sprtab[nr].image) dd_load_sprite(nr);
