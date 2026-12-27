@@ -163,6 +163,8 @@ there's room). Tap it to close. The card also offers what's rarer to do with tha
 * Gear: **📌 Spell button**.
 * Shop wares: **🪙 Buy**, **🔟 Buy ten**; loot: **✋ Take**; depot: **✋ Take**; your backpack beside a
   shop: **💰 Sell** / **🏦 Store**.
+* Selling a lot at once: in a shop, press **✓** beside *Backpack*, tap everything you want to sell, then **💰 Sell**.
+  The items go one by one; what the shopkeeper won't buy goes back to its slot. **⏹ Stop** ends it early.
 * Holding an item and knowing Identify: **🔮 Identify** casts it on the held item and shows the result.
 
 ### Character

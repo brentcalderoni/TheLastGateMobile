@@ -32,7 +32,7 @@
 		  BUTTON: 11, MODE: 12, UNTARGET: 13, ATTRINFO: 14, KEY: 15, SHOP: 16, DEPOT: 17, DEPOTPAGE: 18, QSHOP: 19,
 		  SHOPCLOSE: 20, NOTE: 21, PENTS: 22, XUSE: 23, WPS: 24, WPSCLOSE: 25, SELECTGC: 26, PENT: 27,
 		  QUESTS: 28, MAPLOCK: 29, META: 30, LOOKCHAR: 31, SMITH: 32, SMITHPUT: 33, POLES: 34,
-		  TREE: 35, TREEDO: 36 };
+		  TREE: 35, TREEDO: 36, BULKSELL: 37 };
 	// A_TREEDO: on a skill tree node (the game window's left click, right click, Shift + left click)
 	var TRA = { ALLOCATE: 0, DESCRIBE: 1, DEALLOCATE: 2 };
 	// A_SMITH: on a blacksmith slot or button
@@ -1990,6 +1990,15 @@
 			case 'bgforget': bgForget(); break;
 			case 'dpage': q(A.DEPOTPAGE, v); break;
 			case 'sell': q(A.SHOP, 0, 0); break;
+			case 'pick':
+				if (!picking() && st.citem) { hint('Put away what you hold first'); break; }
+				pickOn = !picking(); picks = {}; renderAll(); break;
+			case 'bulksell':
+				var bits = [0, 0];	// one bit a slot: 0-29 and 30-59
+				picked().forEach(function (i) { bits[i < 30 ? 0 : 1] |= 1 << (i % 30); });
+				if (bits[0] || bits[1]) q(A.BULKSELL, bits[0], bits[1]);
+				pickOn = false; picks = {}; soon(); renderAll(); break;
+			case 'bulkstop': q(A.BULKSELL, 0, 0); break;
 			case 'smith': q(A.SMITH, v, SMA.PUT); break;
 			case 'smithhelp': cfg.smithHelp = !cfg.smithHelp; store('smithHelp', cfg.smithHelp); renderAll(); break;
 			case 'wps': if (b.dataset.known === '1') q(A.WPS, v, 0); else hint('Find and use this waypoint in the world first'); break;
@@ -2029,6 +2038,22 @@
 
 	function setVolume() { if (M._sound_set_volume) M._sound_set_volume(cfg.volume); }
 
+	// The bulk sale (mobile_ui.c bulksell_start): the ✓ beside the shop's backpack, tick items, Sell. st.bulk is
+	// [running, items done with, items to sell]
+	var pickShop = '', pickOn = false, picks = {};	// the shop's name; ticking items; the ticked backpack slots, and the sprite each held then
+	// Stronghold points too (the Tactician takes his wares back); the other points shops buy nothing
+	function canBulk() { return !!st && !!st.shp && st.shp.kind === 1 && st.shp.cur <= 1; }
+	function selling() { return !!st && !!st.shp && st.shp.kind === 1 && !!st.bulk && !!st.bulk[0]; }
+	function picking() { return pickOn && canBulk() && !selling() && !st.citem; }
+	// the ticked slots that still hold what was ticked
+	function picked() { return Object.keys(picks).map(Number).filter(function (i) { return st.inv[i] && st.inv[i][0] === picks[i]; }); }
+	function bulkBar() {
+		if (selling()) return '<div class="row sellheld bulkbar"><span>Selling ' + Math.min(st.bulk[1] + 1, st.bulk[2]) + ' of ' + st.bulk[2] + '…</span><span class="grow"></span>' + btn('⏹ Stop', 'bulkstop') + '</div>';
+		if (!picking()) return '';
+		var n = picked().length;
+		return '<div class="row sellheld bulkbar"><span' + (n ? '' : ' class="dim"') + '>' + n + ' selected</span><span class="grow"></span>' + btn('💰 Sell', 'bulksell', null, { pri: true, dis: !n }) + '</div>';
+	}
+
 	// one press on an item slot. kind: tap, alt (look), more (take in hand / use the held item on it)
 	function slotPress(kind, what, i) {
 		var holding = !!st.citem, sh = st.shp;
@@ -2048,6 +2073,7 @@
 			var x = sh.items[i];
 			if (!x || !x[0]) return;
 			if (kind === 'alt') { lookItem(x[0], { kind: 'ware', i: i }, function () { q(A.SHOP, i, 1); }); return; }
+			if (selling()) { hint('Selling: wait until it\'s done, or stop it'); return; }
 			if (kind === 'more' && sh.kind === 1 && sh.cur === 0 && x[1] > 0 && !holding) { q(A.SHOP, i, 2); return; }
 			if (sh.kind === 1 && holding) { hint('Sell or put away what you hold first'); return; }
 			q(A.SHOP, i, 0);
@@ -2064,7 +2090,13 @@
 			else if (sm[0]) q(A.SMITH, i, SMA.TAKEBACK);		// back into the backpack
 		} else if (what === 'sinv' && sh) {
 			var s = st.inv[i];
-			if (!s) return;
+			if (!s || selling()) return;
+			if (picking() && kind !== 'alt') {
+				if (!s[0]) return;
+				if (picks[i] === s[0]) delete picks[i]; else picks[i] = s[0];
+				renderAll();
+				return;
+			}
 			if (kind === 'alt') { if (s[0]) lookItem(s[0], { kind: 'sinv', i: i }, function () { q(A.INV, i, IA.LOOK); }); return; }
 			if (kind === 'more') { if (s[0]) q(A.INV, i, holding ? IA.USE : IA.TAKE); return; }
 			if (holding) q(A.INV, i, IA.TAKE);
@@ -2077,7 +2109,7 @@
 
 	function tile(spr, o) {
 		o = o || {};
-		var h = '<div class="slot' + (spr ? ' full' : '') + (o.locked ? ' locked' : '') + (o.blocked ? ' blocked' : '') + '" data-slot="' + o.what + '" data-i="' + o.i + '"' +
+		var h = '<div class="slot' + (spr ? ' full' : '') + (o.locked ? ' locked' : '') + (o.blocked ? ' blocked' : '') + (o.picked ? ' picked' : '') + '" data-slot="' + o.what + '" data-i="' + o.i + '"' +
 			(o.style ? ' style="' + o.style + '"' : '') + (o.title ? ' title="' + esc(o.title) + '"' : '') + '>';
 		if (spr) {
 			h += img(spr);
@@ -2566,7 +2598,7 @@
 			h += sec(st.citem ? 'Click a slot to put away what you hold' : 'Click to take · right click to look');
 			h += '<div class="inv">' + sh.items.map(function (x, i) { return tile(x[0], { what: 'depot', i: i, stack: x[1], flags: x[2], cat: x[3] }); }).join('') + '</div>';
 		} else {
-			if (sh.kind === 1 && st.citem) {
+			if (sh.kind === 1 && st.citem && !selling()) {
 				h += '<div class="row sellheld">' + img(st.citem) + (sh.sell > 0 ? '<span>Sell for <b class="acc">' + priceText(sh, sh.sell) + '</b></span>' : '<span class="dim">The shop won\'t pay for this</span>') +
 					'<span class="grow"></span>' + btn('💰 Sell', 'sell', null, { pri: true, dis: !(sh.sell > 0) }) + '</div>';
 			}
@@ -2579,8 +2611,11 @@
 			}).join('') + '</div>';
 		}
 		if (sh.kind !== 2) {
-			h += sec(st.citem ? 'Backpack — click a slot to put down what you hold' : sh.kind === 3 ? 'Backpack — click to put away · right click to look' : 'Backpack — click to see the price · right click to look (sell from there)');
-			h += '<div class="inv">' + st.inv.map(function (it, i) { return tile(it[0], { what: 'sinv', i: i, stack: it[1], locked: it[2] }); }).join('') + '</div>';
+			var pk = picking();
+			h += sec(selling() ? 'Backpack' : pk ? 'Backpack — click what you want to sell · right click to look' : st.citem ? 'Backpack — click a slot to put down what you hold' : sh.kind === 3 ? 'Backpack — click to put away · right click to look' : 'Backpack — click to see the price · right click to look (sell from there)',
+				canBulk() && !selling() ? btn('✓', 'pick', null, { on: pk, pri: pk, title: 'Select items to sell' }) : '');
+			h += bulkBar();
+			h += '<div class="inv">' + st.inv.map(function (it, i) { return tile(it[0], { what: 'sinv', i: i, stack: it[1], locked: it[2], picked: pk && it[0] && picks[i] === it[0] }); }).join('') + '</div>';
 		}
 		return h;
 	}
@@ -3235,6 +3270,8 @@
 		// a shop, grave or depot, a notice or the waypoints opened (or the game closed them)
 		var shopOpen = !!st.shp, noteOpen = !!st.note, wpsOpen = !!st.wps, treeOpen = !!st.tree, now = [];
 		if (shopOpen && !shopWas) now.push('shop');
+		var shopName = shopOpen ? st.shp.name : '';
+		if (shopName !== pickShop) { pickShop = shopName; pickOn = false; picks = {}; }	// another shop, or closed
 		if (wpsOpen && !wpsWas) now.push('wps');
 		if (treeOpen && !treeWas) now.push('tree');
 		// a casino game started (from the panel or typed in the chat): its table

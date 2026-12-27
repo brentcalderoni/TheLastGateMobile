@@ -1355,7 +1355,7 @@ private fun ShopWares(st: GameState, sh: ShopInfo, size: Float, columns: Int) {
 	val m = GameModel
 	val list = sh.items.withIndex().filter { (it.value.getOrNull(0) ?: 0) != 0 }
 	Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-		if (sh.kind == ShopInfo.Kind.SHOP && st.citem != 0) {
+		if (sh.kind == ShopInfo.Kind.SHOP && st.citem != 0 && !st.bulkSell.on) {
 			ShopSellHeld(st, sh)
 		}
 		SectionTitle(if (sh.kind == ShopInfo.Kind.LOOT) "Loot" else "For sale — tap to buy, hold to look")
@@ -1416,6 +1416,10 @@ private fun ShopSellHeld(st: GameState, sh: ShopInfo) {
 
 private fun shopTake(st: GameState, sh: ShopInfo, i: Int) {
 	val m = GameModel
+	if (sh.kind == ShopInfo.Kind.SHOP && st.bulkSell.on) {
+		m.showHint("Selling: wait until it's done, or stop it")
+		return
+	}
 	if (sh.kind == ShopInfo.Kind.SHOP && st.citem != 0) {
 		m.showHint("Sell or put away what you hold first")
 		return
@@ -1466,9 +1470,33 @@ private fun ShopDepot(st: GameState, sh: ShopInfo, size: Float, columns: Int) {
 @Composable
 private fun ShopBackpack(st: GameState, sh: ShopInfo, size: Float, columns: Int) {
 	val m = GameModel
+	var pickOn by remember(sh.name) { mutableStateOf(false) }	// ticking items for a bulk sale
+	var picks by remember(sh.name) { mutableStateOf(mapOf<Int, Int>()) }	// the ticked backpack slots, and the sprite each held then
+	// the bulk sale: Stronghold points too (the Tactician takes his wares back); the other points shops buy nothing
+	val canBulk = sh.kind == ShopInfo.Kind.SHOP && sh.cur <= 1
+	val selling = sh.kind == ShopInfo.Kind.SHOP && st.bulkSell.on
+	val picking = pickOn && canBulk && !selling && st.citem == 0
 	Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-		SectionTitle(if (st.citem != 0) "Backpack — tap a slot to put down what you hold"
-			else if (sh.kind == ShopInfo.Kind.DEPOT) "Backpack — tap to put away, hold to look" else "Backpack — tap to see the price, hold to look (sell from there)")
+		Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+			SectionTitle(if (selling) "Backpack"
+				else if (picking) "Backpack — tap what you want to sell, hold to look"
+				else if (st.citem != 0) "Backpack — tap a slot to put down what you hold"
+				else if (sh.kind == ShopInfo.Kind.DEPOT) "Backpack — tap to put away, hold to look" else "Backpack — tap to see the price, hold to look (sell from there)",
+				Modifier.weight(1f))
+			if (canBulk && !selling) SmallButton("✓", primary = picking) {
+				if (!picking && st.citem != 0) m.showHint("Put away what you hold first")
+				else {
+					pickOn = !picking; picks = emptyMap()
+					Haptics.tap()
+				}
+			}
+		}
+		if (selling || picking) {
+			// the ticked slots that still hold what was ticked
+			ShopBulkBar(st, selling, picks.filter { (i, sprite) -> (st.inv.getOrNull(i)?.getOrNull(0) ?: 0) == sprite }.keys) {
+				pickOn = false; picks = emptyMap()
+			}
+		}
 		FixedGrid(st.inv.size, columns, size.dp) { i ->
 			val it = st.inv[i]
 			val sprite = it.getOrNull(0) ?: 0
@@ -1477,15 +1505,58 @@ private fun ShopBackpack(st: GameState, sh: ShopInfo, size: Float, columns: Int)
 			ItemTile(sprite, size, stack = it.getOrNull(1) ?: 0, locked = (it.getOrNull(2) ?: 0) != 0,
 				// hold: the look card (Sell / Store on it), then pick it up (in hand: use the held item on it)
 				modifier = Modifier.itemPress(
-					enabled = full || holding,
+					enabled = (full || holding) && !selling,
 					tap = {
-						if (holding) m.q(Op.INV, i, ItemAction.TAKE)	// put it (back) here
+						if (picking) { picks = if (picks[i] == sprite) picks - i else picks + (i to sprite); Haptics.tap() }
+						else if (holding) m.q(Op.INV, i, ItemAction.TAKE)	// put it (back) here
 						else if (sh.kind == ShopInfo.Kind.DEPOT) m.q(Op.QSHOP, i)	// straight into the depot
 						else m.q(Op.INV, i, ItemAction.TAKE)	// in hand: the shop names its price
 					},
 					half = if (full) ({ m.lookItem(sprite, ItemSource.ShopInv(i)) { m.q(Op.INV, i, ItemAction.LOOK) } }) else null,
-					full = if (full) ({ m.q(Op.INV, i, if (holding) ItemAction.USE else ItemAction.TAKE) }) else null,
+					full = if (full && !picking) ({ m.q(Op.INV, i, if (holding) ItemAction.USE else ItemAction.TAKE) }) else null,
 				))
+			if (picking && full && picks[i] == sprite) ShopTick(size)
+		}
+	}
+}
+
+// a ticked item
+@Composable
+private fun ShopTick(size: Float) {
+	val shape = RoundedCornerShape(7.dp)
+	Box(Modifier.size(size.dp).background(Theme.accent.copy(alpha = 0.18f), shape).border(2.dp, Theme.accent, shape)) {
+		Box(Modifier.align(Alignment.TopEnd).padding(2.dp).size(16.dp).background(Theme.accent, CircleShape), contentAlignment = Alignment.Center) {
+			PanelText("✓", 11f, weight = FontWeight.Bold, color = Color.Black)
+		}
+	}
+}
+
+// how many are ticked and Sell; while it sells, how far it is and Stop
+@Composable
+private fun ShopBulkBar(st: GameState, selling: Boolean, picked: Set<Int>, done: () -> Unit) {
+	val m = GameModel
+	val shape = RoundedCornerShape(9.dp)
+	Row(
+		Modifier
+			.fillMaxWidth()
+			.background(hex(0x1d1a22), shape)
+			.border(1.dp, Theme.line.copy(alpha = 0.6f), shape)
+			.padding(8.dp),
+		horizontalArrangement = Arrangement.spacedBy(8.dp),
+		verticalAlignment = Alignment.CenterVertically,
+	) {
+		if (selling) {
+			PanelText("Selling ${min(st.bulkSell.done + 1, st.bulkSell.total)} of ${st.bulkSell.total}…", 13f, modifier = Modifier.weight(1f))
+			SmallButton("⏹ Stop") { m.q(Op.BULK_SELL, 0, 0) }
+		} else {
+			PanelText("${picked.size} selected", 13f, color = if (picked.isEmpty()) Theme.dim else Theme.text, modifier = Modifier.weight(1f))
+			SmallButton("💰 Sell", primary = true, enabled = picked.isNotEmpty()) {
+				// one bit a slot: 0-29 and 30-59
+				m.q(Op.BULK_SELL, picked.filter { it < 30 }.fold(0) { a, i -> a or (1 shl i) },
+					picked.filter { it >= 30 }.fold(0) { a, i -> a or (1 shl (i - 30)) })
+				done()
+				Haptics.tap()
+			}
 		}
 	}
 }

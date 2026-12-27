@@ -13,7 +13,7 @@ import UIKit
 enum Op: Int32 {
 	case map = 1, inv, worn, gold, trash, gearswap, stat, update, skill, xbutton, button, mode, untarget, attrinfo, key
 	case shop, depot, depotPage, qshop, shopClose, note, pents, xuse, wps, wpsClose, selectGC, pent, quests, mapLock, meta, lookChar
-	case smith, smithPut, poles, tree, treeDo
+	case smith, smithPut, poles, tree, treeDo, bulkSell
 }
 
 // A_TREEDO: on a skill tree node (the game window's left click, right click, Shift + left click)
@@ -454,6 +454,8 @@ struct GameState {
 	var buffGearSets = ""	// the two sets' sprites, for the app to keep ("" none known)
 	// the poles and shrines (ui_poles), the same way
 	var poleState = 0, poleSeq = 0
+	/// the bulk sale (mobile_ui.c bulksell_start): running, items done with, items to sell
+	var bulkSell: (on: Bool, done: Int, total: Int) = (false, 0, 0)
 	var bsPoints = 0, contractPoints = 0	// Black Stronghold points, contract (Osiris) points
 	var shrine = false	// facing the gods' shrine: bag items can be donated
 	// /fightback and /spellignore: 1 on, 0 off, -1 not known yet (read from the server's replies)
@@ -506,6 +508,7 @@ struct GameState {
 		if o["bgear"] != nil { buffGear = ints(o["bgear"]) }
 		buffGearSets = str(o["bgear_sets"])
 		let ps = ints(o["poles"]); poleState = ps[safe: 0] ?? 0; poleSeq = ps[safe: 1] ?? 0
+		let bs = ints(o["bulk"]); if bs.count == 3 { bulkSell = (bs[0] != 0, bs[1], bs[2]) }
 		let bo = ints(o["bsos"]); bsPoints = bo[safe: 0] ?? 0; contractPoints = bo[safe: 1] ?? 0
 		rank = str(o["rank"]); rankSprite = int(o["rank_spr"]); rankNext = int(o["rank_next"])
 		rankFrom = int(o["rank_from"]); rankTo = int(o["rank_to"])

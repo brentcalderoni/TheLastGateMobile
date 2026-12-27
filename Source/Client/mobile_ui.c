@@ -260,6 +260,20 @@ static int smith_stone(int sprite)
 	return sprite>=17356 && sprite<=17359 ? sprite-17355 : 0;
 }
 
+// The open window is a merchant's, not a grave (no prices, or carried / worn / held items), the depot or the blacksmith
+static int shop_merchant(void)
+{
+	int n,priced=0;
+
+	if (!show_shop || show_shop>=110) return 0;
+	for (n=0; n<62; n++) {
+		if (!shop.item[n]) continue;
+		if (n>=40) return 0;	// a body's worn items, held item and gold
+		if (shop.price[n]&~(3u<<30)) priced=1;
+	}
+	return priced || (show_shop>=102 && show_shop<=105) || shop.pl_price;
+}
+
 // the open shop / grave / depot / blacksmith:
 //   kind 1 shop, 2 loot (a grave: no prices, or carried / worn / held items), 3 depot, 4 blacksmith
 //   shops and graves: items [sprite, price, flags (1 soulstone, 2 enchanted), catalyst],
@@ -271,7 +285,7 @@ static int smith_stone(int sprite)
 static void put_shop(void)
 {
 	unsigned int v;
-	int n,m,c,priced=0,extra=0,cur,have;
+	int n,m,c,cur,have;
 	const char *name;
 
 	put("\"shp\":");
@@ -301,15 +315,10 @@ static void put_shop(void)
 		return;
 	}
 
-	for (n=0; n<62; n++) {
-		if (!shop.item[n]) continue;
-		if (shop.price[n]&~(3u<<30)) priced=1;
-		if (n>=40) extra=1;	// a body's worn items, held item and gold
-	}
 	cur=(show_shop>=102 && show_shop<=105) ? show_shop-101 : 0;
 	have=cur==1 ? pl.bs_points : cur==2 ? pl.tokens : cur==3 ? pl.os_points : cur==4 ? pl.points : pl.gold;
 
-	put("{\"kind\":%d,\"name\":",(extra || (!priced && !cur && !shop.pl_price)) ? 2 : 1); put_str(shop.name);
+	put("{\"kind\":%d,\"name\":",shop_merchant() ? 1 : 2); put_str(shop.name);
 	put(",\"sprite\":%d,\"cur\":%d,\"have\":%d,\"sell\":%u,\"items\":[",shop.sprite,cur,have,shop.pl_price);
 	for (n=0; n<62; n++) {
 		v=shop.price[n];
@@ -2018,6 +2027,7 @@ static void put_meta(void)
 }
 
 static void put_buffgear(void);
+static void put_bulksell(void);
 EMSCRIPTEN_KEEPALIVE const char *ui_state(void)
 {
 	int n,m,avail,pts;
@@ -2101,6 +2111,7 @@ EMSCRIPTEN_KEEPALIVE const char *ui_state(void)
 	}
 
 	put("],");
+	put_bulksell();
 	put_meta();
 	put("\"buffs\":[");
 	for (n=m=0; n<MAXBUFFS; n++) if (pl.spell[n]) put("%s%d",m++?",":"",pl.spell[n]);
@@ -2793,6 +2804,7 @@ enum {
 	A_POLES,	// a=1 read the poles and shrines again (Refresh), 0 unless read in the last minute (the tab opened), 2 quietly at login (poles_request)
 	A_TREE,		// a=1 open the class skill tree / 2 the contract tree (the other one when that has no points) / 0 close
 	A_TREEDO,	// a=node 0-11 of the open tree b=0 allocate (corrupt, holding a corruptor) / 1 describe in the chat / 2 de-allocate (1000G)
+	A_BULKSELL,	// a, b=backpack slots to sell to the open shop, one bit each (a: 0-29, b: 30-59); both 0 stops (bulksell_start)
 };
 
 /* ------------------------------------------------------------ respell macros */
@@ -3295,6 +3307,116 @@ static void smith_put(int slot)
 	cmd3(CL_CMD_INV,0,slot,selected_char);
 }
 
+/* ------------------------------------------------------------ bulk sale */
+
+// Sells the backpack items ticked in the shop panel, one at a time. A quick sale (CL_CMD_QSHOP) moves the
+// item into your hand and offers it; what the merchant won't buy, or can't afford, stays in your hand
+// (upstream ZarroTsu/TheLastGate 9bce9e47b, Server svr_tick.c plr_cmd_qshop, svr_do.c do_shop_char). So: wait
+// until the item has left its slot; hand empty, it's sold; else put it back where it was and go on with the
+// next.
+// An offer only ever goes out with an item for it: with an empty hand, a click on the shop buys.
+#define BULK_WAIT	2500	// ms for the server to do what it was asked
+#define BULK_SETTLE	120	// ms after the item left its slot, until what's in your hand is sure to be known
+#define BULK_TRIES	3	// at putting an item back
+
+enum { BULK_NEXT, BULK_OFFER, BULK_BACK };
+
+static struct {
+	int on,state,stop;
+	int nr;			// the merchant (shop.nr)
+	int slot[MAXITEMS],spr[MAXITEMS],n,cur;	// what to sell, and where it is in that list
+	int sold,tries;
+	unsigned int t,left_t;	// when the last command went out; when the item was seen gone from its slot (0 not yet)
+} bulk;
+
+static void bulk_end(const char *why)
+{
+	char buf[160];
+
+	bulk.on=0;
+	snprintf(buf,sizeof(buf),"Bulk sale%s%s: sold %d of %d item%s",why ? " stopped, " : "",why ? why : "",bulk.sold,bulk.n,bulk.n==1 ? "" : "s");
+	tlog(buf,1);
+}
+
+static void bulk_next(void) { bulk.cur++; bulk.state=BULK_NEXT; }
+
+// what wasn't bought goes from your hand to its slot, or any free one if that was filled meanwhile
+static void bulk_back(unsigned int now)
+{
+	int to=bulk.slot[bulk.cur];
+
+	if (pl.item[to]) for (to=0; to<MAXITEMS && pl.item[to]; to++) ;
+	if (to==MAXITEMS) { bulk_end("no room to put back what you hold"); return; }
+	cmd3(CL_CMD_INV,0,to,selected_char);
+	bulk.state=BULK_BACK; bulk.t=now; bulk.tries++;
+}
+
+static void bulksell_start(int lo,int hi)
+{
+	int n;
+
+	if (!lo && !hi) { bulk.stop=1; return; }	// once the item it's at is done with
+	if (bulk.on || !shop_merchant()) return;
+	if (pl.citem) { tlog("Bulk sale: put away what you hold first",1); return; }
+	memset(&bulk,0,sizeof(bulk));
+	for (n=0; n<MAXITEMS; n++) {
+		if (!(((n<30 ? lo : hi)>>(n%30))&1) || !pl.item[n]) continue;
+		bulk.slot[bulk.n]=n; bulk.spr[bulk.n]=pl.item[n]; bulk.n++;
+	}
+	if (!bulk.n) return;
+	bulk.nr=shop.nr;
+	bulk.on=1;
+}
+
+static void bulksell_tick(void)
+{
+	unsigned int now=GetTickCount();
+	int slot;
+
+	if (!bulk.on) return;
+	if (!pl.name[0]) { bulk.on=0; return; }
+
+	if (bulk.state==BULK_NEXT) {
+		while (bulk.cur<bulk.n && pl.item[bulk.slot[bulk.cur]]!=bulk.spr[bulk.cur]) bulk.cur++;	// used or moved since
+		if (bulk.cur>=bulk.n) { bulk_end(NULL); return; }
+		if (bulk.stop) { bulk_end("as you asked"); return; }
+		if (!shop_merchant() || shop.nr!=bulk.nr) { bulk_end("the shop closed"); return; }
+		if (pl.citem) { bulk_end("your hand must be empty"); return; }
+		slot=bulk.slot[bulk.cur];
+		cmd3(CL_CMD_QSHOP,shop.nr,slot,0);
+		bulk.state=BULK_OFFER;
+		bulk.t=now; bulk.left_t=0; bulk.tries=0;
+		return;
+	}
+
+	slot=bulk.slot[bulk.cur];
+	switch (bulk.state) {
+		case BULK_OFFER:
+			if (pl.item[slot]==bulk.spr[bulk.cur]) {	// nothing happened yet; or never will (an item that can't be picked up)
+				if (now-bulk.t>BULK_WAIT) bulk_next();
+				return;
+			}
+			if (!bulk.left_t) bulk.left_t=now|1;
+			if ((int)(now-bulk.left_t)<BULK_SETTLE) return;
+			if (!pl.citem) { bulk.sold++; bulk_next(); return; }
+			bulk_back(now);
+			return;
+
+		case BULK_BACK:
+			if (!pl.citem) { bulk_next(); return; }
+			if (now-bulk.t<BULK_WAIT) return;
+			if (bulk.tries>=BULK_TRIES) { bulk_end("the item in your hand couldn't be put back"); return; }
+			bulk_back(now);
+			return;
+	}
+}
+
+// running, items done with, items to sell
+static void put_bulksell(void)
+{
+	put("\"bulk\":[%d,%d,%d],",bulk.on,bulk.cur,bulk.n);
+}
+
 /* ------------------------------------------------------------ the Pent button: the nearest unlit pentagram */
 
 // A pentagram's sprite on the map: the server sends sprite[I_A] while it is
@@ -3538,6 +3660,7 @@ static void run(int *c)
 			cmd(CL_CMD_SMITH,shop.nr,c[1]+c[2]*8);
 			break;
 		case A_SMITHPUT: smith_put(c[1]); break;
+		case A_BULKSELL: bulksell_start(c[1],c[2]); break;
 		case A_NOTE:     do_note(c[1]); break;
 		case A_PENTS:    pents_request(); break;
 		case A_QUESTS:   quests_request(); break;
@@ -3590,6 +3713,7 @@ void mobile_ui_tick(void)
 	quest_tick();
 	pole_tick();
 	fight_tick();
+	bulksell_tick();
 
 	while (qn) {	// pop first: run() can pump events and get back here
 		memcpy(c,q[0],sizeof(c));

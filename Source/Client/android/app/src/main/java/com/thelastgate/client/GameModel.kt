@@ -49,7 +49,7 @@ enum class Op(val v: Int) {
 	BUTTON(11), MODE(12), UNTARGET(13), ATTRINFO(14), KEY(15),
 	SHOP(16), DEPOT(17), DEPOT_PAGE(18), QSHOP(19), SHOP_CLOSE(20), NOTE(21), PENTS(22), XUSE(23), WPS(24),
 	WPS_CLOSE(25), SELECT_GC(26), PENT(27), QUESTS(28), MAP_LOCK(29), META(30), LOOK_CHAR(31),
-	SMITH(32), SMITH_PUT(33), POLES(34), TREE(35), TREE_DO(36)
+	SMITH(32), SMITH_PUT(33), POLES(34), TREE(35), TREE_DO(36), BULK_SELL(37)
 }
 
 /** The casino table (mobile_ui.c put_casino). The games are played by talking to Yugi, the
@@ -385,6 +385,9 @@ data class Spot(
 	val target: MarkTarget get() = MarkTarget(if (pole) "Pole" else "Shrine", "", area, nth)
 }
 
+/** the bulk sale (mobile_ui.c bulksell_start): running, items done with, items to sell */
+data class BulkSell(val on: Boolean = false, val done: Int = 0, val total: Int = 0)
+
 /** what a read recorded (mobile_ui.c pole_tell): a find, the pole or shrine (index into poles / shrines) it
  *  turned out to be, and where you stood */
 data class PoleRec(val id: Int, val shrine: Boolean, val idx: Int, val x: Int, val y: Int)
@@ -552,6 +555,7 @@ data class GameState(
 	val bgearSets: String = "",	// the two sets' sprites, for the app to keep ("" none known)
 	// the poles and shrines (ui_poles), the same way
 	val poleState: Int = 0, val poleSeq: Int = 0,
+	val bulkSell: BulkSell = BulkSell(),
 	val bsPoints: Int = 0, val contractPoints: Int = 0,	// Black Stronghold points, contract (Osiris) points
 	val shrine: Boolean = false,	// facing the gods' shrine: bag items can be donated
 	// /fightback and /spellignore: 1 on, 0 off, -1 not known yet (read from the server's replies)
@@ -651,6 +655,7 @@ data class GameState(
 				bgear = (o.opt("bgear") as? JSONArray)?.let { ints(it) },
 				bgearSets = str(o.opt("bgear_sets")),
 				poleState = ints(o.opt("poles")).getOrNull(0) ?: 0, poleSeq = ints(o.opt("poles")).getOrNull(1) ?: 0,
+				bulkSell = ints(o.opt("bulk")).takeIf { it.size == 3 }?.let { BulkSell(it[0] != 0, it[1], it[2]) } ?: BulkSell(),
 				bsPoints = ints(o.opt("bsos")).getOrNull(0) ?: 0, contractPoints = ints(o.opt("bsos")).getOrNull(1) ?: 0,
 				rank = str(o.opt("rank")), rankSprite = int(o.opt("rank_spr")), rankNext = int(o.opt("rank_next")),
 				rankFrom = int(o.opt("rank_from")), rankTo = int(o.opt("rank_to")),

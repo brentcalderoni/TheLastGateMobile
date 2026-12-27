@@ -1030,10 +1030,19 @@ struct ShopSheet: View {
 	@EnvironmentObject var m: GameModel
 	let st: GameState
 	let sh: ShopInfo
+	@State private var pickOn = false		// ticking items for a bulk sale
+	@State private var picks: [Int: Int] = [:]	// the ticked backpack slots, and the sprite each held then
 
 	private var size: CGFloat { min(52, max(36, ((m.sheetWidth - 20 - 4 * 4) / 5).rounded(.down))) }
 	private var columns: Int { max(5, Int((m.sheetWidth - 20 + 4) / (size + 4))) }
 	private var grid: [GridItem] { Array(repeating: GridItem(.fixed(size), spacing: 4), count: columns) }
+
+	// the bulk sale: Stronghold points too (the Tactician takes his wares back); the other points shops buy nothing
+	private var canBulk: Bool { sh.kind == .shop && sh.cur <= 1 }
+	private var selling: Bool { sh.kind == .shop && st.bulkSell.on }
+	private var picking: Bool { pickOn && canBulk && !selling && st.citem == 0 }
+	/// the ticked slots that still hold what was ticked
+	private var picked: [Int] { picks.filter { (st.inv[safe: $0.key]?[safe: 0] ?? 0) == $0.value }.map { $0.key } }
 
 	var body: some View {
 		ScrollView {
@@ -1047,6 +1056,7 @@ struct ShopSheet: View {
 				if sh.kind != .loot { backpack }
 			}
 		}
+		.onChange(of: sh.name) { _ in pickOn = false; picks = [:] }	// another shop
 	}
 
 	// who you're dealing with, and what you can spend
@@ -1082,7 +1092,7 @@ struct ShopSheet: View {
 	private var wares: some View {
 		let list = sh.items.enumerated().filter { ($0.element[safe: 0] ?? 0) != 0 }
 		return VStack(alignment: .leading, spacing: 6) {
-			if sh.kind == .shop && st.citem != 0 {
+			if sh.kind == .shop && st.citem != 0 && !selling {
 				sellHeld
 			}
 			SectionTitle(text: sh.kind == .loot ? "Loot" : "For sale — tap to buy, hold to look")
@@ -1132,6 +1142,10 @@ struct ShopSheet: View {
 	}
 
 	private func take(_ i: Int) {
+		if selling {
+			m.showHint("Selling: wait until it's done, or stop it")
+			return
+		}
 		if sh.kind == .shop && st.citem != 0 {
 			m.showHint("Sell or put away what you hold first")
 			return
@@ -1177,24 +1191,76 @@ struct ShopSheet: View {
 
 	private var backpack: some View {
 		VStack(alignment: .leading, spacing: 4) {
-			SectionTitle(text: st.citem != 0 ? "Backpack — tap a slot to put down what you hold"
-				     : sh.kind == .depot ? "Backpack — tap to put away, hold to look" : "Backpack — tap to see the price, hold to look (sell from there)")
+			HStack(spacing: 8) {
+				SectionTitle(text: selling ? "Backpack"
+					     : picking ? "Backpack — tap what you want to sell, hold to look"
+					     : st.citem != 0 ? "Backpack — tap a slot to put down what you hold"
+					     : sh.kind == .depot ? "Backpack — tap to put away, hold to look" : "Backpack — tap to see the price, hold to look (sell from there)")
+				if canBulk && !selling {
+					SmallButton(label: "✓", primary: picking) {
+						if !picking && st.citem != 0 { m.showHint("Put away what you hold first"); return }
+						pickOn = !picking; picks = [:]
+						Haptics.tap()
+					}
+					.accessibilityLabel("Select items to sell")
+				}
+			}
+			if selling || picking { bulkBar }
 			LazyVGrid(columns: grid, spacing: 4) {
 				ForEach(Array(st.inv.enumerated()), id: \.offset) { i, it in
 					let sprite = it[safe: 0] ?? 0, full = sprite != 0, holding = st.citem != 0
 					ItemTile(sprite: sprite, size: size, stack: it[safe: 1] ?? 0, locked: (it[safe: 2] ?? 0) != 0)
+						.overlay { if picking && full && picks[i] == sprite { tick } }
 						// hold: the look card (Sell / Store on it), then pick it up (in hand: use the held item on it)
-						.itemPress(enabled: full || holding,
+						.itemPress(enabled: (full || holding) && !selling,
 							   tap: {
-								if holding { m.q(.inv, i, ItemAction.take.rawValue) }	// put it (back) here
+								if picking { picks[i] = picks[i] == sprite ? nil : sprite; Haptics.tap() }
+								else if holding { m.q(.inv, i, ItemAction.take.rawValue) }	// put it (back) here
 								else if sh.kind == .depot { m.q(.qshop, i) }	// straight into the depot
 								else { m.q(.inv, i, ItemAction.take.rawValue) }	// in hand: the shop names its price
 							   },
 							   half: full ? { m.lookItem(sprite: sprite, source: .shopInv(i)) { m.q(.inv, i, ItemAction.look.rawValue) } } : nil,
-							   full: full ? { m.q(.inv, i, (holding ? ItemAction.use : .take).rawValue) } : nil)
+							   full: full && !picking ? { m.q(.inv, i, (holding ? ItemAction.use : .take).rawValue) } : nil)
 				}
 			}
 		}
+	}
+
+	// a ticked item
+	private var tick: some View {
+		ZStack(alignment: .topTrailing) {
+			RoundedRectangle(cornerRadius: 7).fill(Theme.accent.opacity(0.18))
+			RoundedRectangle(cornerRadius: 7).stroke(Theme.accent, lineWidth: 2)
+			Text("✓").font(.system(size: 11, weight: .bold)).foregroundColor(.black)
+				.frame(width: 16, height: 16).background(Circle().fill(Theme.accent)).padding(2)
+		}
+		.allowsHitTesting(false)
+	}
+
+	// how many are ticked and Sell; while it sells, how far it is and Stop
+	private var bulkBar: some View {
+		let list = picked
+		return HStack(spacing: 8) {
+			if selling {
+				Text("Selling \(min(st.bulkSell.done + 1, st.bulkSell.total)) of \(st.bulkSell.total)…")
+				Spacer(minLength: 4)
+				SmallButton(label: "⏹ Stop") { m.q(.bulkSell, 0, 0) }
+			} else {
+				Text("\(list.count) selected").foregroundColor(list.isEmpty ? Theme.dim : Theme.text)
+				Spacer(minLength: 4)
+				SmallButton(label: "💰 Sell", primary: true, enabled: !list.isEmpty) {
+					// one bit a slot: 0-29 and 30-59
+					m.q(.bulkSell, list.filter { $0 < 30 }.reduce(0) { $0 | 1 << $1 },
+					    list.filter { $0 >= 30 }.reduce(0) { $0 | 1 << ($1 - 30) })
+					pickOn = false; picks = [:]
+					Haptics.tap()
+				}
+			}
+		}
+		.font(.system(size: 13))
+		.padding(8)
+		.background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0x1d1a22)))
+		.overlay(RoundedRectangle(cornerRadius: 9).stroke(Theme.line.opacity(0.6)))
 	}
 }
 
