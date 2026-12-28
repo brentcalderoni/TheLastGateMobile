@@ -537,7 +537,8 @@ internal fun TrackMarkers(size: Int, side: Dp, pan: Pair<Int, Int> = 0 to 0) {	/
 internal fun ChipsView(st: GameState) {
 	val m = GameModel
 	val chipBg = hex(0x14121a).copy(alpha = 0.85f)
-	Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+	// blocksMap: a tap that misses a chip's button isn't one on the map behind it
+	Column(Modifier.blocksMap("chips"), verticalArrangement = Arrangement.spacedBy(5.dp)) {
 		m.track?.let { TrackChip(it) }
 		if (st.targetNr != 0) {
 			Row(

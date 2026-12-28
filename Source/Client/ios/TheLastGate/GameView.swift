@@ -372,6 +372,7 @@ struct ChipsView: View {
 				}
 			}
 		}
+		.blocksMap("chips")	// a tap that misses a chip's button isn't one on the map behind it
 	}
 }
 

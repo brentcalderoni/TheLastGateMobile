@@ -105,6 +105,17 @@ static int dialog_open(void)
 	       (!mobile_native_note() && (show_book || show_motd || show_newp || show_tuto));
 }
 
+// is this game screen point on a part of the desktop interface the touch layout shows (mobile_strip_gui)?
+int mobile_gui_at(int x,int y)
+{
+	SDL_Point p={ x,y };
+	int i;
+
+	if (dialog_open() && SDL_PointInRect(&p,&panels[P_DIALOG].src[0])) return 1;
+	if (open_panel>=0) for (i=0; i<panels[open_panel].n; i++) if (SDL_PointInRect(&p,&panels[open_panel].src[i])) return 1;
+	return 0;
+}
+
 static void add_area(SDL_Rect src,float x,float y,float scale,int panel)
 {
 	if (nareas>=MAXAREA) return;

@@ -1449,6 +1449,9 @@ void mouse_mapbox(int x,int y,int state)
 	my=x-2*y+(screen_tileyoff*2)-screen_tilexoff+((screen_renderdist-34)/2*32);
 
         if (mx<(dist_diff+3)*32+12 || mx>(screen_renderdist-dist_diff-view_subedges-3)*32+20 || my<(dist_diff+view_subedges+3)*32+12 || my>(screen_renderdist-dist_diff-3)*32+20) {
+#ifdef TLG_TOUCH
+			if (mobile_on) return;	// the touch layout doesn't show them
+#endif
 			// Clicking auto-walk buttons
 			if (state==MS_LB_UP) 
 			{
@@ -2075,6 +2078,11 @@ void mouse(int x,int y,int state)
 	*/
 
 	mouse_x=x; mouse_y=y;
+#ifdef TLG_TOUCH
+	// the touch layout doesn't show the desktop interface: a click there is one on the map, never on
+	// what's hidden under it (a tap that missed a button used the backpack item it landed on)
+	if (mobile_on && !mobile_gui_at(x,y)) { mouse_mapbox(x,y,state); return; }
+#endif
 	if (mouse_inventory(x,y,state)) ;
 	else if (mouse_tree(x,y,state)) ;
 	else if (mouse_shop(x,y,state)) ;

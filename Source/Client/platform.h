@@ -276,6 +276,7 @@ void app_delay(int ms);
 #endif
 
 extern int mobile_on;
+int mobile_gui_at(int x,int y);	/* mobile.c: a point of the desktop interface the touch layout shows */
 int  mobile_wanted(void);
 void mobile_set_enabled(int on);
 void mobile_tick(void);
